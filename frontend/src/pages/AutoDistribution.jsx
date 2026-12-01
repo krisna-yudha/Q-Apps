@@ -3489,6 +3489,7 @@ export const AutoDistribution = () => {
 
         let matchedIcrmRow = null;
         let matchedIcrmTicketId = null;
+        let directIcrmInTopic = [];
 
         // 1. MAGNETIC POINT 1 (PRIORITAS TERTINGGI): Cek langsung idTiketCrm terhadap idTiket di iCRM
         if (hasValidCrmId) {
@@ -3512,7 +3513,7 @@ export const AutoDistribution = () => {
           ].filter(k => k && String(k).trim() !== '' && String(k).trim() !== '-');
 
           const ichatTextToScan = [chatTopic, getRowVal(r, ['notes', 'Note', 'keterangan', 'deskripsi', 'keluhan', 'issue'])].filter(Boolean).join(' ');
-          const directIcrmInTopic = (String(ichatTextToScan).match(/\b(R[0-9A-Z]{7,12})\b/gi) || []).filter(v => isValidIcrm(v));
+          directIcrmInTopic = (String(ichatTextToScan).match(/\b(R[0-9A-Z]{7,12})\b/gi) || []).filter(v => isValidIcrm(v));
           for (const m of directIcrmInTopic) {
             candidateTrxKeys.unshift(m.toUpperCase().trim());
           }
