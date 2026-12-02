@@ -524,6 +524,7 @@ class SamplingDistributionController extends Controller
                       ->orWhere('source_ca', 'ICHAT_' . $ichatId)
                       ->orWhere('hashtag', 'like', "%#ICHAT:{$ichatId}%");
                 })
+                ->when(!empty($asm?->agent_name), fn($q) => $q->where('agent_name', $asm->agent_name))
                 ->where('ticket_id', '!=', $ichatId)
                 ->whereNotNull('ticket_id')
                 ->where('ticket_id', 'not like', 'CA-%')
@@ -540,6 +541,7 @@ class SamplingDistributionController extends Controller
                     $q->where('source_ca', $omniId)
                       ->orWhere('hashtag', 'like', "%#OMNI:{$omniId}%");
                 })
+                ->when(!empty($asm?->agent_name), fn($q) => $q->where('agent_name', $asm->agent_name))
                 ->where('ticket_id', '!=', $omniId)
                 ->whereNotNull('ticket_id')
                 ->where('ticket_id', 'not like', 'CA-%')
@@ -551,7 +553,9 @@ class SamplingDistributionController extends Controller
                 }
             }
 
-            if (!$icrmId && $asm && ($ichatId || $omniId)) {
+            // Paket A Strict Guard: Fallback IDPEL hanya diizinkan bila IDPEL + Nama CSO + Tanggal Transaksi (±1 hari) SEMUA cocok
+            // (Menghentikan tebakan lintas tanggal/agen yang menyebabkan beda nama pelanggan & kepemilikan CSO)
+            if (!$icrmId && $asm && ($ichatId || $omniId) && !empty($asm->agent_name)) {
                 $idpel = null;
                 if (preg_match('/#PELANGGAN:([^\s#]+)/i', $hashtag, $m)) {
                     $idpel = trim($m[1]);
@@ -561,58 +565,27 @@ class SamplingDistributionController extends Controller
                     $idpel = $m[1];
                 }
 
-                if ($idpel) {
-                    $matchQuery = \App\Models\CaAssessment::where(function($sq) use ($idpel) {
+                $txDate = $asm->transaction_at ? \Carbon\Carbon::parse($asm->transaction_at) : null;
+                if ($idpel && $txDate) {
+                    $match = \App\Models\CaAssessment::where(function($sq) use ($idpel) {
                         $sq->where('hashtag', 'like', "%#PELANGGAN:{$idpel}%")
                            ->orWhere('source_ca', 'like', "%{$idpel}%")
                            ->orWhere('customer_name', 'like', "%{$idpel}%");
                     })
+                    ->where('agent_name', $asm->agent_name)
+                    ->whereBetween('transaction_at', [
+                        $txDate->copy()->subDay()->startOfDay()->format('Y-m-d H:i:s'),
+                        $txDate->copy()->addDay()->endOfDay()->format('Y-m-d H:i:s'),
+                    ])
                     ->where('ticket_id', '!=', ($bakuInfo['canonical_id'] ?: $item->ticket_id))
                     ->whereNotNull('ticket_id')
                     ->where('ticket_id', 'not like', 'CA-%')
                     ->where('ticket_id', 'not like', 'TCK-%')
-                    ->where('ticket_id', 'not like', 'A14%');
-
-                    // Prioritaskan agent yang sama jika ada
-                    $match = (clone $matchQuery)->where('agent_name', $asm->agent_name)->first(['ticket_id'])
-                          ?: $matchQuery->first(['ticket_id']);
+                    ->where('ticket_id', 'not like', 'A14%')
+                    ->first(['ticket_id']);
 
                     if ($match && \App\Services\Sampling\AutoDistributionEngineService::isValidIcrmTicketId($match->ticket_id)) {
                         $icrmId = $match->ticket_id;
-                    }
-                }
-
-                // Fallback pencocokan Nama CSO Agent + Kata Kunci Nama Pelanggan (untuk Non-Pelanggan)
-                if (!$icrmId && $asm->agent_name && $asm->customer_name) {
-                    $custWords = array_values(array_filter(
-                        explode(' ', strtoupper(preg_replace('/[^A-Za-z0-9]/', ' ', $asm->customer_name))),
-                        fn($w) => strlen($w) >= 4 && !in_array($w, ['USER', 'PELANGGAN', 'NON', 'KAK', 'PLN', 'ICONNET'])
-                    ));
-                    if (!empty($custWords)) {
-                        $firstWord = $custWords[0];
-                        $matchName = \App\Models\CaAssessment::where('agent_name', $asm->agent_name)
-                            ->where('customer_name', 'like', "%{$firstWord}%")
-                            ->where('ticket_id', '!=', ($bakuInfo['canonical_id'] ?: $item->ticket_id))
-                            ->whereNotNull('ticket_id')
-                            ->where('ticket_id', 'not like', 'CA-%')
-                            ->where('ticket_id', 'not like', 'TCK-%')
-                            ->first(['ticket_id']);
-
-                        if ($matchName && \App\Services\Sampling\AutoDistributionEngineService::isValidIcrmTicketId($matchName->ticket_id)) {
-                            $icrmId = $matchName->ticket_id;
-                        }
-                    }
-                }
-
-                // Auto-healing persistensi ke database agar pemanggilan berikutnya instan
-                if ($icrmId) {
-                    if (empty($item->notes) || !str_contains($item->notes, 'Ref iCRM:')) {
-                        $newNotes = trim(($item->notes ?? '') . " Ref iCRM: {$icrmId}");
-                        $item->update(['notes' => $newNotes]);
-                    }
-                    if (!str_contains((string)$asm->hashtag, "#ICRM:{$icrmId}")) {
-                        $newHash = trim((string)$asm->hashtag . " #ICRM:{$icrmId}");
-                        $asm->update(['hashtag' => $newHash]);
                     }
                 }
             }
@@ -1316,12 +1289,13 @@ class SamplingDistributionController extends Controller
             ->leftJoin('sub_categories', 'ca_assessments.sub_category_id', '=', 'sub_categories.id')
             ->selectRaw("
                 CASE
-                    WHEN UPPER(COALESCE(sub_categories.name, '')) REGEXP 'DEAKTIVASI|PASANG|PSB|MUTASI|RELOKASI|UPGRADE|DOWNGRADE|UBAH DATA|AKTIVASI|REGISTRASI' 
-                         OR UPPER(COALESCE(categories.name, '')) REGEXP 'PERMOHONAN|PASANG|MUTASI' THEN 'PERMOHONAN'
-                    WHEN UPPER(COALESCE(sub_categories.name, '')) REGEXP 'KOMPLAIN|KELUHAN|LAMBAT|SLOW|SLA|ISOLIR|UNISOLIR|REFUND|RESTITUSI|PENGADUAN' 
-                         OR UPPER(COALESCE(categories.name, '')) REGEXP 'KELUHAN|KOMPLAIN' THEN 'KELUHAN'
-                    WHEN UPPER(COALESCE(sub_categories.name, '')) REGEXP 'GANGGUAN|GGN|LOS|RUSAK|DOWN|PUTUS|NO INTERNET|RED BLINK|LINK LOSS|PON LOSS|INTERMITTEN|ONT PROBLEM|ONT OFFLINE|MATI TOTAL' 
+                    WHEN UPPER(COALESCE(sub_categories.name, '')) REGEXP 'GANGGUAN|GGN|LOS|RUSAK|DOWN|PUTUS|NO INTERNET|INTERNET SLOW|LAMBAT|SLOW|RED BLINK|LINK LOSS|PON LOSS|INTERMITTEN|ONT|MATI TOTAL|CABLE PROBLEM|NO ACCESS|KENDALA JARINGAN|KENDALA KONEKSI|KENDALA WIFI|KENDALA INTERNET' 
                          OR UPPER(COALESCE(categories.name, '')) REGEXP 'GANGGUAN|GGN|INCIDENT|TROUBLE' THEN 'GANGGUAN'
+                    WHEN UPPER(COALESCE(categories.name, '')) REGEXP '^INFORMASI' THEN 'INFORMASI'
+                    WHEN UPPER(COALESCE(sub_categories.name, '')) REGEXP 'PASANG BARU|PSB|MUTASI|RELOKASI|PENDAFTARAN|PERMOHONAN' 
+                         OR UPPER(COALESCE(categories.name, '')) REGEXP 'PERMOHONAN|PASANG|MUTASI' THEN 'PERMOHONAN'
+                    WHEN UPPER(COALESCE(sub_categories.name, '')) REGEXP 'KOMPLAIN|KELUHAN|SLA|ISOLIR|UNISOLIR|REFUND|RESTITUSI|PENGADUAN|PETUGAS' 
+                         OR UPPER(COALESCE(categories.name, '')) REGEXP 'KELUHAN|KOMPLAIN' THEN 'KELUHAN'
                     ELSE 'INFORMASI'
                 END as cat, count(*) as total
             ")

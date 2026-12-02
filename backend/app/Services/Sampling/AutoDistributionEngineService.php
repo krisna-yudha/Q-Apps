@@ -145,6 +145,25 @@ class AutoDistributionEngineService
     }
 
     /**
+     * Canonical CSO identity key (prefer non-AGT NIK, else uppercase stripped name) to prevent
+     * duplicate agents table rows from bypassing daily/monthly per-CSO caps.
+     */
+    public static function normalizeCsoIdentityKey(?string $nik, ?string $name, ?int $fallbackId = null): string
+    {
+        $n = strtoupper(trim((string)$nik));
+        if ($n !== '' && !str_starts_with($n, 'AGT-') && $n !== '-') {
+            return 'NIK:' . preg_replace('/[^A-Z0-9]/', '', $n);
+        }
+        $s = strtoupper(trim((string)$name));
+        $s = preg_replace('/\b(CSO|CS|BO|OB|AS|IB|KOOPS|QA|TL)[\s._\-]*0?[12]\b/i', '', $s);
+        $clean = preg_replace('/[^A-Z0-9]/', '', (string)$s);
+        if ($clean !== '') {
+            return 'NAME:' . $clean;
+        }
+        return 'ID:' . (string)($fallbackId ?: 0);
+    }
+
+    /**
      * Check whether a candidate assessment matches any sub-category in a checklist.
      */
     public static function matchesSubCategoryList($asm, array $subCategoryChecklist): bool
@@ -215,8 +234,20 @@ class AutoDistributionEngineService
             }
         }
 
-        // 1. Cek Subkategori yang spesifik terlebih dahulu
+        // 1. Cek Subkategori yang spesifik terlebih dahulu (GANGGUAN diprioritaskan untuk kasus teknis lambat/slow/link loss)
         if (!empty($subCatName)) {
+            // Prioritas Subkategori: GANGGUAN (termasuk internet lambat/slow, kendala jaringan/wifi/koneksi/ont)
+            if (str_contains($subCatName, 'GANGGUAN') || str_contains($subCatName, 'GGN') || str_contains($subCatName, 'LOS')
+                || str_contains($subCatName, 'RUSAK') || str_contains($subCatName, 'DOWN') || str_contains($subCatName, 'PUTUS')
+                || str_contains($subCatName, 'NO INTERNET') || str_contains($subCatName, 'RED BLINK') || str_contains($subCatName, 'LINK LOSS')
+                || str_contains($subCatName, 'PON LOSS') || str_contains($subCatName, 'INTERMITTEN') || str_contains($subCatName, 'ONT')
+                || str_contains($subCatName, 'MATI TOTAL') || str_contains($subCatName, 'LAMBAT') || str_contains($subCatName, 'SLOW')
+                || str_contains($subCatName, 'CABLE PROBLEM') || str_contains($subCatName, 'NO ACCESS') || str_contains($subCatName, 'AKSES WEB')
+                || str_contains($subCatName, 'TV PROBLEM') || str_contains($subCatName, 'KENDALA JARINGAN') || str_contains($subCatName, 'KENDALA KONEKSI')
+                || str_contains($subCatName, 'KENDALA WIFI') || str_contains($subCatName, 'KENDALA INTERNET')) {
+                return 'GANGGUAN';
+            }
+
             // Prioritas Subkategori: PERMOHONAN
             // Catatan: Jika kategori sudah eksplisit INFORMASI, item seperti UBAH DATA / UPGRADE / DOWNGRADE / DEAKTIVASI
             // tetap dipertahankan sebagai INFORMASI (sesuai checklist Wajib Info & master sub-kategori INFORMASI).
@@ -230,20 +261,15 @@ class AutoDistributionEngineService
             if ($isUnambiguousPermohonan || ($isSharedInfoOrPermohonan && $explicitCat !== 'INFORMASI' && $explicitCat !== 'KELUHAN')) {
                 return 'PERMOHONAN';
             }
-            // Prioritas Subkategori: KELUHAN (e.g. Komplain, Lambat, SLA, Isolir)
-            if (str_contains($subCatName, 'KELUHAN') || str_contains($subCatName, 'KOMPLAIN') || str_contains($subCatName, 'LAMBAT')
-                || str_contains($subCatName, 'SLOW') || str_contains($subCatName, 'SLA') || str_contains($subCatName, 'ISOLIR')
-                || str_contains($subCatName, 'UNISOLIR') || (str_contains($subCatName, 'REFUND') && $explicitCat !== 'INFORMASI') || str_contains($subCatName, 'RESTITUSI')
-                || str_contains($subCatName, 'PENGADUAN') || str_contains($subCatName, 'KENDALA') || str_contains($subCatName, 'PETUGAS')) {
+
+            // Prioritas Subkategori: KELUHAN (komplain non-teknis, SLA penagihan/handling, isolir, refund, petugas, kendala fitur aplikasi)
+            if (str_contains($subCatName, 'KELUHAN') || str_contains($subCatName, 'KOMPLAIN') || str_contains($subCatName, 'SLA')
+                || str_contains($subCatName, 'ISOLIR') || str_contains($subCatName, 'UNISOLIR')
+                || (str_contains($subCatName, 'REFUND') && $explicitCat !== 'INFORMASI') || str_contains($subCatName, 'RESTITUSI')
+                || str_contains($subCatName, 'PENGADUAN') || str_contains($subCatName, 'PETUGAS') || str_contains($subCatName, 'PEMASANGAN')
+                || str_contains($subCatName, 'KENDALA FITUR') || str_contains($subCatName, 'KENDALA FUNCTION')
+                || str_contains($subCatName, 'KENDALA LOG') || str_contains($subCatName, 'KENDALA MENGHUBUNGKAN')) {
                 return 'KELUHAN';
-            }
-            // Prioritas Subkategori: GANGGUAN (e.g. LOS, Down, Rusak, Link Loss, Putus)
-            if (str_contains($subCatName, 'GANGGUAN') || str_contains($subCatName, 'GGN') || str_contains($subCatName, 'LOS')
-                || str_contains($subCatName, 'RUSAK') || str_contains($subCatName, 'DOWN') || str_contains($subCatName, 'PUTUS')
-                || str_contains($subCatName, 'NO INTERNET') || str_contains($subCatName, 'RED BLINK') || str_contains($subCatName, 'LINK LOSS')
-                || str_contains($subCatName, 'PON LOSS') || str_contains($subCatName, 'INTERMITTEN') || str_contains($subCatName, 'ONT PROBLEM')
-                || str_contains($subCatName, 'ONT OFFLINE') || str_contains($subCatName, 'MATI TOTAL')) {
-                return 'GANGGUAN';
             }
         }
 
@@ -269,16 +295,24 @@ class AutoDistributionEngineService
         if (str_contains($combined, 'GANGGUAN') || str_contains($combined, 'GGN') || str_contains($combined, 'TROUBLE')
             || str_contains($combined, 'INCIDENT') || str_contains($combined, 'RUSAK') || str_contains($combined, 'DOWN')
             || str_contains($combined, 'LOS') || str_contains($combined, 'LINK LOSS') || str_contains($combined, 'INTERNET DOWN')
+            || str_contains($combined, 'INTERNET SLOW') || str_contains($combined, 'LAMBAT') || str_contains($combined, 'SLOW')
             || str_contains($combined, 'INTERMITTEN') || str_contains($combined, 'MATI TOTAL') || str_contains($combined, 'PUTUS')
             || str_contains($combined, 'NO INTERNET') || str_contains($combined, 'RED BLINK') || str_contains($combined, 'PON LOSS')) {
             return 'GANGGUAN';
         }
 
+        if (str_contains($combined, 'INFORMASI') || str_contains($combined, 'BILLING')
+            || str_contains($combined, 'TAGIHAN') || str_contains($combined, 'PEMBAYARAN') || str_contains($combined, 'BIAYA')
+            || str_contains($combined, 'INVOICE') || str_contains($combined, 'PRODUK') || str_contains($combined, 'ADMINISTRASI')
+            || str_contains($combined, 'CARA BAYAR') || str_contains($combined, 'PENJELASAN') || str_contains($combined, 'CEK STATUS')
+            || str_contains($combined, 'JADWAL') || str_contains($combined, 'PROMO') || str_contains($combined, 'TANYA')) {
+            return 'INFORMASI';
+        }
+
         if (str_contains($combined, 'KELUHAN') || str_contains($combined, 'KOMPLAIN') || str_contains($combined, 'COMPLAINT')
-            || str_contains($combined, 'KLH') || str_contains($combined, 'SLA') || str_contains($combined, 'LAMBAT')
-            || str_contains($combined, 'SLOW') || str_contains($combined, 'KENDALA') || str_contains($combined, 'REFUND')
+            || str_contains($combined, 'KLH') || str_contains($combined, 'SLA') || str_contains($combined, 'REFUND')
             || str_contains($combined, 'RESTITUSI') || str_contains($combined, 'ISOLIR') || str_contains($combined, 'UNISOLIR')
-            || str_contains($combined, 'DEAKTIVASI') || str_contains($combined, 'PENGADUAN') || str_contains($combined, 'KEBERATAN')) {
+            || str_contains($combined, 'PENGADUAN') || str_contains($combined, 'KEBERATAN') || str_contains($combined, 'PETUGAS')) {
             return 'KELUHAN';
         }
 
@@ -1068,6 +1102,7 @@ class AutoDistributionEngineService
 
         $agentsByName = $activeAgents->keyBy(fn($a) => strtoupper(trim((string)$a->name)));
         $agentsByNik = $activeAgents->keyBy(fn($a) => strtoupper(trim((string)$a->nik)));
+        $agentsById = $activeAgents->keyBy('id');
         $firstAgentId = $activeAgents->first()?->id ?? 1;
 
         $resolveAgentId = function($cand) use ($agentsByName, $agentsByNik, $firstAgentId) {
@@ -1081,6 +1116,15 @@ class AutoDistributionEngineService
                 if ($agentsByNik->has($nikUpper)) return $agentsByNik->get($nikUpper)->id;
             }
             return $cand->id ?: $firstAgentId;
+        };
+
+        // Canonical CSO Identity Key (mengatasi duplikasi record agents.id untuk orang yang sama)
+        $resolveCsoKey = function($candOrAssign, ?int $resolvedAgId = null) use ($agentsById, $resolveAgentId): string {
+            $agId = $resolvedAgId ?? ($candOrAssign->agent_id ?? $resolveAgentId($candOrAssign));
+            $agModel = $agId ? $agentsById->get($agId) : ($candOrAssign->agent ?? null);
+            $nik = $agModel?->nik ?? ($candOrAssign->employee_id ?? null);
+            $name = $agModel?->name ?? ($candOrAssign->agent_name ?? null);
+            return self::normalizeCsoIdentityKey($nik, $name, $agId);
         };
 
         $targetDateCarbon = Carbon::parse($targetDateString);
@@ -1135,17 +1179,18 @@ class AutoDistributionEngineService
             SamplingAssignment::whereIn('id', $mismatchedAssignedIds)->update(['status' => 'CANCELLED']);
         }
 
-        // 2. Fetch already assigned tickets in this period to enforce anti-duplicate & count per agent per QA
-        $existingAssignments = SamplingAssignment::with('assessment')->where('sampling_period_id', $period->id)->get();
+        // 2. Fetch already assigned tickets in this period to enforce anti-duplicate & count per CSO identity per QA
+        $existingAssignments = SamplingAssignment::with(['assessment', 'agent'])->where('sampling_period_id', $period->id)->get();
         $assignedTicketIds = [];
         $assignedAssessmentIds = [];
-        $agentsAssignedToday = []; // [ agent_id => count ]
-        $agentCountPerQa = [];     // [ qaName => [ agent_id => count ] ]
-        $csoOverallCount = [];     // [ agent_id => total_active_or_completed ]
+        $agentsAssignedToday = []; // [ csoKey => count ]
+        $agentCountPerQa = [];     // [ qaName => [ csoKey => count ] ]
+        $csoOverallCount = [];     // [ csoKey => total_active_or_completed ]
 
         foreach ($existingAssignments as $ea) {
             $qa = $ea->evaluator_name;
             $agId = $ea->agent_id;
+            $csoKey = $resolveCsoKey($ea, $agId);
 
             if ($ea->status !== 'CANCELLED') {
                 if (!empty($ea->ticket_id)) {
@@ -1173,13 +1218,13 @@ class AutoDistributionEngineService
                 if (!isset($agentCountPerQa[$qa])) {
                     $agentCountPerQa[$qa] = [];
                 }
-                $agentCountPerQa[$qa][$agId] = ($agentCountPerQa[$qa][$agId] ?? 0) + 1;
+                $agentCountPerQa[$qa][$csoKey] = ($agentCountPerQa[$qa][$csoKey] ?? 0) + 1;
 
-                $csoOverallCount[$agId] = ($csoOverallCount[$agId] ?? 0) + 1;
+                $csoOverallCount[$csoKey] = ($csoOverallCount[$csoKey] ?? 0) + 1;
 
-                // Track agents who already have an assignment on targetDate across ALL QAs
+                // Track CSOs who already have an assignment on targetDate across ALL QAs
                 if ($ea->assigned_at && $ea->assigned_at->isSameDay($targetDateCarbon)) {
-                    $agentsAssignedToday[$agId] = ($agentsAssignedToday[$agId] ?? 0) + 1;
+                    $agentsAssignedToday[$csoKey] = ($agentsAssignedToday[$csoKey] ?? 0) + 1;
                 }
             }
         }
@@ -1390,12 +1435,12 @@ class AutoDistributionEngineService
             throw new \Exception("Tiket transaksi mentah CRM yang memenuhi aturan tanggal harian (transaksi H-1 / maksimal {$allowedMaxPastDays} hari terakhir) belum tersedia di pool cadangan. Pastikan file tarikan CRM harian terbaru telah diunggah di Modul 7.");
         }
 
-        // Shuffle each fine-grained pool for fairness, then prioritize least-sampled agents in this period
+        // Shuffle each fine-grained pool for fairness, then prioritize least-sampled CSOs in this period
         foreach ($categorizedServicePools as $cKey => $svcs) {
             foreach ($svcs as $sKey => $col) {
-                $categorizedServicePools[$cKey][$sKey] = $col->shuffle()->sortBy(function($cand) use ($resolveAgentId, $csoOverallCount) {
-                    $agId = $resolveAgentId($cand);
-                    return $csoOverallCount[$agId] ?? 0;
+                $categorizedServicePools[$cKey][$sKey] = $col->shuffle()->sortBy(function($cand) use ($resolveCsoKey, $csoOverallCount) {
+                    $csoKey = $resolveCsoKey($cand);
+                    return $csoOverallCount[$csoKey] ?? 0;
                 })->values();
             }
         }
@@ -1591,6 +1636,7 @@ class AutoDistributionEngineService
             $csoOverallCount,
             $qaNames,
             $resolveAgentId,
+            $resolveCsoKey,
             $agentClusterMap,
             $resolveQaCluster
         ) {
@@ -1622,18 +1668,19 @@ class AutoDistributionEngineService
                         if (!empty($bakuInfo['omni_id']) && isset($assignedTicketIds[$bakuInfo['omni_id']])) continue;
 
                         $agId = $resolveAgentId($cand);
+                        $csoKey = $resolveCsoKey($cand, $agId);
 
-                        // Anti-double sampling today
-                        if (($agentsAssignedToday[$agId] ?? 0) >= $maxTodayPerAgent) continue;
+                        // Anti-double sampling today per CSO identity
+                        if (($agentsAssignedToday[$csoKey] ?? 0) >= $maxTodayPerAgent) continue;
 
-                        // HARD RULE: 1x Wajib, 2x Opsional, 3x DILARANG!
-                        $currentQaAgentCount = $agentCountPerQa[$qaName][$agId] ?? 0;
+                        // HARD RULE: 1x Wajib, 2x Opsional, 3x DILARANG (terkunci by NIK/nama CSO)!
+                        $currentQaAgentCount = $agentCountPerQa[$qaName][$csoKey] ?? 0;
                         if ($currentQaAgentCount >= self::MAX_PER_AGENT_PER_QA_MONTHLY) continue;
 
                         // Auto-Ignore CSO yang sudah 1x achieve kecuali mode 2x opsional aktif
                         if (!$allowOptional2x && $currentQaAgentCount >= 1) continue;
 
-                        $csoDone = $csoOverallCount[$agId] ?? 0;
+                        $csoDone = $csoOverallCount[$csoKey] ?? 0;
                         if ($csoDone >= (count($qaNames) * self::MAX_PER_AGENT_PER_QA_MONTHLY)) continue;
 
                         $inActiveCluster = ($qaActiveCluster === null) || (($agentClusterMap[$agId] ?? null) === $qaActiveCluster);
@@ -1689,6 +1736,7 @@ class AutoDistributionEngineService
             &$allocatedSubCategories,
             &$recordsToInsert,
             $resolveAgentId,
+            $resolveCsoKey,
             $resolveCanonicalChannelInfo,
             $targetDate,
             $period,
@@ -1699,6 +1747,7 @@ class AutoDistributionEngineService
             $bakuInfo = $foundCandidate->baku_ticket_info ?? self::resolveBakuTicketInfo($foundCandidate);
             $tid = $bakuInfo['canonical_id'];
             $agId = $resolveAgentId($foundCandidate);
+            $csoKey = $resolveCsoKey($foundCandidate, $agId);
 
             $assignedTicketIds[$tid] = true;
             if (!empty($bakuInfo['icrm_id'])) $assignedTicketIds[$bakuInfo['icrm_id']] = true;
@@ -1706,9 +1755,9 @@ class AutoDistributionEngineService
             if (!empty($bakuInfo['omni_id'])) $assignedTicketIds[$bakuInfo['omni_id']] = true;
             $assignedAssessmentIds[$foundCandidate->id] = true;
 
-            $agentsAssignedToday[$agId] = ($agentsAssignedToday[$agId] ?? 0) + 1;
-            $csoOverallCount[$agId] = ($csoOverallCount[$agId] ?? 0) + 1;
-            $agentCountPerQa[$qaName][$agId] = ($agentCountPerQa[$qaName][$agId] ?? 0) + 1;
+            $agentsAssignedToday[$csoKey] = ($agentsAssignedToday[$csoKey] ?? 0) + 1;
+            $csoOverallCount[$csoKey] = ($csoOverallCount[$csoKey] ?? 0) + 1;
+            $agentCountPerQa[$qaName][$csoKey] = ($agentCountPerQa[$qaName][$csoKey] ?? 0) + 1;
             $serviceCountPerQa[$qaName][$foundLayanan] = ($serviceCountPerQa[$qaName][$foundLayanan] ?? 0) + 1;
             $allocatedPerQa[$qaName][$foundCategory] = ($allocatedPerQa[$qaName][$foundCategory] ?? 0) + 1;
             $allocatedPerQa[$qaName]['TOTAL']++;
@@ -1744,7 +1793,7 @@ class AutoDistributionEngineService
                 'sub_category_name'  => $subCatResolved,
                 'cso_classification' => 'VERIFIED_NAKER',
                 'is_naker_verified'  => true,
-                'assignment_type'    => ($agentCountPerQa[$qaName][$agId] >= 2) ? 'ADDITIONAL' : 'MANDATORY',
+                'assignment_type'    => ($agentCountPerQa[$qaName][$csoKey] >= 2) ? 'ADDITIONAL' : 'MANDATORY',
                 'is_extra_quota'     => false,
                 'valid_until'        => $validUntil,
                 'status'             => 'ASSIGNED',
@@ -1886,11 +1935,11 @@ class AutoDistributionEngineService
             }
         }
 
-        // FASE 2: Safety Backfill (Tetap patuh pada Kategori Aktif > 0, Kluster Week, & HARD CAP Max 2x - 3x DILARANG!)
-        for ($safetyPass = 1; $safetyPass <= 4; $safetyPass++) {
+        // FASE 2: Safety Backfill (Wajib 1x CSO/hari/QA — DILARANG double di hari yang sama, urutkan layanan paling defisit)
+        for ($safetyPass = 1; $safetyPass <= 3; $safetyPass++) {
             $allowCross = ($safetyPass >= 2);
-            $allowOpt2x = ($safetyPass >= 3) && ($weeklyCsoMode >= 2 || $safetyPass === 4);
-            $maxToday = ($safetyPass <= 2) ? 1 : 2;
+            $allowOpt2x = ($safetyPass >= 3) && ($weeklyCsoMode >= 2);
+            $maxToday = 1; // Ketat: max 1 tiket per CSO per hari agar 1 QA tidak mendominasi 1 agent
             $anyAssigned = false;
 
             foreach ($normalQaNames as $qaName) {
@@ -1900,10 +1949,23 @@ class AutoDistributionEngineService
                     $catsToTry = !empty($deficitCats) ? $deficitCats : ($activeMode === 'layanan' ? $activeAllowedCategories : []);
                     if (empty($catsToTry)) break;
 
-                    $picked = $findBestCandidate($qaName, $catsToTry, $allLayananList, $selectedSubCategories, $strictSubCategory, $allowOpt2x, $allowCross, $maxToday);
+                    // Urutkan layanan dari defisit terbesar terhadap 7 Layanan Baku agar Digilive (MYICON+DIGI DM) tidak mendominasi
+                    $deficitOrderedSvcs = $allLayananList;
+                    usort($deficitOrderedSvcs, function ($s1, $s2) use ($serviceCountPerQa, $serviceTargets, $qaName) {
+                        $def1 = ($serviceTargets[$s1] ?? 0) - ($serviceCountPerQa[$qaName][$s1] ?? 0);
+                        $def2 = ($serviceTargets[$s2] ?? 0) - ($serviceCountPerQa[$qaName][$s2] ?? 0);
+                        if ($def1 !== $def2) return $def2 <=> $def1;
+                        return ($serviceCountPerQa[$qaName][$s1] ?? 0) <=> ($serviceCountPerQa[$qaName][$s2] ?? 0);
+                    });
+
+                    // Prioritaskan layanan yang kuotanya belum penuh terlebih dahulu sebelum fallback ke layanan lain
+                    $unfilledSvcs = array_values(array_filter($deficitOrderedSvcs, fn($s) => ($serviceCountPerQa[$qaName][$s] ?? 0) < ($serviceTargets[$s] ?? 0)));
+                    $svcOrderToTry = !empty($unfilledSvcs) ? array_values(array_unique(array_merge($unfilledSvcs, $deficitOrderedSvcs))) : $deficitOrderedSvcs;
+
+                    $picked = $findBestCandidate($qaName, $catsToTry, $svcOrderToTry, $selectedSubCategories, $strictSubCategory, $allowOpt2x, $allowCross, $maxToday);
                     $hasAnySubSelected = array_sum(array_map('count', $selectedSubCategories)) > 0;
                     if (!$picked && !$strictSubCategory && $hasAnySubSelected) {
-                        $picked = $findBestCandidate($qaName, $catsToTry, $allLayananList, [], false, $allowOpt2x, $allowCross, $maxToday);
+                        $picked = $findBestCandidate($qaName, $catsToTry, $svcOrderToTry, [], false, $allowOpt2x, $allowCross, $maxToday);
                     }
                     if (!$picked) break;
 
@@ -1913,7 +1975,7 @@ class AutoDistributionEngineService
                 }
             }
 
-            if (!$anyAssigned && $safetyPass >= 3) break;
+            if (!$anyAssigned && $safetyPass >= 2) break;
         }
 
         DB::beginTransaction();
@@ -2757,21 +2819,32 @@ class AutoDistributionEngineService
             }
         }
 
+        $activeAgentsById = $activeAgents->keyBy('id');
+        $resolveBatchCsoKey = function ($agId, $fallbackObj = null) use ($activeAgentsById): string {
+            $ag = $agId ? $activeAgentsById->get($agId) : null;
+            return self::normalizeCsoIdentityKey(
+                $ag?->nik ?? ($fallbackObj->employee_id ?? null),
+                $ag?->name ?? ($fallbackObj->agent_name ?? null),
+                $agId
+            );
+        };
+
         // Equitable distribution of mandatory picks across QAs with channel balancing
         $shuffledPicks = collect($agentPicks)->shuffle();
         foreach ($shuffledPicks as $item) {
             $agId = $item['agent_id'];
+            $csoKey = $resolveBatchCsoKey($agId);
             $itemChan = $item['channel'];
 
-            $availQas = collect($qaNames)->filter(function($q) use ($qaBuckets, $qaTargetQuotas, $qaAgentCounts, $agId) {
+            $availQas = collect($qaNames)->filter(function($q) use ($qaBuckets, $qaTargetQuotas, $qaAgentCounts, $csoKey) {
                 $quotaOk = count($qaBuckets[$q]) < $qaTargetQuotas[$q];
-                $agentOk = ($qaAgentCounts[$q][$agId] ?? 0) < self::MAX_PER_AGENT_PER_QA_MONTHLY;
+                $agentOk = ($qaAgentCounts[$q][$csoKey] ?? 0) < self::MAX_PER_AGENT_PER_QA_MONTHLY;
                 return $quotaOk && $agentOk;
             });
 
             if ($availQas->isEmpty()) {
-                $availQas = collect($qaNames)->filter(function($q) use ($qaAgentCounts, $agId) {
-                    return ($qaAgentCounts[$q][$agId] ?? 0) < self::MAX_PER_AGENT_PER_QA_MONTHLY;
+                $availQas = collect($qaNames)->filter(function($q) use ($qaAgentCounts, $csoKey) {
+                    return ($qaAgentCounts[$q][$csoKey] ?? 0) < self::MAX_PER_AGENT_PER_QA_MONTHLY;
                 });
             }
 
@@ -2785,7 +2858,7 @@ class AutoDistributionEngineService
 
                 $targetQa = $sortedAvail->first();
                 $qaBuckets[$targetQa][] = $item;
-                $qaAgentCounts[$targetQa][$agId] = ($qaAgentCounts[$targetQa][$agId] ?? 0) + 1;
+                $qaAgentCounts[$targetQa][$csoKey] = ($qaAgentCounts[$targetQa][$csoKey] ?? 0) + 1;
                 $qaChannelCounts[$targetQa][$itemChan] = ($qaChannelCounts[$targetQa][$itemChan] ?? 0) + 1;
             }
         }
@@ -2810,7 +2883,8 @@ class AutoDistributionEngineService
                     if (isset($usedTicketIds[$tid]) || isset($usedAssessmentIds[$cand->id])) continue;
 
                     $candAgId = $cand->agent_id ?: ($activeAgents->first()->id ?? 1);
-                    if (($qaAgentCounts[$qa][$candAgId] ?? 0) >= self::MAX_PER_AGENT_PER_QA_MONTHLY) continue;
+                    $candCsoKey = $resolveBatchCsoKey($candAgId, $cand);
+                    if (($qaAgentCounts[$qa][$candCsoKey] ?? 0) >= self::MAX_PER_AGENT_PER_QA_MONTHLY) continue;
 
                     $candChan = self::resolveChannel($cand->source_layanan ?: $cand->source_ca);
                     $chanCnt = $qaChannelCounts[$qa][$candChan] ?? 0;
@@ -2823,7 +2897,8 @@ class AutoDistributionEngineService
                 }
 
                 if ($bestCandIdx === null) {
-                    $bestCandIdx = $remIdx;
+                    $remIdx++;
+                    continue;
                 }
 
                 $candidateAsm = $remainingPool[$bestCandIdx];
@@ -2836,13 +2911,15 @@ class AutoDistributionEngineService
                 if (isset($usedTicketIds[$ticketId]) || isset($usedAssessmentIds[$candidateAsm->id])) continue;
 
                 $agId = $candidateAsm->agent_id ?: ($activeAgents->first()->id ?? 1);
-                if (($qaAgentCounts[$qa][$agId] ?? 0) >= self::MAX_PER_AGENT_PER_QA_MONTHLY) {
+                $csoKey = $resolveBatchCsoKey($agId, $candidateAsm);
+                if (($qaAgentCounts[$qa][$csoKey] ?? 0) >= self::MAX_PER_AGENT_PER_QA_MONTHLY) {
+                    $remIdx++;
                     continue;
                 }
 
                 $usedAssessmentIds[$candidateAsm->id] = true;
                 $usedTicketIds[$ticketId] = true;
-                $qaAgentCounts[$qa][$agId] = ($qaAgentCounts[$qa][$agId] ?? 0) + 1;
+                $qaAgentCounts[$qa][$csoKey] = ($qaAgentCounts[$qa][$csoKey] ?? 0) + 1;
 
                 $catName = self::resolveCategoryName($candidateAsm);
                 $channel = self::resolveChannel($candidateAsm->source_layanan ?: $candidateAsm->source_ca);
