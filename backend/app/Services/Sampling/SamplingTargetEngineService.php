@@ -15,9 +15,11 @@ use Illuminate\Support\Facades\DB;
 
 class SamplingTargetEngineService
 {
-    public const DEFAULT_TARGET_PER_QA = 280;
-    public const DEFAULT_MANDATORY_PER_CSO = 1; // 1x Wajib
-    public const OPTIONAL_MAX_PER_CSO = 2;      // 2x Opsional, 3x Dilarang
+    public const DEFAULT_TARGET_PER_QA = 197; // 133 Myicon (1x) + 8 Email (2x) + 56 Inbound (2x) in Q-Apps
+    public const EXTERNAL_TARGET_PER_QA = 83; // 16 BO + 16 OB + 51 Bad Rating (Gangguan) di luar Q-Apps
+    public const FULL_SITE_TARGET_PER_QA = 280; // 197 (Q-Apps) + 83 (Luar Q-Apps)
+    public const DEFAULT_MANDATORY_PER_CSO = 1; // Myicon 1x Wajib; Email & Inbound up to 2x
+    public const OPTIONAL_MAX_PER_CSO = 2;      // Hard Cap Max 2x, 3x Dilarang
 
     /**
      * Get default required sub-category targets (Kategori Wajib Sampling min 5 per QA).
@@ -170,26 +172,26 @@ class SamplingTargetEngineService
                 'status' => 'OPEN',
                 'daily_category_composition' => [
                     'INFORMASI' => 5,
-                    'GANGGUAN' => 0,
+                    'GANGGUAN' => 1,
                     'KELUHAN' => 5,
                     'PERMOHONAN' => 0,
                 ],
                 'daily_service_composition' => [
-                    'INBOUND' => 2,
+                    'INBOUND' => 3,
                     'EMAIL' => 1,
-                    'DIGI DM' => 2,
-                    'SOSMED' => 1,
-                    'MYICON' => 2,
-                    'OUTBOND' => 1,
-                    'BACK OFFICE' => 1,
+                    'DIGI DM' => 0,
+                    'SOSMED' => 0,
+                    'MYICON' => 7,
+                    'OUTBOND' => 0,
+                    'BACK OFFICE' => 0,
                 ],
                 'weekly_quota_targets' => [
-                    'w1' => 70,
-                    'w2' => 75,
-                    'w3' => 75,
-                    'w4' => 60,
+                    'w1' => 50,
+                    'w2' => 50,
+                    'w3' => 50,
+                    'w4' => 47,
                     'w5' => 0,
-                    'total' => 280,
+                    'total' => 197,
                     'cso_modes' => ['w1' => 1, 'w2' => 1, 'w3' => 2, 'w4' => 2, 'w5' => 2],
                 ],
                 'cso_sampling_policy' => [
@@ -495,9 +497,29 @@ class SamplingTargetEngineService
             'trainer_evaluators' => $trainerTargets->values(),
             'cso_sampling_policy' => [
                 'target_per_qa' => $targetPerEvaluator,
+                'external_target_per_qa' => max(0, self::FULL_SITE_TARGET_PER_QA - $targetPerEvaluator),
+                'full_target_per_qa' => self::FULL_SITE_TARGET_PER_QA,
                 'mandatory_per_cso' => $mandatoryPerCso,
                 'optional_max_per_cso' => self::OPTIONAL_MAX_PER_CSO,
                 'forbid_third' => true,
+            ],
+            'scheme_197_breakdown' => [
+                'qapps_total' => 197,
+                'working_days' => 19,
+                'daily_bucket_capacity' => 11,
+                'external_total' => 83,
+                'combined_total' => 280,
+                'in_apps_services' => [
+                    'MYICON' => ['cso' => 133, 'multiplier' => 1, 'monthly' => 133, 'daily' => 7, 'weekly' => null],
+                    'EMAIL' => ['cso' => 4, 'multiplier' => 2, 'monthly' => 8, 'daily' => 1, 'weekly' => 2],
+                    'INBOUND' => ['cso' => 28, 'multiplier' => 2, 'monthly' => 56, 'daily' => 3, 'weekly' => null],
+                ],
+                'external_sources' => [
+                    'BACK OFFICE' => 16,
+                    'OUTBOND' => 16,
+                    'BAD_RATING_GANGGUAN' => 51,
+                ],
+                'daily_themes' => ['KELUHAN' => 5, 'INFORMASI' => 5, 'GANGGUAN' => 1, 'PERMOHONAN' => 0],
             ],
             'weekly_quota_targets' => $weeklyTargets,
             'selected_sub_categories' => AutoDistributionEngineService::normalizeSubCategorySelections($period->selected_sub_categories ?: []),

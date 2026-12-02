@@ -266,20 +266,31 @@ export const AutoDistribution = () => {
   const [distributingDaily, setDistributingDaily] = useState(false);
   const [showDailyDistModal, setShowDailyDistModal] = useState(false);
   const DEFAULT_DAILY_SERVICE = {
-    INBOUND: 2,
+    INBOUND: 3,
     EMAIL: 1,
-    'DIGI DM': 2,
-    SOSMED: 1,
-    MYICON: 2,
-    OUTBOND: 1,
-    'BACK OFFICE': 1,
+    'DIGI DM': 0,
+    SOSMED: 0,
+    MYICON: 7,
+    OUTBOND: 0,
+    'BACK OFFICE': 0,
   };
 
   const DEFAULT_DAILY_CATEGORY = {
     INFORMASI: 5,
-    GANGGUAN: 0,
+    GANGGUAN: 1,
     KELUHAN: 5,
     PERMOHONAN: 0,
+  };
+
+  const isLegacyDefaultServiceComp = (obj) => {
+    if (!obj || typeof obj !== 'object') return false;
+    return Number(obj.INBOUND) === 2
+      && Number(obj.EMAIL) === 1
+      && Number(obj['DIGI DM']) === 2
+      && Number(obj.SOSMED) === 1
+      && Number(obj.MYICON) === 2
+      && Number(obj.OUTBOND) === 1
+      && Number(obj['BACK OFFICE']) === 1;
   };
 
   const [dailyComposition, setDailyComposition] = useState(() => {
@@ -288,8 +299,11 @@ export const AutoDistribution = () => {
       if (saved) {
         const parsed = JSON.parse(saved);
         if (parsed && typeof parsed === 'object') {
+          const schemaVer = localStorage.getItem('digiqa_sampling_schema_v');
           const total = Object.values(parsed).reduce((a, b) => a + (Number(b) || 0), 0);
-          if (total === 15) return DEFAULT_DAILY_CATEGORY;
+          if (total === 15 || (schemaVer !== '197_v1' && total === 10)) {
+            return DEFAULT_DAILY_CATEGORY;
+          }
           return parsed;
         }
       }
@@ -302,11 +316,23 @@ export const AutoDistribution = () => {
       const saved = localStorage.getItem(`digiqa_daily_svc_comp_${selectedMonth}`);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (parsed && typeof parsed === 'object') return parsed;
+        if (parsed && typeof parsed === 'object') {
+          const schemaVer = localStorage.getItem('digiqa_sampling_schema_v');
+          if (schemaVer !== '197_v1' && isLegacyDefaultServiceComp(parsed)) {
+            return DEFAULT_DAILY_SERVICE;
+          }
+          return parsed;
+        }
       }
     } catch (e) { }
     return DEFAULT_DAILY_SERVICE;
   });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('digiqa_sampling_schema_v', '197_v1');
+    } catch (e) { }
+  }, []);
 
   const [compositionTab, setCompositionTab] = useState('layanan'); // 'layanan' | 'kategori'
   const [compositionSaving, setCompositionSaving] = useState(false);
@@ -380,7 +406,7 @@ export const AutoDistribution = () => {
   const dailyCategoryTotal = Object.values(dailyComposition || {}).reduce((acc, v) => acc + (Number(v) || 0), 0);
   const dailyTotalPerQa = compositionTab === 'kategori'
     ? (dailyCategoryTotal > 0 ? dailyCategoryTotal : dailyServiceTotal)
-    : (dailyServiceTotal > 0 ? dailyServiceTotal : (dailyCategoryTotal > 0 ? dailyCategoryTotal : 13));
+    : (dailyServiceTotal > 0 ? dailyServiceTotal : (dailyCategoryTotal > 0 ? dailyCategoryTotal : 11));
   const activeDutyCount = qaRosterData?.summary?.active_duty_qas_count !== undefined
     ? qaRosterData.summary.active_duty_qas_count
     : 0;
@@ -401,19 +427,19 @@ export const AutoDistribution = () => {
   const [badRatingStats, setBadRatingStats] = useState({ total: 0, bad: 0, neutral: 0, good: 0, channels: {} });
   const badRatingFileInputRef = useRef(null);
 
-  // Dynamic Weekly Quota Targets State (Target 280, CSO 1x Wajib / 2x Opsional, + Akumulasi)
+  // Dynamic Weekly Quota Targets State (Skema Baru Q-Apps 197 + 83 Luar Apps = 280)
   const [showWeeklyTargetsModal, setShowWeeklyTargetsModal] = useState(false);
   const [weeklyTargets, setWeeklyTargets] = useState({
-    w1: 70,
-    w2: 75,
-    w3: 75,
-    w4: 60,
+    w1: 50,
+    w2: 50,
+    w3: 50,
+    w4: 47,
     w5: 0,
     cso_modes: { w1: 1, w2: 1, w3: 2, w4: 2, w5: 2 }
   });
   const [weeklyActuals, setWeeklyActuals] = useState({ w1: 0, w2: 0, w3: 0, w4: 0, w5: 0 });
   const [weeklyCsoPolicy, setWeeklyCsoPolicy] = useState({
-    target_per_qa: 280,
+    target_per_qa: 197,
     mandatory_per_cso: 1,
     optional_max_per_cso: 2,
     forbid_third: true,
@@ -1331,6 +1357,7 @@ export const AutoDistribution = () => {
     const services = ['INBOUND', 'EMAIL', 'DIGI DM', 'SOSMED', 'MYICON', 'OUTBOND', 'BACK OFFICE'];
     const curTotal = Object.values(currentSvc || {}).reduce((a, b) => a + (Number(b) || 0), 0);
     if (curTotal <= 0) {
+      if (total === 11) return { INBOUND: 3, EMAIL: 1, 'DIGI DM': 0, SOSMED: 0, MYICON: 7, OUTBOND: 0, 'BACK OFFICE': 0 };
       if (total === 10) return { INBOUND: 2, EMAIL: 1, 'DIGI DM': 1, SOSMED: 1, MYICON: 3, OUTBOND: 1, 'BACK OFFICE': 1 };
       if (total === 13) return { INBOUND: 2, EMAIL: 1, 'DIGI DM': 2, SOSMED: 2, MYICON: 2, OUTBOND: 2, 'BACK OFFICE': 2 };
       if (total === 15) return { INBOUND: 3, EMAIL: 2, 'DIGI DM': 2, SOSMED: 2, MYICON: 2, OUTBOND: 2, 'BACK OFFICE': 2 };
@@ -1384,10 +1411,13 @@ export const AutoDistribution = () => {
   };
 
   const handleApplyPresetQuota = async (presetTotal) => {
-    let newComp = { INFORMASI: 5, GANGGUAN: 0, KELUHAN: 5, PERMOHONAN: 0 };
-    let newSvc = { INBOUND: 2, EMAIL: 1, 'DIGI DM': 2, SOSMED: 1, MYICON: 2, OUTBOND: 1, 'BACK OFFICE': 1 };
+    let newComp = { INFORMASI: 5, GANGGUAN: 1, KELUHAN: 5, PERMOHONAN: 0 };
+    let newSvc = { INBOUND: 3, EMAIL: 1, 'DIGI DM': 0, SOSMED: 0, MYICON: 7, OUTBOND: 0, 'BACK OFFICE': 0 };
 
-    if (presetTotal === 10) {
+    if (presetTotal === 11) {
+      newComp = { INFORMASI: 5, GANGGUAN: 1, KELUHAN: 5, PERMOHONAN: 0 };
+      newSvc = { INBOUND: 3, EMAIL: 1, 'DIGI DM': 0, SOSMED: 0, MYICON: 7, OUTBOND: 0, 'BACK OFFICE': 0 };
+    } else if (presetTotal === 10) {
       newComp = { INFORMASI: 5, GANGGUAN: 0, KELUHAN: 5, PERMOHONAN: 0 };
       newSvc = { INBOUND: 2, EMAIL: 1, 'DIGI DM': 2, SOSMED: 1, MYICON: 2, OUTBOND: 1, 'BACK OFFICE': 1 };
     } else if (presetTotal === 13) {
@@ -1410,7 +1440,9 @@ export const AutoDistribution = () => {
       localStorage.setItem(`digiqa_daily_comp_${selectedMonth}`, JSON.stringify(newComp));
       localStorage.setItem(`digiqa_daily_svc_comp_${selectedMonth}`, JSON.stringify(newSvc));
       await api.saveSamplingComposition(selectedMonth, newComp, newSvc, selectedSubCategories);
-      showToast(`Preset kuota ${presetTotal} tiket/QA diterapkan & tersimpan.`);
+      showToast(presetTotal === 11
+        ? 'Skema Baru 197 (11 Tiket/Hari: 7 Myicon + 3 Inbound + 1 Email [Max 2/mgg] • 5 Info + 5 Kel + 1 Ggn) diterapkan.'
+        : `Preset kuota ${presetTotal} tiket/QA diterapkan & tersimpan.`);
     } catch (e) {
       showToast(`Preset kuota ${presetTotal} tiket/QA diterapkan.`);
     }
@@ -1419,18 +1451,18 @@ export const AutoDistribution = () => {
   const handleResetCompositionToDefault = async () => {
     const standardComp = {
       INFORMASI: 5,
-      GANGGUAN: 0,
+      GANGGUAN: 1,
       KELUHAN: 5,
       PERMOHONAN: 0
     };
     const standardSvc = {
-      INBOUND: 2,
+      INBOUND: 3,
       EMAIL: 1,
-      'DIGI DM': 2,
-      SOSMED: 1,
-      MYICON: 2,
-      OUTBOND: 1,
-      'BACK OFFICE': 1
+      'DIGI DM': 0,
+      SOSMED: 0,
+      MYICON: 7,
+      OUTBOND: 0,
+      'BACK OFFICE': 0
     };
     setDailyComposition(standardComp);
     setDailyServiceComposition(standardSvc);
@@ -1439,7 +1471,7 @@ export const AutoDistribution = () => {
       localStorage.setItem(`digiqa_daily_svc_comp_${selectedMonth}`, JSON.stringify(standardSvc));
       await api.saveSamplingComposition(selectedMonth, standardComp, standardSvc, selectedSubCategories);
     } catch (e) { }
-    showToast('Komposisi harian disetel ke Standar 10 Tiket/QA (5 Informasi + 5 Keluhan • 7 Layanan Baku).');
+    showToast('Komposisi harian disetel ke Skema 197 (11 Tiket/QA: 7 Myicon + 3 Inbound + 1 Email [Max 2/mgg] • 5 Keluhan + 5 Informasi + 1 Gangguan).');
   };
 
   const handleExecuteDailyDistribution = async (e) => {
@@ -10662,18 +10694,25 @@ export const AutoDistribution = () => {
                   {/* Modal Body */}
                   <form onSubmit={handleExecuteDailyDistribution} className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
                     {/* Info Card Banner */}
-                    <div className="p-3 bg-blue-50/70 border border-blue-200 rounded-2xl flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 text-xs text-blue-950 font-medium">
-                        <Info className="w-4 h-4 text-blue-600 shrink-0" />
-                        <span>Default: 10 tiket Q-Apps (5 Informasi + 5 Keluhan) dengan acuan 7 Layanan & Kluster Week CSO.</span>
+                    <div className="p-3 bg-blue-50/70 border border-blue-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="flex items-start gap-2 text-xs text-blue-950 font-medium">
+                        <Info className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+                        <div>
+                          <span>
+                            <strong>Skema Baru Q-Apps (197/QA • 11/Hari):</strong> Myicon 7/hr (133×1x), Inbound 3/hr (28×2x=56), Email 1/hr Max <strong>2/minggu</strong> (4×2x=8). Tema: <strong>5 Keluhan + 5 Informasi + 1 Gangguan</strong>.
+                          </span>
+                          <span className="block text-[10.5px] text-blue-800/80 mt-0.5">
+                            Sisa 83 sampling dicari di luar Q-Apps: <strong>16 BO</strong> + <strong>16 OB</strong> + <strong>51 Bad Rating (Gangguan)</strong> = Total 280/QA.
+                          </span>
+                        </div>
                       </div>
                       <button
                         type="button"
                         onClick={handleResetCompositionToDefault}
-                        className="px-2.5 py-1 rounded-lg bg-white hover:bg-blue-100/50 text-blue-800 border border-blue-200 text-[11px] font-bold shrink-0 transition cursor-pointer shadow-2xs"
-                        title="Kembalikan ke Standar 10 Tiket (5 Informasi + 5 Keluhan)"
+                        className="px-2.5 py-1 rounded-lg bg-white hover:bg-blue-100/50 text-blue-800 border border-blue-200 text-[11px] font-bold shrink-0 transition cursor-pointer shadow-2xs self-end sm:self-center"
+                        title="Kembalikan ke Standar Skema 197 (11 Tiket: 7 Myicon + 3 Inbound + 1 Email • 5 Keluhan + 5 Informasi + 1 Gangguan)"
                       >
-                        Reset Standar (10)
+                        Reset Standar (11)
                       </button>
                     </div>
 
@@ -10694,8 +10733,8 @@ export const AutoDistribution = () => {
 
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                         {[
-                          { total: 10, title: '⭐ 10 Tiket', sub: '5 Info + 5 Keluhan' },
-                          { total: 13, title: '13 Tiket', sub: '7 Layanan Baku' },
+                          { total: 11, title: '⭐ 11 Tiket', sub: 'Skema 197 (5K+5I+1G)' },
+                          { total: 10, title: '10 Tiket', sub: '5 Info + 5 Keluhan' },
                           { total: 15, title: '15 Tiket', sub: 'Target SPV' },
                           { total: 20, title: '20 Tiket', sub: 'Volume Ekstra' },
                         ].map((preset) => {
@@ -10804,7 +10843,7 @@ export const AutoDistribution = () => {
                                 <span className="w-2 h-2 rounded-full bg-sky-500 shrink-0"></span>
                                 <strong className="text-xs font-bold text-slate-900 truncate">1. INBOUND</strong>
                               </div>
-                              <p className="text-[10px] text-slate-500 truncate">Telepon Masuk 123</p>
+                              <p className="text-[10px] text-slate-500 truncate">Telepon 123 • 28 CSO × 2x (56/bln)</p>
                             </div>
                             <div className="flex items-center gap-1 shrink-0">
                               <button
@@ -10818,7 +10857,7 @@ export const AutoDistribution = () => {
                                 type="number"
                                 min="0"
                                 max="50"
-                                value={dailyServiceComposition.INBOUND ?? 2}
+                                value={dailyServiceComposition.INBOUND ?? 3}
                                 onChange={(e) => handleServiceChange('INBOUND', e.target.value)}
                                 className="w-11 h-7 text-center font-mono font-bold text-xs bg-white border border-sky-300 rounded-lg focus:ring-1 focus:ring-sky-500 focus:outline-none"
                               />
@@ -10838,8 +10877,9 @@ export const AutoDistribution = () => {
                               <div className="flex items-center gap-1.5">
                                 <span className="w-2 h-2 rounded-full bg-violet-500 shrink-0"></span>
                                 <strong className="text-xs font-bold text-slate-900 truncate">2. EMAIL</strong>
+                                <span className="px-1.5 py-0.2 rounded text-[8.5px] font-bold bg-violet-100 text-violet-800 shrink-0">2/mgg</span>
                               </div>
-                              <p className="text-[10px] text-slate-500 truncate">Email Masuk</p>
+                              <p className="text-[10px] text-slate-500 truncate">4 CSO × 2x (8/bln)</p>
                             </div>
                             <div className="flex items-center gap-1 shrink-0">
                               <button
@@ -10943,8 +10983,9 @@ export const AutoDistribution = () => {
                               <div className="flex items-center gap-1.5">
                                 <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
                                 <strong className="text-xs font-bold text-slate-900 truncate">5. MYICON</strong>
+                                <span className="px-1.5 py-0.2 rounded text-[8.5px] font-bold bg-emerald-100 text-emerald-800 shrink-0">1x CSO</span>
                               </div>
-                              <p className="text-[10px] text-slate-500 truncate">Digilive MyIcon+ (iChat)</p>
+                              <p className="text-[10px] text-slate-500 truncate">iChat • 133 CSO × 1x (133/bln)</p>
                             </div>
                             <div className="flex items-center gap-1 shrink-0">
                               <button
@@ -11777,7 +11818,7 @@ export const AutoDistribution = () => {
                           Setting Target Mingguan (W1–W4/W5), Komposisi CSO & Akumulasi
                         </h3>
                         <p className="text-[11px] text-slate-500">
-                          Periode: <strong className="text-slate-800">{selectedMonth}</strong> • Target Bulanan: <strong className="text-slate-900 font-mono">{weeklyCsoPolicy?.target_per_qa || 280} Tiket / QA</strong>
+                          Periode: <strong className="text-slate-800">{selectedMonth}</strong> • Target Q-Apps: <strong className="text-slate-900 font-mono">{weeklyCsoPolicy?.target_per_qa || 197} Tiket / QA</strong> (Sisa 83 di luar Apps = 280)
                         </p>
                       </div>
                     </div>
@@ -11791,36 +11832,52 @@ export const AutoDistribution = () => {
                   </div>
 
                   <form onSubmit={handleSaveWeeklyTargets} className="space-y-4 text-xs">
-                    {/* Kebijakan Sampling Per CSO */}
+                    {/* Kebijakan Sampling Per CSO & Skema 197 */}
                     <div className="p-3 bg-purple-50 border border-purple-200 rounded-xl space-y-2">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <div className="text-[11px] font-bold text-purple-950 flex items-center gap-1.5">
                           <Target className="w-3.5 h-3.5 text-purple-600 flex-shrink-0" />
-                          <span>Aturan Target Sampling Per CSO (1x Wajib • 2x Opsional • 3x Dilarang)</span>
+                          <span>Skema Sampling Q-Apps 197 (+ 83 Luar Apps = 280)</span>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setWeeklyTargets({ w1: 70, w2: 75, w3: 75, w4: 60, w5: 0, cso_modes: { w1: 1, w2: 1, w3: 2, w4: 2, w5: 2 } });
-                            setWeeklyCsoPolicy(p => ({ ...p, target_per_qa: 280, mandatory_per_cso: 1, optional_max_per_cso: 2, forbid_third: true }));
-                          }}
-                          className="px-2.5 py-1 rounded-lg bg-white border border-purple-300 text-purple-800 font-bold text-[10px] hover:bg-purple-100 cursor-pointer shrink-0"
-                        >
-                          Preset Standar 280 (1x CSO = ~170 + Sisa ~110)
-                        </button>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setWeeklyTargets({ w1: 50, w2: 50, w3: 50, w4: 47, w5: 0, cso_modes: { w1: 1, w2: 1, w3: 2, w4: 2, w5: 2 } });
+                              setWeeklyCsoPolicy(p => ({ ...p, target_per_qa: 197, mandatory_per_cso: 1, optional_max_per_cso: 2, forbid_third: true }));
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-purple-600 text-white font-bold text-[10px] hover:bg-purple-700 cursor-pointer shrink-0"
+                          >
+                            ⭐ Preset Skema 197 (Q-Apps)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setWeeklyTargets({ w1: 70, w2: 75, w3: 75, w4: 60, w5: 0, cso_modes: { w1: 1, w2: 1, w3: 2, w4: 2, w5: 2 } });
+                              setWeeklyCsoPolicy(p => ({ ...p, target_per_qa: 280, mandatory_per_cso: 1, optional_max_per_cso: 2, forbid_third: true }));
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-white border border-purple-300 text-purple-800 font-bold text-[10px] hover:bg-purple-100 cursor-pointer shrink-0"
+                          >
+                            Preset Full 280
+                          </button>
+                        </div>
                       </div>
-                      <div className="grid grid-cols-3 gap-2 text-[10.5px]">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10.5px]">
                         <div className="p-2 bg-white rounded-lg border border-emerald-200 text-emerald-900 font-semibold text-center">
-                          ✓ <strong>1x / CSO: WAJIB</strong><br />
-                          <span className="text-[9.5px] text-emerald-700">~{siteSummary?.total_cso || 170} CSO (~170 Tiket)</span>
+                          <strong>MYICON: 133</strong><br />
+                          <span className="text-[9.5px] text-emerald-700">133 CSO × 1x (7/hr)</span>
                         </div>
-                        <div className="p-2 bg-white rounded-lg border border-indigo-200 text-indigo-900 font-semibold text-center">
-                          ⚡ <strong>2x / CSO: OPSIONAL</strong><br />
-                          <span className="text-[9.5px] text-indigo-700">Untuk Sisa ~110 & Kategori</span>
+                        <div className="p-2 bg-white rounded-lg border border-sky-200 text-sky-900 font-semibold text-center">
+                          <strong>INBOUND: 56</strong><br />
+                          <span className="text-[9.5px] text-sky-700">28 CSO × 2x (3/hr)</span>
                         </div>
-                        <div className="p-2 bg-white rounded-lg border border-rose-200 text-rose-900 font-semibold text-center">
-                          ⛔ <strong>3x / CSO: DILARANG</strong><br />
-                          <span className="text-[9.5px] text-rose-700">Hard Cap Max 2x / QA</span>
+                        <div className="p-2 bg-white rounded-lg border border-violet-200 text-violet-900 font-semibold text-center">
+                          <strong>EMAIL: 8</strong><br />
+                          <span className="text-[9.5px] text-violet-700">4 CSO × 2x (2/mgg)</span>
+                        </div>
+                        <div className="p-2 bg-white rounded-lg border border-amber-200 text-amber-900 font-semibold text-center">
+                          <strong>LUAR APPS: 83</strong><br />
+                          <span className="text-[9.5px] text-amber-700">16 BO + 16 OB + 51 Badrat</span>
                         </div>
                       </div>
                     </div>
@@ -11927,19 +11984,19 @@ export const AutoDistribution = () => {
                         (Number(weeklyTargets.w3) || 0) +
                         (Number(weeklyTargets.w4) || 0) +
                         (Number(weeklyTargets.w5) || 0);
-                      const isExact280 = totalCalculated === 280;
-                      const csoBase = siteSummary?.total_cso || 170;
-                      const remainingBuffer = Math.max(0, totalCalculated - csoBase);
+                      const targetGoal = Number(weeklyCsoPolicy?.target_per_qa) || 197;
+                      const isExactGoal = totalCalculated === 197 || totalCalculated === 280 || totalCalculated === targetGoal;
+                      const externalCount = totalCalculated <= 197 ? Math.max(0, 280 - totalCalculated) : 0;
 
                       return (
-                        <div className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs font-bold ${isExact280 ? 'bg-emerald-50 border-emerald-300 text-emerald-950' : 'bg-amber-50 border-amber-300 text-amber-950'
+                        <div className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs font-bold ${isExactGoal ? 'bg-emerald-50 border-emerald-300 text-emerald-950' : 'bg-amber-50 border-amber-300 text-amber-950'
                           }`}>
                           <div className="flex items-center gap-1.5">
-                            {isExact280 ? <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" /> : <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />}
+                            {isExactGoal ? <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" /> : <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />}
                             <div>
-                              <span>Akumulasi Target W1–W5: <strong>{totalCalculated}</strong> / 280 Tiket</span>
+                              <span>Akumulasi Target Q-Apps W1–W5: <strong>{totalCalculated}</strong> / {targetGoal} Tiket</span>
                               <span className="text-[10px] font-normal block">
-                                Rincian: <strong>{csoBase}</strong> Tiket (1x CSO Wajib) + <strong>{remainingBuffer}</strong> Tiket Sisa (Tematik / 2x Opsional)
+                                In-Apps: <strong>{totalCalculated}</strong> (Myicon 133 + Inbound 56 + Email 8) + Luar Q-Apps: <strong>{externalCount}</strong> (16 BO + 16 OB + 51 Badrat) = <strong>280</strong>
                               </span>
                             </div>
                           </div>
