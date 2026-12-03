@@ -442,7 +442,7 @@ export const QASamplingWorksheet = () => {
     }
     if (!icrmId) {
       const textToScan = [item.notes, item.summary, item.issue_description, item.note, item.Note].filter(Boolean).join(' ');
-      const mDirect = textToScan.match(/\b(R[0-9A-Z]{7,12})\b/i);
+      const mDirect = textToScan.match(/\b([A-Z]{1,3}[0-9][0-9A-Z]{5,12})\b/i);
       if (mDirect && mDirect[1] && isValidIcrm(mDirect[1])) {
         icrmId = mDirect[1].toUpperCase();
       }
@@ -6271,6 +6271,18 @@ export const QASamplingWorksheet = () => {
                           </span>
                         </div>
                       </div>
+
+                      {/* Row 6: Keterangan / Laporan Tiket */}
+                      {(selectedTicket.summary || selectedTicket.notes) && (
+                        <div className="p-3 sm:px-4 bg-slate-50/60 flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                          <span className="text-slate-500 font-medium text-[11px] shrink-0">Keterangan / Laporan Tiket</span>
+                          <p className="text-xs text-slate-800 font-medium sm:text-right leading-relaxed break-words max-w-2xl">
+                            {selectedTicket.summary && selectedTicket.notes && !String(selectedTicket.notes).includes(selectedTicket.summary)
+                              ? `${selectedTicket.summary} • ${selectedTicket.notes}`
+                              : (selectedTicket.notes || selectedTicket.summary)}
+                          </p>
+                        </div>
+                      )}
                     </div>
                   </div>
 

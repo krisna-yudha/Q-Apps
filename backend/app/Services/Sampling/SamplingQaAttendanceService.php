@@ -411,7 +411,7 @@ class SamplingQaAttendanceService
 
             $dailySvc = $period->daily_service_composition ?: AutoDistributionEngineService::DAILY_SERVICE_TARGETS;
             $dailyComp = $period->daily_category_composition ?: AutoDistributionEngineService::DAILY_CATEGORY_TARGETS;
-            $dailyTotalTarget = array_sum($dailySvc) ?: (array_sum($dailyComp) ?: 13);
+            $dailyTotalTarget = array_sum($dailySvc) ?: (array_sum($dailyComp) ?: 11);
 
             if ($assignedToday < $dailyTotalTarget) {
                 try {

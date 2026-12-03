@@ -510,7 +510,7 @@ class SamplingDistributionController extends Controller
 
             if (!$icrmId) {
                 $textToScan = trim(($item->notes ?? '') . ' ' . ($asm?->notes ?? '') . ' ' . ($asm?->summary ?? ''));
-                if (preg_match('/\b(R[0-9A-Z]{7,12})\b/i', $textToScan, $mDirect)) {
+                if (preg_match('/\b([A-Z]{1,3}[0-9][0-9A-Z]{5,12})\b/i', $textToScan, $mDirect)) {
                     $candIcrm = strtoupper(trim($mDirect[1]));
                     if (\App\Services\Sampling\AutoDistributionEngineService::isValidIcrmTicketId($candIcrm) && $candIcrm !== $ichatId && $candIcrm !== $omniId) {
                         $icrmId = $candIcrm;
@@ -660,10 +660,12 @@ class SamplingDistributionController extends Controller
                 
                 // Detail Tiket Lengkap
                 'category_name' => $item->category_name ?: ($asm ? AutoDistributionEngineService::resolveCategoryName($asm) : ($asm?->category?->name ?: 'GANGGUAN')),
-                'sub_category_name' => $item->sub_category_name ?: ($asm?->subCategory?->name ?: ($asm?->sub_category_name ?: '-')),
+                'sub_category_name' => (!empty($item->sub_category_name) && !in_array(strtoupper(trim($item->sub_category_name)), ['-', 'UMUM'], true))
+                    ? $item->sub_category_name
+                    : ($asm?->subCategory?->name ?: ($item->sub_category_name ?: '-')),
                 'platform_name' => $asm?->platform?->name ?: ($item->channel ?: 'Digilive'),
-                'customer_name' => $asm?->customer_name ?: 'Pelanggan',
-                'customer_phone' => $asm?->customer_phone ?: '-',
+                'customer_name' => ($item->customer_name && $item->customer_name !== 'Pelanggan') ? $item->customer_name : ($asm?->customer_name ?: ($item->customer_name ?: 'Pelanggan')),
+                'customer_phone' => ($item->customer_phone && $item->customer_phone !== '-') ? $item->customer_phone : ($asm?->customer_phone ?: '-'),
                 'transaction_at' => $asm?->transaction_at ? $asm->transaction_at->format('Y-m-d H:i:s') : ($item->assigned_at ? $item->assigned_at->format('Y-m-d H:i:s') : null),
                 'measurement_at' => $asm?->measurement_at ? $asm->measurement_at->format('Y-m-d H:i:s') : null,
                 'transaction_duration_seconds' => $asm?->transaction_duration_seconds,

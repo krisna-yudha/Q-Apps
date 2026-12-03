@@ -1205,7 +1205,7 @@ class QsfImportService
                         'hashtag'                      => $rawHashtag,
                         'ever_changed'                 => in_array(strtoupper(trim((string)($rawEverChanged ?? ''))), ['YA', '1', 'TRUE', 'YES']),
                         'score_ca'                     => $isCrmRaw ? null : $cleanCa,
-                        'summary'                      => $rawSummary ?: self::extractValue($row, ['Ket Summary', 'summary', 'Catatan', 'Kesimpulan']),
+                        'summary'                      => $rawSummary ?: self::extractValue($row, ['Ket Summary', 'summary', 'Catatan', 'Kesimpulan', 'notes', 'issue_description', 'isiLaporan', 'isilaporan', 'isi_laporan', 'keluhan', 'keterangan']),
                         'recommendation'               => self::extractValue($row, ['Rekomendasi', 'recommendation', 'Saran']),
                         'recommendation_note'          => self::extractValue($row, ['Ket Rekomendasi', 'recommendation_note', 'Catatan Rekomendasi']),
                         'source'                       => $isCrmRaw ? 'CRM_RAW' : 'QSF',
