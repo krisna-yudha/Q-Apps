@@ -222,6 +222,10 @@ export const AutoDistribution = () => {
   });
   const [previewFilterTab, setPreviewFilterTab] = useState('sop_balanced'); // 'sop_balanced' | 'eliminated_bad_rating' | 'eliminated_real_monit' | 'eliminated_alarm' | 'eliminated_date' | 'matched' | 'unmatched' | 'non_smg' | 'no_response'
   const [previewSearchTerm, setPreviewSearchTerm] = useState('');
+  const [previewBakuFilter, setPreviewBakuFilter] = useState('ALL'); // 'ALL' | 'ICHAT' | 'OMNI' | 'ICRM'
+  const [previewConfidenceFilter, setPreviewConfidenceFilter] = useState('ALL'); // 'ALL' | 'EXACT_ID' | 'WEAK' | 'CONFLICT'
+  const [highlightIchat, setHighlightIchat] = useState(true);
+  const [previewRowLimit, setPreviewRowLimit] = useState(100);
   const [injectSelection, setInjectSelection] = useState('sop_digilive_balanced'); // 'sop_digilive_balanced' | 'matched_only' | 'all_smg'
   const [showAdvancedInjectSettings, setShowAdvancedInjectSettings] = useState(false); // Sembunyikan opsi lanjutan secara default agar UI bersih & tidak pusing
 
@@ -5241,6 +5245,10 @@ export const AutoDistribution = () => {
           });
           setPreviewFilterTab('sop_balanced');
           setPreviewSearchTerm('');
+          setPreviewBakuFilter('ALL');
+          setPreviewConfidenceFilter('ALL');
+          setHighlightIchat(true);
+          setPreviewRowLimit(100);
           setInjectSelection('sop_digilive_balanced');
           setShowAdvancedInjectSettings(false);
           setImportFile(null);
@@ -8983,198 +8991,370 @@ export const AutoDistribution = () => {
                             </div>
                           </div>
 
-                          {/* Paket D: Ringkasan Validasi & Balance Confidence Sebelum Injeksi */}
-                          <div className="flex items-center gap-2 flex-wrap text-[10px] pt-0.5">
-                            <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold">
-                              EXACT ID: {(matchingResult.exactMatchCount ?? matchingResult.matched.length).toLocaleString('id-ID')}
-                            </span>
-                            <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 font-bold">
-                              WEAK / CEK ULANG: {(matchingResult.weakMatchCount || 0).toLocaleString('id-ID')}
-                            </span>
-                            <span className="px-2 py-0.5 rounded-md bg-rose-50 text-rose-800 border border-rose-200 font-bold">
-                              CONFLICT (Ditolak): {(matchingResult.conflictCount || 0).toLocaleString('id-ID')}
-                            </span>
-                            <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200 font-semibold">
-                              Balance Digilive: iChat {matchingResult.ichatPelangganCount.toLocaleString('id-ID')} vs Omni {(matchingResult.omniNonPelangganCount + matchingResult.omniPelangganCount).toLocaleString('id-ID')}
-                            </span>
+                          {/* Paket D: Ringkasan Validasi & Highlight Filter iChat / Omni / Confidence Sebelum Injeksi */}
+                          <div className="flex items-center justify-between gap-2 flex-wrap text-[10px] pt-0.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const next = previewBakuFilter === 'ICHAT' ? 'ALL' : 'ICHAT';
+                                  setPreviewBakuFilter(next);
+                                  setPreviewRowLimit(100);
+                                  if (next === 'ICHAT' && previewFilterTab === 'sop_balanced' && (matchingResult.ichatPelangganCount || 0) > 0) {
+                                    setPreviewFilterTab('matched');
+                                  }
+                                }}
+                                className={`px-2.5 py-1 rounded-md border font-bold transition cursor-pointer flex items-center gap-1 ${previewBakuFilter === 'ICHAT'
+                                  ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs ring-2 ring-emerald-300'
+                                  : 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+                                  }`}
+                                title="Filter & tampilkan seluruh tiket iChat MyIcon+ beserta Ref iCRM-nya"
+                              >
+                                <span className={`w-1.5 h-1.5 rounded-full ${previewBakuFilter === 'ICHAT' ? 'bg-white' : 'bg-emerald-500 animate-pulse'}`} />
+                                <span>Tiket iChat: {matchingResult.ichatPelangganCount.toLocaleString('id-ID')}</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPreviewBakuFilter(prev => prev === 'OMNI' ? 'ALL' : 'OMNI');
+                                  setPreviewRowLimit(100);
+                                }}
+                                className={`px-2 py-1 rounded-md border font-bold transition cursor-pointer ${previewBakuFilter === 'OMNI'
+                                  ? 'bg-purple-600 text-white border-purple-700 shadow-xs'
+                                  : 'bg-purple-50 text-purple-800 border-purple-200 hover:bg-purple-100'
+                                  }`}
+                                title="Filter hanya tiket Omni"
+                              >
+                                Omni: {(matchingResult.omniNonPelangganCount + matchingResult.omniPelangganCount).toLocaleString('id-ID')}
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPreviewBakuFilter(prev => prev === 'ICRM' ? 'ALL' : 'ICRM');
+                                  setPreviewRowLimit(100);
+                                }}
+                                className={`px-2 py-1 rounded-md border font-bold transition cursor-pointer ${previewBakuFilter === 'ICRM'
+                                  ? 'bg-blue-600 text-white border-blue-700 shadow-xs'
+                                  : 'bg-blue-50 text-blue-800 border-blue-200 hover:bg-blue-100'
+                                  }`}
+                                title="Filter hanya tiket non-Digilive iCRM"
+                              >
+                                iCRM Lain: {(matchingResult.otherChannelsCount || 0).toLocaleString('id-ID')}
+                              </button>
+
+                              <span className="text-slate-300 mx-0.5">|</span>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPreviewConfidenceFilter(prev => prev === 'EXACT_ID' ? 'ALL' : 'EXACT_ID');
+                                  setPreviewRowLimit(100);
+                                }}
+                                className={`px-2 py-1 rounded-md border font-bold transition cursor-pointer ${previewConfidenceFilter === 'EXACT_ID'
+                                  ? 'bg-emerald-700 text-white border-emerald-800 shadow-xs'
+                                  : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                                  }`}
+                              >
+                                EXACT ID: {(matchingResult.exactMatchCount ?? matchingResult.matched.length).toLocaleString('id-ID')}
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPreviewConfidenceFilter(prev => prev === 'WEAK' ? 'ALL' : 'WEAK');
+                                  setPreviewRowLimit(100);
+                                }}
+                                className={`px-2 py-1 rounded-md border font-bold transition cursor-pointer ${previewConfidenceFilter === 'WEAK'
+                                  ? 'bg-amber-600 text-white border-amber-700 shadow-xs'
+                                  : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                                  }`}
+                              >
+                                WEAK / CEK ULANG: {(matchingResult.weakMatchCount || 0).toLocaleString('id-ID')}
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const next = previewConfidenceFilter === 'CONFLICT' ? 'ALL' : 'CONFLICT';
+                                  setPreviewConfidenceFilter(next);
+                                  setPreviewRowLimit(100);
+                                  if (next === 'CONFLICT' && previewFilterTab !== 'weak_or_conflict') {
+                                    setPreviewFilterTab('weak_or_conflict');
+                                  }
+                                }}
+                                className={`px-2 py-1 rounded-md border font-bold transition cursor-pointer ${previewConfidenceFilter === 'CONFLICT'
+                                  ? 'bg-rose-600 text-white border-rose-700 shadow-xs'
+                                  : 'bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100'
+                                  }`}
+                              >
+                                CONFLICT (Ditolak): {(matchingResult.conflictCount || 0).toLocaleString('id-ID')}
+                              </button>
+                            </div>
+
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setHighlightIchat(v => !v)}
+                                className={`px-2 py-1 rounded-md border font-bold transition cursor-pointer ${highlightIchat
+                                  ? 'bg-emerald-600/10 text-emerald-800 border-emerald-400'
+                                  : 'bg-white text-slate-500 border-slate-200 hover:bg-slate-100'
+                                  }`}
+                                title="Sorot baris tiket iChat dengan warna hijau agar langsung terlihat"
+                              >
+                                {highlightIchat ? '✨ Highlight iChat: Aktif' : 'Highlight iChat: Nonaktif'}
+                              </button>
+                              {(previewBakuFilter !== 'ALL' || previewConfidenceFilter !== 'ALL') && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setPreviewBakuFilter('ALL');
+                                    setPreviewConfidenceFilter('ALL');
+                                    setPreviewRowLimit(100);
+                                  }}
+                                  className="px-2 py-1 rounded-md bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold cursor-pointer transition"
+                                >
+                                  Reset Filter
+                                </button>
+                              )}
+                            </div>
                           </div>
                         </div>
 
-                        {/* Table Content */}
-                        <div className="bg-white rounded-xl border border-slate-200 max-h-60 overflow-y-auto overflow-x-auto shadow-2xs relative">
-                          <table className="w-full text-[11px] text-left border-collapse">
-                            <thead className="bg-slate-100 text-slate-800 sticky top-0 z-20 font-bold border-b border-slate-200">
-                              <tr>
-                                <th className="py-2.5 px-3 text-center whitespace-nowrap w-10">No</th>
-                                <th className="py-2.5 px-3 whitespace-nowrap min-w-[110px]">Tipe Baku</th>
-                                <th className="py-2.5 px-3 whitespace-nowrap min-w-[140px]">ID Tiket Baku</th>
-                                <th className="py-2.5 px-3 whitespace-nowrap min-w-[130px]">Ref Silang</th>
-                                <th className="py-2.5 px-3 whitespace-nowrap min-w-[150px]">Nama CSO (Agent)</th>
-                                <th className="py-2.5 px-3 whitespace-nowrap min-w-[130px]">Kanal & Tipe</th>
-                                <th className="py-2.5 px-3 whitespace-nowrap min-w-[140px]">Kategori & Kondisi</th>
-                                <th className="py-2.5 px-3 whitespace-nowrap min-w-[130px]">Pelanggan / IDPEL</th>
-                                <th className="py-2.5 px-3 text-center whitespace-nowrap min-w-[130px]">Status Validasi</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-100 font-medium bg-white">
-                              {(() => {
-                                let displayList = [];
-                                if (previewFilterTab === 'sop_balanced') {
-                                  displayList = (matchingResult.sopBalanced && matchingResult.sopBalanced.length > 0)
-                                    ? matchingResult.sopBalanced
-                                    : (matchingResult.matched || []);
-                                }
-                                else if (previewFilterTab === 'eliminated_bad_rating') displayList = matchingResult.eliminatedBadRating || [];
-                                else if (previewFilterTab === 'eliminated_real_monit') displayList = matchingResult.eliminatedRealMonit || [];
-                                else if (previewFilterTab === 'eliminated_alarm') displayList = matchingResult.eliminatedAlarm || [];
-                                else if (previewFilterTab === 'eliminated_date') displayList = matchingResult.eliminatedSameDayOrFuture || [];
-                                else if (previewFilterTab === 'matched') displayList = matchingResult.matched;
-                                else if (previewFilterTab === 'unmatched') displayList = matchingResult.unmatchedSmg;
-                                else if (previewFilterTab === 'non_smg') displayList = matchingResult.nonSmgRows;
-                                else if (previewFilterTab === 'no_response') displayList = matchingResult.noResponseRows;
-                                else if (previewFilterTab === 'weak_or_conflict') {
-                                  displayList = [
-                                    ...(matchingResult.conflictRows || []),
-                                    ...(matchingResult.matched || []).filter(r => r.match_confidence === 'WEAK'),
-                                  ];
-                                }
-                                else displayList = matchingResult.sopBalanced || matchingResult.matched;
+                        {/* Table Content + Footer Computed Cleanly */}
+                        {(() => {
+                          let displayList = [];
+                          if (previewFilterTab === 'sop_balanced') {
+                            displayList = (matchingResult.sopBalanced && matchingResult.sopBalanced.length > 0)
+                              ? matchingResult.sopBalanced
+                              : (matchingResult.matched || []);
+                          }
+                          else if (previewFilterTab === 'eliminated_bad_rating') displayList = matchingResult.eliminatedBadRating || [];
+                          else if (previewFilterTab === 'eliminated_real_monit') displayList = matchingResult.eliminatedRealMonit || [];
+                          else if (previewFilterTab === 'eliminated_alarm') displayList = matchingResult.eliminatedAlarm || [];
+                          else if (previewFilterTab === 'eliminated_date') displayList = matchingResult.eliminatedSameDayOrFuture || [];
+                          else if (previewFilterTab === 'matched') displayList = matchingResult.matched;
+                          else if (previewFilterTab === 'unmatched') displayList = matchingResult.unmatchedSmg;
+                          else if (previewFilterTab === 'non_smg') displayList = matchingResult.nonSmgRows;
+                          else if (previewFilterTab === 'no_response') displayList = matchingResult.noResponseRows;
+                          else if (previewFilterTab === 'weak_or_conflict') {
+                            displayList = [
+                              ...(matchingResult.conflictRows || []),
+                              ...(matchingResult.matched || []).filter(r => r.match_confidence === 'WEAK'),
+                            ];
+                          }
+                          else displayList = matchingResult.sopBalanced || matchingResult.matched;
 
-                                if (previewSearchTerm) {
-                                  const term = previewSearchTerm.toLowerCase();
-                                  displayList = displayList.filter(item =>
-                                    String(item.ticket_id || '').toLowerCase().includes(term) ||
-                                    String(item.agent_name || '').toLowerCase().includes(term) ||
-                                    String(item.source_ca || '').toLowerCase().includes(term) ||
-                                    String(item.channel || '').toLowerCase().includes(term) ||
-                                    String(item.sub_category || '').toLowerCase().includes(term) ||
-                                    String(item.customer_name || '').toLowerCase().includes(term) ||
-                                    String(item.customer_idpel || '').toLowerCase().includes(term)
-                                  );
-                                }
+                          if (previewBakuFilter !== 'ALL') {
+                            displayList = displayList.filter(item => {
+                              const m = getTicketSourceMetadata(item);
+                              return m.bakuType === previewBakuFilter;
+                            });
+                          }
 
-                                if (displayList.length === 0) {
-                                  return (
+                          if (previewConfidenceFilter !== 'ALL') {
+                            displayList = displayList.filter(item => {
+                              const conf = item.match_confidence || (item.is_matched ? 'EXACT_ID' : '');
+                              return conf === previewConfidenceFilter;
+                            });
+                          }
+
+                          if (previewSearchTerm) {
+                            const term = previewSearchTerm.toLowerCase();
+                            displayList = displayList.filter(item =>
+                              String(item.ticket_id || '').toLowerCase().includes(term) ||
+                              String(item.icrm_ticket_id || '').toLowerCase().includes(term) ||
+                              String(item.agent_name || '').toLowerCase().includes(term) ||
+                              String(item.source_ca || '').toLowerCase().includes(term) ||
+                              String(item.channel || '').toLowerCase().includes(term) ||
+                              String(item.sub_category || '').toLowerCase().includes(term) ||
+                              String(item.customer_name || '').toLowerCase().includes(term) ||
+                              String(item.customer_idpel || '').toLowerCase().includes(term)
+                            );
+                          }
+
+                          if (highlightIchat && previewBakuFilter === 'ALL') {
+                            // Pin baris iChat di urutan teratas bila highlight aktif agar langsung tampak pada preview
+                            const ichatFirst = [];
+                            const others = [];
+                            for (const it of displayList) {
+                              if (getTicketSourceMetadata(it).bakuType === 'ICHAT') ichatFirst.push(it);
+                              else others.push(it);
+                            }
+                            displayList = [...ichatFirst, ...others];
+                          }
+
+                          const visibleRows = displayList.slice(0, previewRowLimit);
+                          const ichatInViewCount = displayList.filter(it => getTicketSourceMetadata(it).bakuType === 'ICHAT').length;
+
+                          return (
+                            <>
+                              <div className="bg-white rounded-xl border border-slate-200 max-h-60 overflow-y-auto overflow-x-auto shadow-2xs relative">
+                                <table className="w-full text-[11px] text-left border-collapse">
+                                  <thead className="bg-slate-100 text-slate-800 sticky top-0 z-20 font-bold border-b border-slate-200">
                                     <tr>
-                                      <td colSpan="9" className="py-8 text-center text-slate-400 font-medium">
-                                        Tidak ada data untuk filter yang dipilih.
-                                      </td>
+                                      <th className="py-2.5 px-3 text-center whitespace-nowrap w-10">No</th>
+                                      <th className="py-2.5 px-3 whitespace-nowrap min-w-[110px]">Tipe Baku</th>
+                                      <th className="py-2.5 px-3 whitespace-nowrap min-w-[140px]">ID Tiket Baku</th>
+                                      <th className="py-2.5 px-3 whitespace-nowrap min-w-[130px]">Ref Silang</th>
+                                      <th className="py-2.5 px-3 whitespace-nowrap min-w-[150px]">Nama CSO (Agent)</th>
+                                      <th className="py-2.5 px-3 whitespace-nowrap min-w-[130px]">Kanal & Tipe</th>
+                                      <th className="py-2.5 px-3 whitespace-nowrap min-w-[140px]">Kategori & Kondisi</th>
+                                      <th className="py-2.5 px-3 whitespace-nowrap min-w-[130px]">Pelanggan / IDPEL</th>
+                                      <th className="py-2.5 px-3 text-center whitespace-nowrap min-w-[130px]">Status Validasi</th>
                                     </tr>
-                                  );
-                                }
-
-                                return displayList.slice(0, 100).map((row, idx) => {
-                                  const meta = getTicketSourceMetadata(row);
-                                  return (
-                                    <tr key={idx} className="hover:bg-slate-50 transition">
-                                      <td className="py-2 px-3 text-center text-slate-400 whitespace-nowrap">{idx + 1}</td>
-                                      <td className="py-2 px-3 whitespace-nowrap">
-                                        <span className={`font-mono text-[10px] font-bold px-1.5 py-0.5 rounded border ${meta.bakuType === 'ICHAT' ? 'bg-emerald-100 text-emerald-800 border-emerald-200' :
-                                          meta.bakuType === 'OMNI' ? 'bg-purple-100 text-purple-800 border-purple-200' :
-                                            'bg-blue-100 text-blue-800 border-blue-200'
-                                          }`}>
-                                          {meta.bakuLabel || meta.source || 'iCRM'}
-                                        </span>
-                                      </td>
-                                      <td className="py-2 px-3 font-mono font-bold text-slate-900 whitespace-nowrap">
-                                        #{meta.bakuId || row.ticket_id || '-'}
-                                      </td>
-                                      <td className="py-2 px-3 whitespace-nowrap font-mono text-[10.5px]">
-                                        {meta.isDigilive ? (
-                                          <div className="flex flex-col gap-0.5">
-                                            {meta.icrmId ? (
-                                              <span className="text-blue-700 font-mono font-bold">iCRM: #{meta.icrmId}</span>
-                                            ) : (
-                                              <span className="text-slate-400 font-mono">-</span>
-                                            )}
-                                            {meta.bakuType === 'ICHAT' && meta.omniId && <span className="text-purple-700">Omni: #{meta.omniId}</span>}
-                                          </div>
-                                        ) : (
-                                          meta.icrmId && meta.icrmId !== (meta.bakuId || row.ticket_id) ? (
-                                            <span className="text-blue-700 font-mono font-bold">iCRM: #{meta.icrmId}</span>
-                                          ) : (
-                                            <span className="text-slate-400 font-mono">-</span>
-                                          )
-                                        )}
-                                      </td>
-                                      <td className="py-2 px-3 whitespace-nowrap">
-                                        <div className="font-bold text-slate-800">{row.agent_name}</div>
-                                      </td>
-                                      <td className="py-2 px-3 whitespace-nowrap">
-                                        <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-semibold">
-                                          {row.channel || 'Digilive'} {meta.isPelanggan ? '• Pelanggan' : '• Non-Pel'}
-                                        </span>
-                                      </td>
-                                      <td className="py-2 px-3 min-w-[140px]">
-                                        <div className="truncate max-w-[160px] text-slate-700" title={row.sub_category}>
-                                          {row.sub_category || row.category || 'GANGGUAN'}
-                                        </div>
-                                      </td>
-                                      <td className="py-2 px-3 text-slate-600 truncate max-w-[130px] whitespace-nowrap">
-                                        <div className="truncate" title={row.customer_name}>{row.customer_name || '-'}</div>
-                                        {meta.idpel && <div className="text-[9px] text-slate-400 font-mono">IDPEL: {meta.idpel}</div>}
-                                      </td>
-                                      <td className="py-2 px-3 text-center whitespace-nowrap">
-                                        {row.is_bad_rating ? (
-                                          <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
-                                            Dieliminasi: Bad Rating
-                                          </span>
-                                        ) : row.is_real_monit ? (
-                                          <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-indigo-100 text-indigo-900 border border-indigo-300">
-                                            Dieliminasi: Real Monit
-                                          </span>
-                                        ) : row.is_non_cso ? (
-                                          <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-rose-100 text-rose-900 border border-rose-300">
-                                            Dieliminasi: Non-CSO (A14)
-                                          </span>
-                                        ) : row.is_same_or_future_date ? (
-                                          <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
-                                            Dieliminasi: Tgl ≥ Hari Ini
-                                          </span>
-                                        ) : row.match_confidence === 'CONFLICT' ? (
-                                          <span
-                                            className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-rose-100 text-rose-800 border border-rose-300"
-                                            title={row.match_reason || row.reason || 'Konflik CSO/IDPEL'}
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100 font-medium bg-white">
+                                    {displayList.length === 0 ? (
+                                      <tr>
+                                        <td colSpan="9" className="py-8 text-center text-slate-400 font-medium">
+                                          Tidak ada data untuk filter yang dipilih.
+                                        </td>
+                                      </tr>
+                                    ) : (
+                                      visibleRows.map((row, idx) => {
+                                        const meta = getTicketSourceMetadata(row);
+                                        const isIchatRow = meta.bakuType === 'ICHAT';
+                                        return (
+                                          <tr
+                                            key={idx}
+                                            className={`transition ${isIchatRow && highlightIchat
+                                              ? 'bg-emerald-50/75 hover:bg-emerald-100/80 border-l-4 border-l-emerald-500'
+                                              : 'hover:bg-slate-50'
+                                              }`}
                                           >
-                                            CONFLICT
-                                          </span>
-                                        ) : row.is_matched ? (
-                                          row.match_confidence === 'WEAK' ? (
-                                            <span
-                                              className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-100 text-amber-800 border border-amber-300"
-                                              title={row.match_reason || 'Fallback multi-kriteria — cek ulang'}
-                                            >
-                                              WEAK / CEK ULANG
-                                            </span>
-                                          ) : (
-                                            <span
-                                              className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200"
-                                              title={row.match_reason || 'Exact ID + CSO + IDPEL'}
-                                            >
-                                              EXACT ID
-                                            </span>
-                                          )
-                                        ) : row.reason?.includes('RESPON') ? (
-                                          <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
-                                            No Respon
-                                          </span>
-                                        ) : (
-                                          <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
-                                            {row.reason?.includes('Non-SMG') ? 'Non-SMG' : 'Unmatched'}
-                                          </span>
-                                        )}
-                                      </td>
-                                    </tr>
-                                  );
-                                });
-                              })()}
-                            </tbody>
-                          </table>
-                        </div>
-                        <div className="text-[10px] text-slate-400 flex items-center justify-between">
-                          <span>Tiket berstatus dieliminasi tidak akan diikutsertakan ke dalam antrean sampling.</span>
-                          <span className="font-semibold text-slate-600">Total data: {(matchingResult.matched.length + matchingResult.unmatchedSmg.length + matchingResult.eliminatedBadRatingCount + matchingResult.eliminatedRealMonitCount + matchingResult.eliminatedAlarmCount + matchingResult.eliminatedSameDayOrFutureCount).toLocaleString('id-ID')} baris</span>
-                        </div>
+                                            <td className="py-2 px-3 text-center text-slate-400 whitespace-nowrap">{idx + 1}</td>
+                                            <td className="py-2 px-3 whitespace-nowrap">
+                                              <span className={`font-mono text-[10px] font-bold px-1.5 py-0.5 rounded border ${isIchatRow
+                                                ? (highlightIchat ? 'bg-emerald-600 text-white border-emerald-700 shadow-2xs' : 'bg-emerald-100 text-emerald-800 border-emerald-200')
+                                                : meta.bakuType === 'OMNI'
+                                                  ? 'bg-purple-100 text-purple-800 border-purple-200'
+                                                  : 'bg-blue-100 text-blue-800 border-blue-200'
+                                                }`}>
+                                                {isIchatRow && highlightIchat ? '★ ' : ''}{meta.bakuLabel || meta.source || 'iCRM'}
+                                              </span>
+                                            </td>
+                                            <td className={`py-2 px-3 font-mono font-bold whitespace-nowrap ${isIchatRow && highlightIchat ? 'text-emerald-950' : 'text-slate-900'}`}>
+                                              #{meta.bakuId || row.ticket_id || '-'}
+                                            </td>
+                                            <td className="py-2 px-3 whitespace-nowrap font-mono text-[10.5px]">
+                                              {meta.isDigilive ? (
+                                                <div className="flex flex-col gap-0.5">
+                                                  {meta.icrmId ? (
+                                                    <span className={`font-mono font-bold ${isIchatRow && highlightIchat ? 'px-1.5 py-0.5 rounded bg-blue-100/90 text-blue-900 border border-blue-200 w-fit' : 'text-blue-700'}`}>
+                                                      iCRM: #{meta.icrmId}
+                                                    </span>
+                                                  ) : (
+                                                    <span className="text-slate-400 font-mono">-</span>
+                                                  )}
+                                                  {meta.bakuType === 'ICHAT' && meta.omniId && <span className="text-purple-700">Omni: #{meta.omniId}</span>}
+                                                </div>
+                                              ) : (
+                                                meta.icrmId && meta.icrmId !== (meta.bakuId || row.ticket_id) ? (
+                                                  <span className="text-blue-700 font-mono font-bold">iCRM: #{meta.icrmId}</span>
+                                                ) : (
+                                                  <span className="text-slate-400 font-mono">-</span>
+                                                )
+                                              )}
+                                            </td>
+                                            <td className="py-2 px-3 whitespace-nowrap">
+                                              <div className="font-bold text-slate-800">{row.agent_name}</div>
+                                            </td>
+                                            <td className="py-2 px-3 whitespace-nowrap">
+                                              <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${isIchatRow && highlightIchat ? 'bg-emerald-100/80 text-emerald-900 border border-emerald-200' : 'bg-slate-100 text-slate-700'}`}>
+                                                {row.channel || 'Digilive'} {meta.isPelanggan ? '• Pelanggan' : '• Non-Pel'}
+                                              </span>
+                                            </td>
+                                            <td className="py-2 px-3 min-w-[140px]">
+                                              <div className="truncate max-w-[160px] text-slate-700" title={row.sub_category}>
+                                                {row.sub_category || row.category || 'GANGGUAN'}
+                                              </div>
+                                            </td>
+                                            <td className="py-2 px-3 text-slate-600 truncate max-w-[130px] whitespace-nowrap">
+                                              <div className="truncate" title={row.customer_name}>{row.customer_name || '-'}</div>
+                                              {meta.idpel && <div className="text-[9px] text-slate-400 font-mono">IDPEL: {meta.idpel}</div>}
+                                            </td>
+                                            <td className="py-2 px-3 text-center whitespace-nowrap">
+                                              {row.is_bad_rating ? (
+                                                <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                                                  Dieliminasi: Bad Rating
+                                                </span>
+                                              ) : row.is_real_monit ? (
+                                                <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-indigo-100 text-indigo-900 border border-indigo-300">
+                                                  Dieliminasi: Real Monit
+                                                </span>
+                                              ) : row.is_non_cso ? (
+                                                <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-rose-100 text-rose-900 border border-rose-300">
+                                                  Dieliminasi: Non-CSO (A14)
+                                                </span>
+                                              ) : row.is_same_or_future_date ? (
+                                                <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                                                  Dieliminasi: Tgl ≥ Hari Ini
+                                                </span>
+                                              ) : row.match_confidence === 'CONFLICT' ? (
+                                                <span
+                                                  className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-rose-100 text-rose-800 border border-rose-300"
+                                                  title={row.match_reason || row.reason || 'Konflik CSO/IDPEL'}
+                                                >
+                                                  CONFLICT
+                                                </span>
+                                              ) : row.is_matched ? (
+                                                row.match_confidence === 'WEAK' ? (
+                                                  <span
+                                                    className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-100 text-amber-800 border border-amber-300"
+                                                    title={row.match_reason || 'Fallback multi-kriteria — cek ulang'}
+                                                  >
+                                                    WEAK / CEK ULANG
+                                                  </span>
+                                                ) : (
+                                                  <span
+                                                    className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200"
+                                                    title={row.match_reason || 'Exact ID + CSO + IDPEL'}
+                                                  >
+                                                    EXACT ID
+                                                  </span>
+                                                )
+                                              ) : row.reason?.includes('RESPON') ? (
+                                                <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
+                                                  No Respon
+                                                </span>
+                                              ) : (
+                                                <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                                                  {row.reason?.includes('Non-SMG') ? 'Non-SMG' : 'Unmatched'}
+                                                </span>
+                                              )}
+                                            </td>
+                                          </tr>
+                                        );
+                                      })
+                                    )}
+                                  </tbody>
+                                </table>
+                              </div>
+                              <div className="text-[10px] text-slate-400 flex items-center justify-between gap-2 flex-wrap">
+                                <span>
+                                  Menampilkan <strong className="text-slate-600">{visibleRows.length.toLocaleString('id-ID')}</strong> dari <strong className="text-slate-600">{displayList.length.toLocaleString('id-ID')}</strong> baris terfilter
+                                  {ichatInViewCount > 0 && (
+                                    <span className="text-emerald-700 font-semibold"> • {ichatInViewCount.toLocaleString('id-ID')} tiket iChat disorot hijau</span>
+                                  )}
+                                </span>
+                                <div className="flex items-center gap-2">
+                                  {displayList.length > previewRowLimit && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setPreviewRowLimit(prev => prev + 200)}
+                                      className="px-2 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold cursor-pointer transition"
+                                    >
+                                      + Muat 200 Baris Lagi
+                                    </button>
+                                  )}
+                                  <span className="font-semibold text-slate-600">Total data: {(matchingResult.matched.length + matchingResult.unmatchedSmg.length + matchingResult.eliminatedBadRatingCount + matchingResult.eliminatedRealMonitCount + matchingResult.eliminatedAlarmCount + matchingResult.eliminatedSameDayOrFutureCount).toLocaleString('id-ID')} baris</span>
+                                </div>
+                              </div>
+                            </>
+                          );
+                        })()}
                       </div>
                     )}
 
