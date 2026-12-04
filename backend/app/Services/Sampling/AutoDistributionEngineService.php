@@ -374,8 +374,19 @@ class AutoDistributionEngineService
             return false;
         }
 
-        // Reject common Indonesian/English words like RELOKASI, RESPONSE, REQUEST, etc.
-        if (in_array($clean, ['RELOKASI', 'RESPONSE', 'REQUEST', 'REGISTER', 'REGISTRASI', 'RESTART', 'ROUTER', 'RESOLVE', 'RESOLVED', 'REKOMENDASI', 'REPORT', 'REKAP', 'REVIEW'])) {
+        // Reject common Indonesian/English words like RELOKASI, RESPONSE, REQUEST, RUMAHNYA, etc.
+        $wordBlocklist = [
+            'RELOKASI', 'RESPONSE', 'RESPONDE', 'REQUEST', 'REQUESTS', 'REGISTER', 'REGISTRASI',
+            'RESTART', 'RESTARTS', 'ROUTER', 'ROUTING', 'RESOLVE', 'RESOLVED', 'RESOLVES', 'RESOLUSI',
+            'REKOMENDASI', 'REPORT', 'REPORTED', 'REKAP', 'REVIEW', 'REVIEWED', 'RETENTION', 'REKENING',
+            'REGIONAL', 'REACTIVE', 'RECOVERY', 'RECEIVED', 'RECEIVER', 'REFERRAL', 'REFUNDED',
+            'REJECTED', 'RELEASED', 'REMAINED', 'REMEMBER', 'REMINDER', 'REMOVING', 'REOPENED',
+            'REPEATED', 'REPLYING', 'REQUIRED', 'REQUIRES', 'RESOURCE', 'RESTORED', 'RETRIEVE',
+            'RESEARCH', 'RESELLER', 'RESERVED', 'RESIDENT', 'RETESTED', 'RETAINED', 'RETURNED',
+            'REVERSED', 'REVISION', 'RESCHEDULE', 'RESOLUTION', 'REKONFIRMASI', 'RUMAHNYA',
+            'RUSAKNYA', 'RUTINNYA', 'REDUNDAN', 'REPUBLIC', 'REVERSAL', 'ROTATION'
+        ];
+        if (in_array($clean, $wordBlocklist, true)) {
             return false;
         }
 
@@ -390,8 +401,13 @@ class AutoDistributionEngineService
             return false;
         }
 
-        // Must be valid alphanumeric/dash/underscore with length 5-35, contain at least one letter and at least one digit
+        // Standard alphanumeric format with length 5-35 containing at least one letter and one digit
         if (preg_match('/^[A-Z0-9_\-]{5,35}$/', $clean) && preg_match('/[A-Z]/', $clean) && preg_match('/[0-9]/', $clean)) {
+            return true;
+        }
+
+        // Pure-alpha 8-char iCRM ticket code starting with R (e.g. RPHJGAZD, RPHJGCBX, RULWVNEU), excluding prose suffixes
+        if (preg_match('/^R[A-Z]{7}$/', $clean) && !preg_match('/(NYA|KAN|LAH|PUN|ING|TION|MENT|ABLE|ENCE|ANCE|NESS|LESS|SHIP|SION)$/', $clean)) {
             return true;
         }
 
@@ -1162,12 +1178,18 @@ class AutoDistributionEngineService
         });
         $agentsByNik = $activeAgents->keyBy(fn($a) => strtoupper(trim((string)$a->nik)));
         $agentsById = $activeAgents->keyBy('id');
+        $employeesById = \App\Models\Employee::pluck('sip_id', 'id');
         $firstAgentId = $activeAgents->first()?->id ?? 1;
 
-        $resolveAgentId = function($cand) use ($agentsByName, $agentsByCleanName, $agentsByNik, $agentsById, $firstAgentId) {
+        $resolveAgentId = function($cand) use ($agentsByName, $agentsByCleanName, $agentsByNik, $agentsById, $employeesById, $firstAgentId) {
             if (!empty($cand->agent_id) && $agentsById->has($cand->agent_id)) return $cand->agent_id;
             if (!empty($cand->employee_id)) {
-                $nikUpper = strtoupper(trim((string)$cand->employee_id));
+                $empVal = trim((string)$cand->employee_id);
+                if (is_numeric($empVal) && $employeesById->has((int)$empVal)) {
+                    $sipUpper = strtoupper(trim((string)$employeesById->get((int)$empVal)));
+                    if ($sipUpper !== '' && $agentsByNik->has($sipUpper)) return $agentsByNik->get($sipUpper)->id;
+                }
+                $nikUpper = strtoupper($empVal);
                 if ($agentsByNik->has($nikUpper)) return $agentsByNik->get($nikUpper)->id;
             }
             if (!empty($cand->agent_name)) {
@@ -1365,10 +1387,10 @@ class AutoDistributionEngineService
         $allAssessments = CaAssessment::where('source', 'CRM_RAW')
             ->with(['category', 'subCategory'])
             ->select(
-                'id', 'ticket_id', 'idca', 'agent_id', 'employee_id', 'site_id', 'agent_name',
+                'id', 'ticket_id', 'icrm_ticket_id', 'ichat_ticket_id', 'omni_ticket_id', 'idca', 'agent_id', 'employee_id', 'site_id', 'agent_name',
                 'source_layanan', 'source', 'source_ca', 'source_file', 'service_id', 'category_id', 'sub_category_id', 'transaction_at',
-                'measurement_at', 'created_at', 'cso_classification', 'is_naker_verified', 'is_bad_rating', 'hashtag',
-                'summary', 'customer_name'
+                'measurement_at', 'created_at', 'transaction_duration_seconds', 'cso_classification', 'is_naker_verified', 'is_bad_rating', 'hashtag',
+                'summary', 'customer_name', 'customer_type', 'customer_idpel', 'customer_phone'
             )
             ->where('cso_classification', NakerVerificationService::CLASSIFICATION_VERIFIED_NAKER)
             ->where('is_naker_verified', true)
@@ -1928,6 +1950,9 @@ class AutoDistributionEngineService
             $recordsToInsert[] = [
                 'sampling_period_id' => $period->id,
                 'ticket_id'          => $tid,
+                'icrm_ticket_id'     => $bakuInfo['icrm_id'] ?? ($foundCandidate->icrm_ticket_id ?? null),
+                'ichat_ticket_id'    => $bakuInfo['ichat_id'] ?? ($foundCandidate->ichat_ticket_id ?? null),
+                'omni_ticket_id'     => $bakuInfo['omni_id'] ?? ($foundCandidate->omni_ticket_id ?? null),
                 'agent_id'           => $agId,
                 'evaluator_name'     => $qaName,
                 'service_id'         => $canonicalSvcId,
@@ -1936,6 +1961,9 @@ class AutoDistributionEngineService
                 'category_name'      => $foundCategory,
                 'sub_category_name'  => $subCatResolved,
                 'customer_name'      => $foundCandidate->customer_name ?: null,
+                'customer_type'      => $bakuInfo['customer_type'] ?? ($foundCandidate->customer_type ?? null),
+                'customer_idpel'     => $bakuInfo['customer_idpel'] ?? ($foundCandidate->customer_idpel ?? null),
+                'customer_phone'     => $foundCandidate->customer_phone ?: null,
                 'cso_classification' => 'VERIFIED_NAKER',
                 'is_naker_verified'  => true,
                 'assignment_type'    => ($qaCsoTotalNow >= 2) ? 'ADDITIONAL' : 'MANDATORY',
@@ -2166,6 +2194,9 @@ class AutoDistributionEngineService
                     $existingAsgn = $cancelledExisting[$tId];
                     $existingAsgn->update([
                         'evaluator_name'     => $rec['evaluator_name'],
+                        'icrm_ticket_id'     => $rec['icrm_ticket_id'] ?? null,
+                        'ichat_ticket_id'    => $rec['ichat_ticket_id'] ?? null,
+                        'omni_ticket_id'     => $rec['omni_ticket_id'] ?? null,
                         'agent_id'           => $rec['agent_id'],
                         'service_id'         => $rec['service_id'],
                         'site_id'            => $rec['site_id'],
@@ -2173,6 +2204,9 @@ class AutoDistributionEngineService
                         'category_name'      => $rec['category_name'],
                         'sub_category_name'  => $rec['sub_category_name'] ?? null,
                         'customer_name'      => $rec['customer_name'] ?? null,
+                        'customer_type'      => $rec['customer_type'] ?? null,
+                        'customer_idpel'     => $rec['customer_idpel'] ?? null,
+                        'customer_phone'     => $rec['customer_phone'] ?? null,
                         'cso_classification' => $rec['cso_classification'],
                         'is_naker_verified'  => $rec['is_naker_verified'],
                         'assignment_type'    => $rec['assignment_type'],
@@ -2651,6 +2685,9 @@ class AutoDistributionEngineService
                         $recordsToInsert[] = [
                             'sampling_period_id' => $period->id,
                             'ticket_id'          => $tid,
+                            'icrm_ticket_id'     => $bakuInfo['icrm_id'] ?? ($asm->icrm_ticket_id ?? null),
+                            'ichat_ticket_id'    => $bakuInfo['ichat_id'] ?? ($asm->ichat_ticket_id ?? null),
+                            'omni_ticket_id'     => $bakuInfo['omni_id'] ?? ($asm->omni_id ?? null),
                             'agent_id'           => $candAgId,
                             'evaluator_name'     => $evaluatorName,
                             'service_id'         => $asm->validated_service_id ?: $asm->service_id,
@@ -2659,6 +2696,9 @@ class AutoDistributionEngineService
                             'category_name'      => $catName,
                             'sub_category_name'  => self::resolveSubCategoryName($asm),
                             'customer_name'      => $asm->customer_name ?: null,
+                            'customer_type'      => $bakuInfo['customer_type'] ?? ($asm->customer_type ?? null),
+                            'customer_idpel'     => $bakuInfo['customer_idpel'] ?? ($asm->customer_idpel ?? null),
+                            'customer_phone'     => $asm->customer_phone ?: null,
                             'cso_classification' => 'VERIFIED_NAKER',
                             'is_naker_verified'  => true,
                             'assignment_type'    => 'ADDITIONAL',
@@ -2698,11 +2738,12 @@ class AutoDistributionEngineService
             }
         }
 
-        // Fallback pass: jika kuota belum genap $extraCount (misal salah satu kategori stoknya habis),
-        // penuhi sisa kekurangan kuota dari kategori terpilih lainnya yang masih memiliki kandidat
+        // Fallback pass: jika kuota belum genap $extraCount, penuhi dari kategori terpilih lainnya
+        // tetap mematuhi multi-key CSO identity (maks 1x/CSO/hari & cap bulanan QA) dan layanan aktif.
         if ($granted < $extraCount) {
-            for ($maxAgentPass = 1; $maxAgentPass <= 2; $maxAgentPass++) {
+            for ($svcPass = 1; $svcPass <= 2; $svcPass++) {
                 if ($granted >= $extraCount) break;
+                if ($svcPass === 2 && !$hasActiveSvcFilter) break;
                 foreach ($effectiveTargetCats as $tc) {
                     if ($granted >= $extraCount) break;
                     $cList = $sortedCandidatesByCat[$tc] ?? collect();
@@ -2719,19 +2760,28 @@ class AutoDistributionEngineService
                         }
 
                         $candAgId = $asm->agent_id ?: ($activeAgents->first()->id ?? 1);
-                        if (($agentsAssignedToday[$candAgId] ?? 0) >= $maxAgentPass) {
+                        $candCsoKeys = $resolveExtraCsoKeys($asm, $candAgId);
+                        $layanan = self::resolveLayanan($asm, $nakerCachesExtra);
+                        if ($svcPass === 1 && $hasActiveSvcFilter && (int)($periodSvcCaps[$layanan] ?? 0) <= 0) {
+                            continue;
+                        }
+
+                        $maxTodayForCso = 0;
+                        $maxMonthlyQaForCso = 0;
+                        foreach ($candCsoKeys as $ck) {
+                            if (($agentsAssignedToday[$ck] ?? 0) > $maxTodayForCso) $maxTodayForCso = $agentsAssignedToday[$ck];
+                            if (($qaCsoMonthlyCounts[$ck] ?? 0) > $maxMonthlyQaForCso) $maxMonthlyQaForCso = $qaCsoMonthlyCounts[$ck];
+                        }
+                        $maxCsoCap = isset(self::SERVICE_QUOTA_SCHEMA_197[$layanan]) && $hasActiveSvcFilter
+                            ? (int)self::SERVICE_QUOTA_SCHEMA_197[$layanan]['max_per_cso']
+                            : self::MAX_PER_AGENT_PER_QA_MONTHLY;
+                        if ($maxTodayForCso >= 1 || $maxMonthlyQaForCso >= $maxCsoCap) {
                             continue;
                         }
 
                         $channel = $candObj['chan'];
                         $tid = $canonicalTid;
                         $catName = self::resolveCategoryName($asm);
-                        $layanan = self::resolveLayanan($asm, $nakerCachesExtra);
-
-                        $refNotes = ["Layanan: {$layanan}"];
-                        if (!empty($bakuInfo['icrm_id']) && self::isValidIcrmTicketId($bakuInfo['icrm_id']) && $bakuInfo['baku_type'] !== 'ICRM') {
-                            $refNotes[] = "Ref iCRM: {$bakuInfo['icrm_id']}";
-                        }
 
                         $catTag = !empty($targetCats) ? " [Kategori: {$catName}]" : "";
                         $spvPrefix = $reason ? "Kuota Tambahan SPV (1 Hari){$catTag}: {$reason}" : "Kuota Tambahan SPV (1 Hari){$catTag}";
@@ -2740,6 +2790,9 @@ class AutoDistributionEngineService
                         $recordsToInsert[] = [
                             'sampling_period_id' => $period->id,
                             'ticket_id'          => $tid,
+                            'icrm_ticket_id'     => $bakuInfo['icrm_id'] ?? ($asm->icrm_ticket_id ?? null),
+                            'ichat_ticket_id'    => $bakuInfo['ichat_id'] ?? ($asm->ichat_ticket_id ?? null),
+                            'omni_ticket_id'     => $bakuInfo['omni_id'] ?? ($asm->omni_id ?? null),
                             'agent_id'           => $candAgId,
                             'evaluator_name'     => $evaluatorName,
                             'service_id'         => $asm->validated_service_id ?: $asm->service_id,
@@ -2748,6 +2801,9 @@ class AutoDistributionEngineService
                             'category_name'      => $catName,
                             'sub_category_name'  => self::resolveSubCategoryName($asm),
                             'customer_name'      => $asm->customer_name ?: null,
+                            'customer_type'      => $bakuInfo['customer_type'] ?? ($asm->customer_type ?? null),
+                            'customer_idpel'     => $bakuInfo['customer_idpel'] ?? ($asm->customer_idpel ?? null),
+                            'customer_phone'     => $asm->customer_phone ?: null,
                             'cso_classification' => 'VERIFIED_NAKER',
                             'is_naker_verified'  => true,
                             'assignment_type'    => 'ADDITIONAL',
@@ -2890,10 +2946,10 @@ class AutoDistributionEngineService
         $allAssessments = CaAssessment::where('source', 'CRM_RAW')
             ->with(['category', 'subCategory'])
             ->select(
-                'id', 'ticket_id', 'idca', 'agent_id', 'employee_id', 'site_id', 'agent_name',
+                'id', 'ticket_id', 'icrm_ticket_id', 'ichat_ticket_id', 'omni_ticket_id', 'idca', 'agent_id', 'employee_id', 'site_id', 'agent_name',
                 'source_layanan', 'source', 'source_ca', 'source_file', 'service_id', 'category_id', 'sub_category_id', 'transaction_at',
-                'measurement_at', 'created_at', 'cso_classification', 'is_naker_verified',
-                'summary', 'customer_name', 'hashtag'
+                'measurement_at', 'created_at', 'transaction_duration_seconds', 'cso_classification', 'is_naker_verified',
+                'summary', 'customer_name', 'customer_type', 'customer_idpel', 'customer_phone', 'hashtag'
             )
             ->where('cso_classification', NakerVerificationService::CLASSIFICATION_VERIFIED_NAKER)
             ->where('is_naker_verified', true)
@@ -3368,12 +3424,12 @@ class AutoDistributionEngineService
                 return true;
             }
 
-            // Jika dari tarikan CRM/Retail (bukan Digilive chat) dan nomor tiket berawalan A diikuti digit (contoh format A\d{6,8})
+            // Catatan: Hanya eliminasi tiket A14... / A1480306 (jangan eliminasi A09... karena banyak tiket keluhan sah CSO)
             $isNotDigilive = !str_contains($sourceLay, 'DIGILIVE') && !str_contains($sourceFile, 'CONVERSATION');
             if ($isNotDigilive) {
                 foreach ($checkList as $raw) {
                     $clean = preg_replace('/[^A-Z0-9]/', '', strtoupper(trim((string)$raw)));
-                    if (preg_match('/^A\d{6,8}$/', $clean)) {
+                    if (str_starts_with($clean, 'A14')) {
                         return true;
                     }
                 }
@@ -3465,8 +3521,8 @@ class AutoDistributionEngineService
 
         $isSummaryFile = str_contains($srcFile, 'summary') || str_contains($srcFile, 'omni');
         $isConversationFile = str_contains($srcFile, 'conversation') || str_contains($srcFile, 'ichat');
-        $isOmni = $isSummaryFile || str_contains(strtoupper($hashtag), '#OMNI');
-        $isIchat = $isConversationFile || str_contains(strtoupper($hashtag), '#ICHAT');
+        $isOmni = (!empty($asm->omni_ticket_id)) || $isSummaryFile || str_contains(strtoupper($hashtag), '#OMNI');
+        $isIchat = (!empty($asm->ichat_ticket_id)) || str_contains(strtoupper($hashtag), '#ICHAT') || ($isConversationFile && (str_contains(strtoupper($asm->source_layanan ?? ''), 'DIGILIVE') || is_numeric($ticketId)));
 
         $rawChannel = self::resolveChannel($asm->validated_channel ?? ($asm->source_layanan ?? ($asm->channel ?? '')));
         $isSocmed = in_array(strtoupper($rawChannel), ['SOCMED', 'SOSMED', 'SOCIAL MEDIA']);
@@ -3475,9 +3531,9 @@ class AutoDistributionEngineService
         $isDigilive = (strtoupper($rawChannel) === 'DIGILIVE') || (!$isNonDigiliveChannel && ($isOmni || $isIchat));
         $channel = $isDigilive ? 'Digilive' : $rawChannel;
 
-        $ichatId = null;
-        $omniId = null;
-        $icrmId = null;
+        $ichatId = !empty($asm->ichat_ticket_id) ? trim((string)$asm->ichat_ticket_id) : null;
+        $omniId = !empty($asm->omni_ticket_id) ? trim((string)$asm->omni_ticket_id) : null;
+        $icrmId = (!empty($asm->icrm_ticket_id) && self::isValidIcrmTicketId($asm->icrm_ticket_id)) ? trim((string)$asm->icrm_ticket_id) : null;
 
         // 1. Ekstrak dari hashtag (#ICHAT:xxx #OMNI:xxx #ICRM:xxx)
         if (preg_match('/#ICHAT:([^\s#]+)/i', $hashtag, $m)) {
@@ -3512,7 +3568,7 @@ class AutoDistributionEngineService
         }
         if (!$icrmId) {
             $textToScan = trim(($asm->notes ?? '') . ' ' . ($asm->summary ?? ''));
-            if (preg_match('/\b([A-Z]{1,3}[0-9][0-9A-Z]{5,12})\b/i', $textToScan, $mDirect)) {
+            if (preg_match('/\b(R[0-9A-Z]{7,12})\b/i', $textToScan, $mDirect)) {
                 $cand = strtoupper(trim($mDirect[1]));
                 if (self::isValidIcrmTicketId($cand) && $cand !== $ichatId && $cand !== $omniId) {
                     $icrmId = $cand;
@@ -3834,15 +3890,37 @@ class AutoDistributionEngineService
         foreach ($assignments as $a) {
             if (!$a->assessment) continue;
             $baku = self::resolveBakuTicketInfo($a->assessment);
-            if ($a->ticket_id !== $baku['canonical_id']) {
+            $canUpdateTicketId = ($a->ticket_id !== $baku['canonical_id'])
+                && !SamplingAssignment::where('sampling_period_id', $a->sampling_period_id)
+                    ->where('ticket_id', $baku['canonical_id'])
+                    ->where('id', '!=', $a->id)
+                    ->exists();
+            $needsSync = $canUpdateTicketId
+                || (empty($a->icrm_ticket_id) && !empty($baku['icrm_id']))
+                || (empty($a->ichat_ticket_id) && !empty($baku['ichat_id']))
+                || (empty($a->omni_ticket_id) && !empty($baku['omni_id']))
+                || (empty($a->customer_idpel) && !empty($baku['customer_idpel']))
+                || (empty($a->customer_name) && !empty($a->assessment->customer_name))
+                || (empty($a->customer_phone) && !empty($a->assessment->customer_phone));
+            if ($needsSync) {
                 $notes = $a->notes;
                 if (!empty($baku['icrm_id']) && $baku['baku_type'] !== 'ICRM' && (!str_contains((string)$notes, 'Ref iCRM:'))) {
-                    $notes = trim($notes . " Ref iCRM: {$baku['icrm_id']}");
+                    $notes = trim($notes . " • Ref iCRM: {$baku['icrm_id']}");
                 }
-                $a->update([
-                    'ticket_id' => $baku['canonical_id'],
-                    'notes'     => $notes,
-                ]);
+                $updateData = [
+                    'icrm_ticket_id'  => $a->icrm_ticket_id ?: ($baku['icrm_id'] ?? null),
+                    'ichat_ticket_id' => $a->ichat_ticket_id ?: ($baku['ichat_id'] ?? null),
+                    'omni_ticket_id'  => $a->omni_ticket_id ?: ($baku['omni_id'] ?? null),
+                    'customer_type'   => $a->customer_type ?: ($baku['customer_type'] ?? null),
+                    'customer_idpel'  => $a->customer_idpel ?: ($baku['customer_idpel'] ?? null),
+                    'customer_name'   => $a->customer_name ?: ($a->assessment->customer_name ?: null),
+                    'customer_phone'  => $a->customer_phone ?: ($a->assessment->customer_phone ?: null),
+                    'notes'           => $notes,
+                ];
+                if ($canUpdateTicketId) {
+                    $updateData['ticket_id'] = $baku['canonical_id'];
+                }
+                $a->update($updateData);
                 $updated++;
             }
         }

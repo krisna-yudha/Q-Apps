@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { isValidIcrm } from '../utils/ticketValidation';
 import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import 'jspdf-autotable';
@@ -404,16 +405,6 @@ export const QASamplingWorksheet = () => {
   // Helper identifikasi metadata asal tarikan & tipe pelanggan tiket
   const getTicketSourceMetadata = (item) => {
     if (!item) return { source: 'ICRM', bakuType: 'ICRM', bakuLabel: 'iCRM', bakuId: null, ichatId: null, omniId: null, icrmId: null, isPelanggan: false, idpel: null, isDigilive: false };
-    
-    const isValidIcrm = (val) => {
-      if (!val) return false;
-      const s = String(val).trim().toUpperCase();
-      if (!s || s === '-' || s === 'NULL' || s === 'UNDEFINED') return false;
-      if (/^\d+$/.test(s)) return false; // Tolak string pure numerik (karena ini ID sesi chat, bukan tiket iCRM)
-      if (['RELOKASI', 'RESPONSE', 'REQUEST', 'REGISTER', 'REGISTRASI', 'RESTART', 'ROUTER', 'RESOLVE', 'RESOLVED', 'REKOMENDASI', 'REPORT', 'REKAP', 'REVIEW'].includes(s)) return false;
-      if (s.startsWith('CA-') || s.startsWith('TCK-') || s.startsWith('DIG-') || s.startsWith('ICHAT_') || s.startsWith('A14')) return false;
-      return /[A-Za-z]/.test(s) && /\d/.test(s) && /^[A-Za-z0-9_\-]{5,35}$/.test(s);
-    };
 
     const hashtag = String(item.hashtag || '');
     let ichatId = item.ichat_ticket_id || item.ichat_id || null;
@@ -442,7 +433,7 @@ export const QASamplingWorksheet = () => {
     }
     if (!icrmId) {
       const textToScan = [item.notes, item.summary, item.issue_description, item.note, item.Note].filter(Boolean).join(' ');
-      const mDirect = textToScan.match(/\b([A-Z]{1,3}[0-9][0-9A-Z]{5,12})\b/i);
+      const mDirect = textToScan.match(/\b(R[0-9A-Z]{7,12})\b/i);
       if (mDirect && mDirect[1] && isValidIcrm(mDirect[1])) {
         icrmId = mDirect[1].toUpperCase();
       }

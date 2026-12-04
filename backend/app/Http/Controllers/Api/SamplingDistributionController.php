@@ -495,9 +495,9 @@ class SamplingDistributionController extends Controller
             $hashtag = (string)($asm?->hashtag ?: '');
             $sourceCa = (string)($asm?->source_ca ?: '');
             $bakuInfo = \App\Services\Sampling\AutoDistributionEngineService::resolveBakuTicketInfo($asm ?: $item);
-            $ichatId = $bakuInfo['ichat_id'];
-            $omniId = $bakuInfo['omni_id'];
-            $icrmId = $bakuInfo['icrm_id'];
+            $ichatId = $item->ichat_ticket_id ?: $bakuInfo['ichat_id'];
+            $omniId = $item->omni_ticket_id ?: $bakuInfo['omni_id'];
+            $icrmId = $item->icrm_ticket_id ?: $bakuInfo['icrm_id'];
 
             if (!$icrmId && !empty($item->notes)) {
                 if (preg_match('/Ref\s+iCRM:\s*([A-Za-z0-9_\-]+)/i', $item->notes, $mNote)) {
@@ -510,7 +510,7 @@ class SamplingDistributionController extends Controller
 
             if (!$icrmId) {
                 $textToScan = trim(($item->notes ?? '') . ' ' . ($asm?->notes ?? '') . ' ' . ($asm?->summary ?? ''));
-                if (preg_match('/\b([A-Z]{1,3}[0-9][0-9A-Z]{5,12})\b/i', $textToScan, $mDirect)) {
+                if (preg_match('/\b(R[0-9A-Z]{7,12})\b/i', $textToScan, $mDirect)) {
                     $candIcrm = strtoupper(trim($mDirect[1]));
                     if (\App\Services\Sampling\AutoDistributionEngineService::isValidIcrmTicketId($candIcrm) && $candIcrm !== $ichatId && $candIcrm !== $omniId) {
                         $icrmId = $candIcrm;
@@ -689,8 +689,8 @@ class SamplingDistributionController extends Controller
                 'ichat_ticket_id' => $ichatId,
                 'omni_ticket_id' => $omniId,
                 'icrm_ticket_id' => $icrmId ?: ($bakuInfo['icrm_id'] ?? null),
-                'customer_type' => $custType ?: $bakuInfo['customer_type'],
-                'customer_idpel' => $custIdpel ?: $bakuInfo['customer_idpel'],
+                'customer_type' => $custType ?: ($item->customer_type ?: $bakuInfo['customer_type']),
+                'customer_idpel' => $custIdpel ?: ($item->customer_idpel ?: $bakuInfo['customer_idpel']),
                 'tarikan_source' => $tarikanSource,
 
                 // Status Distribusi, Siklus Hidup, Harian & Penumpukan

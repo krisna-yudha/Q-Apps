@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { isValidIcrm } from '../utils/ticketValidation';
 import {
   Zap,
   Filter,
@@ -2229,8 +2230,14 @@ export const AutoDistribution = () => {
       return 'Outbound Call';
     }
 
+    // 2b. Penanda eksplisit iChat / MyIcon+ / Digilive SELALU menang atas kata Socmed (mis. "MyIcon+ WhatsApp")
+    if (u.includes('MYICON') || u.includes('MY ICON') || u.includes('ICHAT') || u.includes('LIVE CHAT') || u.includes('LIVECHAT') || u.includes('DIGILIVE')) {
+      return 'Digilive';
+    }
+
     // 3. Socmed (WhatsApp, Instagram, Google Play, Social Media, Twitter, Facebook, Coster) - check before generic chat
-    if (u.includes('WHATSAPP') || u.includes('WA') || u.includes('INSTAGRAM') || u.includes('SOCMED') || u.includes('SOSMED') || u.includes('SOCIAL') || u.includes('GOOGLE PLAY') || u.includes('PLAYSTORE') || u.includes('PLAY STORE') || u.includes('TWITTER') || u.includes('FACEBOOK') || u.includes('FB') || u.includes('COSTER') || u.includes('TIKTOK')) {
+    // Catatan: 'WA' & 'FB' wajib berdiri sebagai kata utuh agar tidak salah menangkap kata lain (mis. SWARA, JAWA, FEEDBACK)
+    if (u.includes('WHATSAPP') || /\bWA\b/.test(u) || u.includes('INSTAGRAM') || u.includes('SOCMED') || u.includes('SOSMED') || u.includes('SOCIAL') || u.includes('GOOGLE PLAY') || u.includes('PLAYSTORE') || u.includes('PLAY STORE') || u.includes('TWITTER') || u.includes('FACEBOOK') || /\bFB\b/.test(u) || u.includes('COSTER') || u.includes('TIKTOK')) {
       return 'Socmed';
     }
 
@@ -2352,6 +2359,26 @@ export const AutoDistribution = () => {
     return (d.length >= 8 && d.length <= 13 && d.startsWith('8')) ? d : '';
   };
 
+  // Konversi durasi HH:MM:SS / MM:SS / detik numerik / fraksi hari Excel ke total detik
+  const parseDurationSeconds = (val) => {
+    if (val === null || val === undefined || val === '' || val === '-') return null;
+    if (typeof val === 'number') {
+      if (val > 0 && val < 1) return Math.round(val * 86400);
+      return Math.round(val);
+    }
+    const s = String(val).trim();
+    if (!s || s === '-') return null;
+    if (/^\d+(\.\d+)?$/.test(s)) {
+      const f = parseFloat(s);
+      return (f > 0 && f < 1 && s.includes('.')) ? Math.round(f * 86400) : Math.round(f);
+    }
+    const parts = s.split(':').map(p => parseInt(p.replace(/\D/g, ''), 10) || 0);
+    if (parts.length === 3) return (parts[0] * 3600) + (parts[1] * 60) + parts[2];
+    if (parts.length === 2) return (parts[0] * 60) + parts[1];
+    const digits = s.replace(/\D/g, '');
+    return digits ? parseInt(digits, 10) : null;
+  };
+
   // Ekstrak IDPEL jika tersimpan di kolom nama pelanggan (misal: "151001022038 - Nengah Adi")
   const extractIdpelFromText = (text) => {
     if (!text) return '';
@@ -2371,7 +2398,8 @@ export const AutoDistribution = () => {
   const getCustWords = (rawName) => {
     const norm = normalizeCustName(rawName);
     if (!norm) return [];
-    return norm.split(' ').filter(w => w.length >= 3 && !['KAK', 'IBU', 'BAPAK', 'PAK', 'USER', 'PELANGGAN', 'NON', 'PLN', 'ICONNET'].includes(w));
+    const STOP = ['KAK', 'IBU', 'BAPAK', 'PAK', 'BPK', 'MAS', 'MBAK', 'MBA', 'SDR', 'SDRA', 'MRS', 'MR', 'MS', 'USER', 'PELANGGAN', 'NON', 'PLN', 'ICONNET', 'MYICON', 'MY', 'VIP'];
+    return norm.split(' ').filter(w => w.length >= 3 && !STOP.includes(w));
   };
 
   const isCustNameMatch = (words1, words2) => {
@@ -2396,12 +2424,55 @@ export const AutoDistribution = () => {
     return s.replace(/[^A-Z0-9]/g, '');
   };
 
+  // Jarak edit terbatas (early-exit) untuk toleransi typo nama CSO (mis. MIFTAKHURROHMAH vs MIFTAHURROHMAH)
+  const boundedEditDistance = (a, b, maxDist) => {
+    if (Math.abs(a.length - b.length) > maxDist) return maxDist + 1;
+    let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i];
+      let rowMin = i;
+      for (let j = 1; j <= b.length; j++) {
+        const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+        const v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+        cur.push(v);
+        if (v < rowMin) rowMin = v;
+      }
+      if (rowMin > maxDist) return maxDist + 1;
+      prev = cur;
+    }
+    return prev[b.length];
+  };
+
+  // Helper token bersih kata nama agent untuk pencocokan First+Last
+  const getAgentTokens = (rawName) => {
+    const s = cleanSmgAgentName(rawName).toUpperCase().replace(/[^A-Z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+    return s ? s.split(' ').filter(w => w.length >= 2) : [];
+  };
+
   const isAgentNameMatch = (norm1, norm2) => {
     if (!norm1 || !norm2) return false;
     if (norm1 === norm2) return true;
     if (norm1.includes(norm2) || norm2.includes(norm1)) {
       const minLen = Math.min(norm1.length, norm2.length);
       if (minLen >= 5) return true;
+    }
+    // Toleransi typo: 1 karakter untuk nama >= 8 huruf, 2 karakter untuk nama >= 14 huruf
+    const minLen = Math.min(norm1.length, norm2.length);
+    if (minLen >= 8) {
+      const maxDist = minLen >= 14 ? 2 : 1;
+      if (boundedEditDistance(norm1, norm2, maxDist) <= maxDist) return true;
+    }
+    return false;
+  };
+
+  const isAgentNameOrTokensMatch = (norm1, norm2, clean1 = '', clean2 = '') => {
+    if (isAgentNameMatch(norm1, norm2)) return true;
+    if (clean1 && clean2) {
+      const t1 = getAgentTokens(clean1);
+      const t2 = getAgentTokens(clean2);
+      if (t1.length >= 2 && t2.length >= 2 && t1[0].length >= 3 && t1[t1.length - 1].length >= 3) {
+        if (t1[0] === t2[0] && t1[t1.length - 1] === t2[t2.length - 1]) return true;
+      }
     }
     return false;
   };
@@ -2702,17 +2773,6 @@ export const AutoDistribution = () => {
       if (keys.includes('agent') && keys.includes('idca')) return 'qsf';
     }
     return 'unknown';
-  };
-
-  // Helper validasi format ID tiket iCRM (menolak ID sesi pure numerik / kata status / prefix non-iCRM)
-  const isValidIcrm = (val) => {
-    if (!val) return false;
-    const s = String(val).trim().toUpperCase();
-    if (!s || s === '-' || s === 'NULL' || s === 'UNDEFINED') return false;
-    if (/^\d+$/.test(s)) return false; // Tolak pure numerik (karena nomor numerik adalah ID sesi chat, bukan tiket iCRM)
-    if (['RELOKASI', 'RESPONSE', 'REQUEST', 'REGISTER', 'REGISTRASI', 'RESTART', 'ROUTER', 'RESOLVE', 'RESOLVED', 'REKOMENDASI', 'REPORT', 'REKAP', 'REVIEW'].includes(s)) return false;
-    if (s.startsWith('CA-') || s.startsWith('TCK-') || s.startsWith('DIG-') || s.startsWith('ICHAT_') || s.startsWith('A14')) return false;
-    return /[A-Za-z]/.test(s) && /\d/.test(s) && /^[A-Za-z0-9_\-]{5,35}$/.test(s);
   };
 
   // Helper identifikasi metadata asal tarikan & tipe pelanggan tiket
@@ -3223,27 +3283,31 @@ export const AutoDistribution = () => {
           'nomor_transaksi', 'nomortransaksi', 'transaksi_id', 'idTransaksi', 'transaction_id',
           'noTrx', 'No Trx', 'Transaction ID', 'Transaction No', 'No. Transaksi', 'idChat', 'id_chat',
           'idinsiden', 'id_insiden', 'ID Insiden', 'Incident ID', 'incident_id', 'sidbaru', 'sidlama',
-          'Session ID', 'session_id', 'order_id', 'Order ID', 'No Pesanan', 'ref_tiket', 'referensi'
+          'Session ID', 'session_id', 'order_id', 'Order ID', 'No Pesanan', 'ref_tiket', 'referensi',
+          'idinteraksi', 'id_interaksi', 'interaction_id', 'kode_chat', 'room_id', 'conversation_id', 'ticket_ref', 'no_ref', 'ref'
         ]);
-        if (noTrx) {
-          const uTrx = String(noTrx).toUpperCase().trim();
-          if (uTrx && uTrx !== '-' && uTrx.length >= 3) {
-            if (!icrmMapByTransaction.has(uTrx)) {
-              icrmMapByTransaction.set(uTrx, []);
-            }
-            icrmMapByTransaction.get(uTrx).push(row);
+        const indexTrxKey = (rawVal) => {
+          if (!rawVal) return;
+          const uTrx = String(rawVal).toUpperCase().trim();
+          if (!uTrx || uTrx === '-' || uTrx.length < 3) return;
+          if (!icrmMapByTransaction.has(uTrx)) icrmMapByTransaction.set(uTrx, []);
+          icrmMapByTransaction.get(uTrx).push(row);
 
-            const cleanTrx = uTrx.replace(/[^A-Za-z0-9]/g, '');
-            if (cleanTrx && cleanTrx !== uTrx) {
-              if (!icrmMapByTransaction.has(cleanTrx)) {
-                icrmMapByTransaction.set(cleanTrx, []);
-              }
-              icrmMapByTransaction.get(cleanTrx).push(row);
-            }
+          const cleanTrx = uTrx.replace(/[^A-Za-z0-9]/g, '');
+          if (cleanTrx && cleanTrx !== uTrx) {
+            if (!icrmMapByTransaction.has(cleanTrx)) icrmMapByTransaction.set(cleanTrx, []);
+            icrmMapByTransaction.get(cleanTrx).push(row);
           }
-        }
+          // Jika berawalan ICHAT_12345 / ICHAT-12345, indeks juga bagian angka 12345
+          const mIchat = uTrx.match(/^ICHAT[_\-: ]*(\d{4,15})$/i);
+          if (mIchat && mIchat[1]) {
+            if (!icrmMapByTransaction.has(mIchat[1])) icrmMapByTransaction.set(mIchat[1], []);
+            icrmMapByTransaction.get(mIchat[1]).push(row);
+          }
+        };
+        indexTrxKey(noTrx);
 
-        // Ekstrak HANYA token ID terstruktur (mengandung angka: misal RPHJ..., R2JC..., no transaksi >= 5 digit)
+        // Ekstrak HANYA token ID terstruktur (mengandung angka: misal RPHJ..., R2JC..., no transaksi >= 5 digit, atau ICHAT_...)
         // JANGAN index kata deskripsi umum seperti BILLING / LAMBAT / UPGRADE agar tidak memicu false match lintas pelanggan/CSO
         const isiDesc = getRowVal(row, [
           'isiLaporan', 'isilaporan', 'isi_laporan', 'keluhan', 'keterangan', 'tanggapan',
@@ -3253,20 +3317,9 @@ export const AutoDistribution = () => {
           const descTokens = String(isiDesc).match(/\b[A-Za-z0-9_\-]{5,25}\b/g) || [];
           for (const tok of descTokens) {
             const uTok = tok.toUpperCase().trim();
-            const isStructuredId = /\d/.test(uTok) && (isValidIcrm(uTok) || /^\d{5,15}$/.test(uTok));
+            const isStructuredId = isValidIcrm(uTok) || /^\d{5,15}$/.test(uTok) || /^ICHAT[_\-]*\d{4,15}$/i.test(uTok);
             if (isStructuredId) {
-              if (!icrmMapByTransaction.has(uTok)) {
-                icrmMapByTransaction.set(uTok, []);
-              }
-              icrmMapByTransaction.get(uTok).push(row);
-
-              const cleanTok = uTok.replace(/[^A-Za-z0-9]/g, '');
-              if (cleanTok && cleanTok !== uTok && cleanTok.length >= 5) {
-                if (!icrmMapByTransaction.has(cleanTok)) {
-                  icrmMapByTransaction.set(cleanTok, []);
-                }
-                icrmMapByTransaction.get(cleanTok).push(row);
-              }
+              indexTrxKey(uTok);
             }
           }
         }
@@ -3287,9 +3340,10 @@ export const AutoDistribution = () => {
         const resChannelIcrm = resolveChannel(rawSumberIcrm || 'Inbound');
         const isIcrmIchatSource = /ICHAT|LIVE\s*CHAT|MY\s*ICON|MYICON|DIGILIVE/i.test(String(rawSumberIcrm || ''));
 
-        const cleanIdpelIcrm = cleanIdpel(idPel) || extractIdpelFromText(rawCustIcrm);
+        const cleanIdpelIcrm = cleanIdpel(idPel) || extractIdpelFromText(rawCustIcrm) || extractIdpelFromText(isiDesc);
         const rawPhoneIcrm = getRowVal(row, ['telepon', 'telppelanggan', 'noTelp', 'no_telp', 'teleponPelapor', 'hp', 'phone', 'contact']);
-        const cleanPhoneIcrm = cleanPhone(rawPhoneIcrm);
+        const phoneInDesc = isiDesc ? (String(isiDesc).match(/\b(?:\+?62|0)8\d{7,11}\b/) || [null])[0] : null;
+        const cleanPhoneIcrm = cleanPhone(rawPhoneIcrm) || cleanPhone(phoneInDesc);
         const normAgentIcrm = normalizeAgentName(rawAgentIcrm);
         const cleanAgentIcrm = cleanSmgAgentName(rawAgentIcrm);
         const normCustIcrm = normalizeCustName(rawCustIcrm);
@@ -3297,8 +3351,9 @@ export const AutoDistribution = () => {
         const normPelaporIcrm = normalizeCustName(rawPelaporIcrm);
         const pelaporWordsIcrm = getCustWords(rawPelaporIcrm);
         const catIcrm = resolveCategoryName(rawKelompokIcrm);
-        const parsedTxDate = parseItemDateString(waktuSelesaiIcrm || waktuGangguan);
-        const timeInfoIcrm = extractTimeInfo(waktuSelesaiIcrm || waktuGangguan);
+        const waktuLaporIcrm = getRowVal(row, ['waktuGangguan', 'waktugangguan', 'waktuLapor', 'waktulapor', 'waktubuat', 'tanggalMasuk', 'waktu', 'tanggal', 'date', 'Date']);
+        const parsedTxDate = parseItemDateString(waktuLaporIcrm || waktuSelesaiIcrm || waktuGangguan);
+        const timeInfoIcrm = extractTimeInfo(waktuLaporIcrm || waktuSelesaiIcrm || waktuGangguan);
         const dateStr = parsedTxDate ? parsedTxDate.replace(/-/g, '') : (waktuGangguan ? String(waktuGangguan).slice(0, 10).replace(/[^0-9]/g, '') : '');
 
         const icrmEntry = {
@@ -3437,25 +3492,34 @@ export const AutoDistribution = () => {
       if (!icrmRow) return { ok: false, confidence: 'CONFLICT', reason: 'Baris iCRM kosong' };
       const icrmAgent = getRowVal(icrmRow, ['penerimaLaporan', 'penerimalaporan', 'Agent', 'agent', 'nama_agen', 'penerima', 'Handling']);
       const normIcrmAgent = normalizeAgentName(icrmAgent);
+      const cleanIcrmAgent = cleanSmgAgentName(icrmAgent);
       const icrmIdpelRaw = getRowVal(icrmRow, ['idPelanggan', 'idpelanggan', 'ID Pelanggan', 'id_pelanggan']);
       const icrmCustRaw = getRowVal(icrmRow, ['namaPelanggan', 'namapelanggan', 'Customer Name', 'User', 'Name']);
-      const cleanIcrmIdpel = cleanIdpel(icrmIdpelRaw) || extractIdpelFromText(icrmCustRaw);
-      const icrmPhone = cleanPhone(getRowVal(icrmRow, ['telepon', 'telppelanggan', 'noTelp', 'no_telp', 'teleponPelapor', 'hp', 'phone', 'contact']));
-      const icrmDateRaw = getRowVal(icrmRow, ['WaktuLaporanSelesai', 'waktulaporanselesai', 'waktuGangguan', 'waktuLapor', 'date', 'Date']);
-      const icrmDate = parseItemDateString(icrmDateRaw);
+      const icrmDescRaw = getRowVal(icrmRow, ['isiLaporan', 'isilaporan', 'keluhan', 'keterangan', 'tanggapan']);
+      const cleanIcrmIdpel = cleanIdpel(icrmIdpelRaw) || extractIdpelFromText(icrmCustRaw) || extractIdpelFromText(icrmDescRaw);
+      const icrmPhoneRaw = getRowVal(icrmRow, ['telepon', 'telppelanggan', 'noTelp', 'no_telp', 'teleponPelapor', 'hp', 'phone', 'contact']);
+      const phoneInIcrmDesc = icrmDescRaw ? (String(icrmDescRaw).match(/\b(?:\+?62|0)8\d{7,11}\b/) || [null])[0] : null;
+      const icrmPhone = cleanPhone(icrmPhoneRaw) || cleanPhone(phoneInIcrmDesc);
+      const icrmStartDate = parseItemDateString(getRowVal(icrmRow, ['waktuGangguan', 'waktugangguan', 'waktuLapor', 'waktulapor', 'waktubuat', 'tanggalMasuk', 'waktu', 'tanggal']));
+      const icrmEndDate = parseItemDateString(getRowVal(icrmRow, ['WaktuLaporanSelesai', 'waktulaporanselesai', 'waktuSelesai', 'tanggalSelesai', 'date', 'Date']));
+      const icrmDate = icrmStartDate || icrmEndDate;
       const icrmCat = resolveCategoryName(getRowVal(icrmRow, ['namaKelompok', 'namakelompok', 'Category', 'category']), '');
 
-      const agentConsistent = (!ctx.normAgent || !normIcrmAgent) ? true : isAgentNameMatch(ctx.normAgent, normIcrmAgent);
-      const explicitAgentMatch = Boolean(ctx.normAgent && normIcrmAgent && isAgentNameMatch(ctx.normAgent, normIcrmAgent));
+      const agentConsistent = (!ctx.normAgent || !normIcrmAgent) ? true : isAgentNameOrTokensMatch(ctx.normAgent, normIcrmAgent, ctx.cleanAgent, cleanIcrmAgent);
+      const explicitAgentMatch = Boolean(ctx.normAgent && normIcrmAgent && isAgentNameOrTokensMatch(ctx.normAgent, normIcrmAgent, ctx.cleanAgent, cleanIcrmAgent));
       const idpelConflict = Boolean(ctx.idpel && cleanIcrmIdpel && ctx.idpel !== cleanIcrmIdpel);
       const idpelMatched = Boolean(ctx.idpel && cleanIcrmIdpel && ctx.idpel === cleanIcrmIdpel);
       const phoneMatched = Boolean(ctx.phone && icrmPhone && ctx.phone === icrmPhone);
 
       let dayDiff = 0;
-      if (ctx.dateStr && icrmDate) {
-        dayDiff = Math.abs(Math.round((new Date(ctx.dateStr + 'T00:00:00') - new Date(icrmDate + 'T00:00:00')) / 86400000));
+      const icrmDatesToCheck = [icrmStartDate, icrmEndDate].filter(Boolean);
+      if (ctx.dateStr && icrmDatesToCheck.length > 0) {
+        dayDiff = Math.min(...icrmDatesToCheck.map(d =>
+          Math.abs(Math.round((new Date(ctx.dateStr + 'T00:00:00') - new Date(d + 'T00:00:00')) / 86400000))
+        ));
       }
-      const dateConflict = Boolean(ctx.dateStr && icrmDate && dayDiff > 1);
+      const allowedDayDiff = (idpelMatched || phoneMatched) ? 2 : 1;
+      const dateConflict = Boolean(ctx.dateStr && icrmDatesToCheck.length > 0 && dayDiff > allowedDayDiff);
       const categoryConflict = Boolean(ctx.category && icrmCat && !areCategoriesSoftCompatible(ctx.category, icrmCat) && matchSource === 'FALLBACK');
 
       if (idpelConflict) {
@@ -3564,6 +3628,49 @@ export const AutoDistribution = () => {
       altKeys.forEach(k => seenGlobalCandidateKeys.add(k));
     };
 
+    // Alias kolom Ref iCRM pada berkas iChat (dipakai bersama oleh pra-indeks reservasi & loop utama)
+    const ICHAT_CRM_REF_KEYS = [
+      'idTiketCrm', 'id_tiket_crm', 'ID Tiket CRM', 'ID_Tiket_CRM', 'idTiketCRM', 'idTiket_CRM',
+      'ticket_crm', 'crm_ticket', 'id_crm', 'idCrm', 'No Tiket CRM', 'No. Tiket CRM',
+      'No Tiket iCRM', 'No. Tiket iCRM', 'noTiketIcrm', 'no_tiket_icrm', 'ticket_icrm',
+      'icrm_ticket', 'icrm_id', 'Ticket iCRM', 'ID Tiket iCRM', 'Ref iCRM', 'ref_icrm',
+      'ref_tiket', 'referensi', 'no_referensi'
+    ];
+    const cleanRefKey = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+    // Helper buang kolom mentah Excel yg berbenturan dengan metadata canonical (Hashtag, Tags, Durasi, dll)
+    const cleanSpread = (obj) => {
+      if (!obj || typeof obj !== 'object') return {};
+      const { Hashtag, hashtag, Tag, Tags, tags, IDCA, idca, Note, note, Durasi, durasi, Duration, ...rest } = obj;
+      return rest;
+    };
+
+    // RESERVASI: iCRM yang sudah ditunjuk eksplisit oleh kolom idTiketCrm sebuah chat TIDAK BOLEH dicuri
+    // oleh chat lain lewat fallback nama/CSO/waktu (penyebab tiket iChat saling tertukar Ref iCRM-nya).
+    const explicitCrmRefOwner = new Map(); // cleanRef -> jumlah chat yang menunjuk
+    if (ichatData && ichatData.length > 0) {
+      for (const rr of ichatData) {
+        const ref = String(getRowVal(rr, ICHAT_CRM_REF_KEYS) || '').trim().toUpperCase();
+        if (!isValidIcrm(ref)) continue;
+        const ck = cleanRefKey(ref);
+        explicitCrmRefOwner.set(ck, (explicitCrmRefOwner.get(ck) || 0) + 1);
+      }
+    }
+
+    // Cache pencarian kunci CSO iCRM yang cocok (toleran typo & First+Last) per nama CSO iChat
+    const fuzzyAgentKeyCache = new Map();
+    const findIcrmAgentKeys = (normAgent, cleanAgent = '') => {
+      const cacheKey = `${normAgent}|${cleanAgent}`;
+      if (!normAgent) return [];
+      if (fuzzyAgentKeyCache.has(cacheKey)) return fuzzyAgentKeyCache.get(cacheKey);
+      const keys = [];
+      for (const k of icrmMapByAgent.keys()) {
+        if (isAgentNameOrTokensMatch(normAgent, k, cleanAgent, k)) keys.push(k);
+      }
+      fuzzyAgentKeyCache.set(cacheKey, keys);
+      return keys;
+    };
+
     // 2. PEMROSESAN BERKAS ICHAT: Layanan Digilive Sub Layanan MyIcon+ (Live Chat)
     let ichatSmgCount = 0;
     if (ichatData && ichatData.length > 0) {
@@ -3578,11 +3685,7 @@ export const AutoDistribution = () => {
           'idChat', 'id_chat', 'Session ID', 'SessionID', 'session_id',
           'Conversation ID', 'ConversationID', 'conversation_id', 'ID Sesi', 'ID Chat', 'ID_Tiket'
         ]);
-        const idTiketCrm = getRowVal(r, [
-          'idTiketCrm', 'id_tiket_crm', 'ID Tiket CRM', 'ID_Tiket_CRM', 'idTiketCRM', 'idTiket_CRM',
-          'ticket_crm', 'crm_ticket', 'id_crm', 'idCrm', 'No Tiket CRM', 'No. Tiket CRM',
-          'No Tiket iCRM', 'No. Tiket iCRM', 'Ticket iCRM', 'ID Tiket iCRM', 'Ref iCRM', 'ref_icrm'
-        ]);
+        const idTiketCrm = getRowVal(r, ICHAT_CRM_REF_KEYS);
         const ichatTrxId = getRowVal(r, [
           'noTransaksi', 'notransaksi', 'no_transaksi', 'No Transaksi', 'No_Transaksi',
           'nomor_transaksi', 'nomortransaksi', 'transaksi_id', 'idTransaksi', 'transaction_id',
@@ -3687,10 +3790,16 @@ export const AutoDistribution = () => {
             return s !== '' && s !== '-' && (isValidIcrm(s) || /^\d{5,15}$/.test(s));
           });
 
-          const ichatTextToScan = [chatTopic, getRowVal(r, ['notes', 'Note', 'keterangan', 'deskripsi', 'keluhan', 'issue'])].filter(Boolean).join(' ');
-          directIcrmInTopic = (String(ichatTextToScan).match(/\b([A-Z]{1,3}[0-9][0-9A-Z]{5,12})\b/gi) || []).filter(v => isValidIcrm(v));
+          const ichatTextToScan = [chatTopic, getRowVal(r, ['notes', 'Note', 'keterangan', 'catatan', 'kesimpulan', 'ringkasan', 'deskripsi', 'keluhan', 'issue'])].filter(Boolean).join(' ');
+          const rawTopicTokens = (String(ichatTextToScan).match(/\b([A-Z]{1,3}[0-9][0-9A-Z]{5,12})\b/gi) || []).filter(v => {
+            const up = v.toUpperCase().trim();
+            if (!isValidIcrm(up)) return false;
+            // Prefix R... diakui langsung; prefix non-R (mis. A09...) hanya diakui jika benar ada di tarikan iCRM
+            return up.startsWith('R') || icrmMapByTicket.has(up) || icrmMapByTransaction.has(up);
+          });
+          directIcrmInTopic = Array.from(new Set(rawTopicTokens.map(v => v.toUpperCase().trim())));
           for (const m of directIcrmInTopic) {
-            candidateTrxKeys.unshift(m.toUpperCase().trim());
+            candidateTrxKeys.unshift(m);
           }
 
           for (const cand of candidateTrxKeys) {
@@ -3756,8 +3865,13 @@ export const AutoDistribution = () => {
         if (!matchedIcrmRow) {
           const candidatePool = [];
           const seenCandIds = new Set();
-          const addCandEntry = (entry) => {
-            if (!entry || !entry.ticketId || entry.usedForIchat || matchedIcrmTicketSet.has(entry.ticketId) || usedIcrmTicketsForIchat.has(entry.ticketId)) return;
+          const uRefClean = hasValidCrmId ? cleanRefKey(uIdTiketCrm) : '';
+          const addCandEntry = (entry, allowReserved = false) => {
+            if (!entry || !entry.ticketId || entry.usedForIchat) return;
+            const cKey = cleanRefKey(entry.ticketId);
+            if (matchedIcrmTicketSet.has(entry.ticketId) || usedIcrmTicketsForIchat.has(entry.ticketId) || (cKey && (matchedIcrmTicketSet.has(cKey) || usedIcrmTicketsForIchat.has(cKey)))) return;
+            // Cegah chat tanpa ref / ref berbeda mencuri tiket iCRM yang sudah ditunjuk eksplisit oleh iChat lain
+            if (!allowReserved && cKey && explicitCrmRefOwner.has(cKey) && uRefClean !== cKey) return;
             if (seenCandIds.has(entry.ticketId)) return;
             seenCandIds.add(entry.ticketId);
             candidatePool.push(entry);
@@ -3766,8 +3880,8 @@ export const AutoDistribution = () => {
           // A1. Cari kandidat berdasarkan idTiketCrm jika ada
           if (hasValidCrmId) {
             for (const e of icrmEntries) {
-              if (e.ticketId === uIdTiketCrm || e.ticketId.replace(/[^A-Za-z0-9]/g, '') === uIdTiketCrm.replace(/[^A-Za-z0-9]/g, '')) {
-                addCandEntry(e);
+              if (e.ticketId === uIdTiketCrm || cleanRefKey(e.ticketId) === uRefClean) {
+                addCandEntry(e, true);
               }
             }
           }
@@ -3796,9 +3910,9 @@ export const AutoDistribution = () => {
             }
           }
 
-          // C. Cari kandidat berdasarkan Nama CSO Agent yang menangani (Point 5)
-          if (normIchatAgent && icrmMapByAgent.has(normIchatAgent)) {
-            for (const e of icrmMapByAgent.get(normIchatAgent)) addCandEntry(e);
+          // C. Cari kandidat berdasarkan Nama CSO Agent yang menangani (Point 5 - toleran typo & First+Last)
+          for (const ak of findIcrmAgentKeys(normIchatAgent, cleanAgent)) {
+            for (const e of (icrmMapByAgent.get(ak) || [])) addCandEntry(e);
           }
 
           // Evaluasi dan skoring setiap kandidat dengan Hard Ownership, Date, & IDPEL Guard (tanpa tebak acak)
@@ -3836,8 +3950,8 @@ export const AutoDistribution = () => {
               score += 35;
             }
 
-            // Point 5: Skor namaAgen vs penerimaLaporan iCRM (50 poin)
-            const agentMatched = normIchatAgent && cand.normAgent && isAgentNameMatch(normIchatAgent, cand.normAgent);
+            // Point 5: Skor namaAgen vs penerimaLaporan iCRM (50 poin, toleran typo & First+Last)
+            const agentMatched = normIchatAgent && cand.normAgent && isAgentNameOrTokensMatch(normIchatAgent, cand.normAgent, cleanAgent, cand.cleanAgent);
             if (agentMatched) score += 50;
 
             // Tanpa Exact ID, wajib punya minimal (IDPEL, No Telp, atau Nama Pelanggan match) agar CSO sibuk tidak salah ambil tiket pelanggan lain
@@ -3898,8 +4012,15 @@ export const AutoDistribution = () => {
         let customerPhoneVal = '';
 
         if (matchedIcrmRow) {
-          matchedIcrmTicketSet.add(matchedIcrmTicketId);
-          usedIcrmTicketsForIchat.add(matchedIcrmTicketId);
+          if (matchedIcrmTicketId) {
+            const cM = cleanRefKey(matchedIcrmTicketId);
+            matchedIcrmTicketSet.add(matchedIcrmTicketId);
+            usedIcrmTicketsForIchat.add(matchedIcrmTicketId);
+            if (cM) {
+              matchedIcrmTicketSet.add(cM);
+              usedIcrmTicketsForIchat.add(cM);
+            }
+          }
 
           const custNameFromIcrm = (getRowVal(matchedIcrmRow, ['namaPelanggan', 'namapelanggan', 'Customer Name', 'User', 'Name']) || '').toUpperCase();
           const idpelFromIcrm = getRowVal(matchedIcrmRow, ['idPelanggan', 'idpelanggan', 'ID Pelanggan', 'id_pelanggan']);
@@ -3945,8 +4066,9 @@ export const AutoDistribution = () => {
             cleanIchatSubCat = cleanIchatSubCat.replace(/[\r\n\t]+/g, ' ').slice(0, 100);
           }
 
+          const ichatDurSec = parseDurationSeconds(rawHandlingTime);
           const item = {
-            ...matchedIcrmRow,
+            ...cleanSpread(matchedIcrmRow),
             ticket_id: ichatTicketId,
             baku_ticket_id: ichatTicketId,
             baku_type: 'ICHAT',
@@ -3967,6 +4089,7 @@ export const AutoDistribution = () => {
             customer_phone: customerPhoneVal,
             customer_type: isPelanggan ? 'PELANGGAN' : 'NON_PELANGGAN',
             customer_idpel: finalIdpel,
+            transaction_duration_seconds: ichatDurSec,
             tarikan_source: 'ICHAT',
             digilive_sub_source: isPelanggan ? 'ICHAT_PELANGGAN' : 'ICHAT_NON_PELANGGAN',
             summary: [
@@ -3993,8 +4116,17 @@ export const AutoDistribution = () => {
           } else {
             handlePushCandidate(item, isPelanggan ? ichatPelangganList : omniNonPelangganList);
           }
-        } else if (hasValidCrmId && matchConfidenceInfo.confidence !== 'CONFLICT') {
-          // Tiket iChat memiliki idTiketCrm resmi yang valid dari tarikan percakapan
+        } else if ((hasValidCrmId || Boolean(matchedIcrmTicketId)) && matchConfidenceInfo.confidence !== 'CONFLICT') {
+          // Tiket iChat memiliki Ref iCRM resmi yang valid dari kolom idTiketCrm / topik percakapan
+          const directCrmRef = (hasValidCrmId ? uIdTiketCrm : matchedIcrmTicketId).toUpperCase().trim();
+          const directCrmClean = cleanRefKey(directCrmRef);
+          matchedIcrmTicketSet.add(directCrmRef);
+          usedIcrmTicketsForIchat.add(directCrmRef);
+          if (directCrmClean) {
+            matchedIcrmTicketSet.add(directCrmClean);
+            usedIcrmTicketsForIchat.add(directCrmClean);
+          }
+
           const interactionDateVal = rawDate || '';
           let resolvedCategory = resolveCategoryName(chatCategoryRaw || chatSubCatRaw || chatTopic, 'INFORMASI');
 
@@ -4003,35 +4135,37 @@ export const AutoDistribution = () => {
             cleanTopic = cleanTopic.replace(/[\r\n\t]+/g, ' ').slice(0, 100);
           }
 
+          const ichatDurSecDirect = parseDurationSeconds(rawHandlingTime);
           const item = {
-            ...r,
+            ...cleanSpread(r),
             ticket_id: ichatTicketId,
             baku_ticket_id: ichatTicketId,
             baku_type: 'ICHAT',
             baku_label: 'iChat',
             baku_id: ichatTicketId,
             is_digilive: true,
-            icrm_ticket_id: uIdTiketCrm,
+            icrm_ticket_id: directCrmRef,
             ichat_ticket_id: ichatTicketId,
             omni_ticket_id: null,
             source_ca: ichatTicketId,
-            hashtag: `#ICHAT:${ichatTicketId} #ICRM:${uIdTiketCrm} ${isPelanggan && finalIdpel ? '#PELANGGAN:' + finalIdpel : '#NON_PELANGGAN'}`,
+            hashtag: `#ICHAT:${ichatTicketId} #ICRM:${directCrmRef} ${isPelanggan && finalIdpel ? '#PELANGGAN:' + finalIdpel : '#NON_PELANGGAN'}`,
             agent_name: cleanAgent || rawAgent,
             raw_handling: rawAgent,
             channel: 'Digilive',
             category: resolvedCategory,
             sub_category: cleanTopic,
             customer_name: namaPengguna || (isPelanggan ? 'Pelanggan' : 'Non-Pelanggan'),
-            customer_phone: '',
+            customer_phone: cleanIchatPhone || '',
             customer_type: isPelanggan ? 'PELANGGAN' : 'NON_PELANGGAN',
             customer_idpel: finalIdpel,
+            transaction_duration_seconds: ichatDurSecDirect,
             tarikan_source: 'ICHAT',
             digilive_sub_source: isPelanggan ? 'ICHAT_PELANGGAN' : 'ICHAT_NON_PELANGGAN',
-            summary: uIdTiketCrm,
-            note: uIdTiketCrm,
-            Note: uIdTiketCrm,
-            notes: `[iChat MyIcon+] Ref iCRM: ${uIdTiketCrm} | No Sesi: ${ichatTicketId} | ID Pengguna: ${finalIdpel || idPengguna || '-'} | Pelapor: ${namaPengguna || '-'} | CSO: ${cleanAgent} | Durasi: ${rawHandlingTime || '-'}`,
-            issue_description: `Live Chat MyIcon+ #${ichatTicketId} (iCRM: ${uIdTiketCrm})`,
+            summary: [`Ref iCRM: ${directCrmRef}`, chatTopic || cleanTopic || null].filter(Boolean).join(' • ').slice(0, 500),
+            note: directCrmRef,
+            Note: directCrmRef,
+            notes: `[iChat MyIcon+] Ref iCRM: ${directCrmRef} | No Sesi: ${ichatTicketId} | ID Pengguna: ${finalIdpel || idPengguna || '-'} | Pelapor: ${namaPengguna || '-'} | CSO: ${cleanAgent} | Durasi: ${rawHandlingTime || '-'}`,
+            issue_description: `Live Chat MyIcon+ #${ichatTicketId} (iCRM: ${directCrmRef})`,
             interaction_date: interactionDateVal,
             transaction_at: interactionDateVal,
             Date: interactionDateVal,
@@ -4268,7 +4402,7 @@ export const AutoDistribution = () => {
                 omniMatchInfo = { confidence: 'EXACT_ID', reason: 'Ref iCRM eksplisit pada Note Omni', ownershipMismatch: false };
               }
 
-              // 3. Fallback Khusus Relasi CSO + Tanggal Transaksi (hanya jika IDPEL & Tanggal tidak konflik):
+              // 3. Fallback Khusus Relasi CSO + Tanggal Transaksi (hanya jika IDPEL & Tanggal tidak konflik, serta tidak mencuri iCRM milik iChat eksplisit):
               if (!matchedIcrmTicket && cleanAgent) {
                 const cleanOmniDate = parsedOmniDate ? parsedOmniDate.replace(/-/g, '') : '';
                 if (cleanOmniDate) {
@@ -4276,7 +4410,8 @@ export const AutoDistribution = () => {
                   const agentRows = icrmMapByAgentAndDate.get(agentDateKey) || [];
                   const found = agentRows.find(cr => {
                     const crTicket = (getRowVal(cr, ['idTiket', 'idtiket', 'ID_Tiket', 'ticket_id', 'Ticket']) || '').toUpperCase().trim();
-                    if (usedIcrmTicketsForIchat.has(crTicket) || matchedIcrmTicketSet.has(crTicket)) return false;
+                    const crClean = cleanRefKey(crTicket);
+                    if (usedIcrmTicketsForIchat.has(crTicket) || matchedIcrmTicketSet.has(crTicket) || (crClean && (explicitCrmRefOwner.has(crClean) || matchedIcrmTicketSet.has(crClean)))) return false;
                     const ck = evaluateIcrmCandidateConsistency(cr, omniMatchCtx, 'FALLBACK');
                     return ck.ok;
                   });
@@ -4284,6 +4419,7 @@ export const AutoDistribution = () => {
                     matchedIcrmRow = found;
                     matchedIcrmTicket = (getRowVal(found, ['idTiket', 'idtiket', 'ID_Tiket', 'ticket_id', 'Ticket']) || '').toUpperCase().trim();
                     matchedIcrmTicketSet.add(matchedIcrmTicket);
+                    if (cleanRefKey(matchedIcrmTicket)) matchedIcrmTicketSet.add(cleanRefKey(matchedIcrmTicket));
                     omniMatchInfo = { confidence: 'WEAK', reason: 'Fallback CSO + Tanggal Transaksi', ownershipMismatch: false };
                   }
                 }
@@ -4297,7 +4433,8 @@ export const AutoDistribution = () => {
                 const agentRows = icrmMapByAgentAndChannel.get(agentChanKey) || icrmMapByAgentAndChannel.get(uAgent) || [];
                 const found = agentRows.find(cr => {
                   const crTicket = (getRowVal(cr, ['idTiket', 'idtiket', 'ID_Tiket', 'ticket_id', 'Ticket']) || '').toUpperCase().trim();
-                  if (usedIcrmTicketsForIchat.has(crTicket) || matchedIcrmTicketSet.has(crTicket)) return false;
+                  const crClean = cleanRefKey(crTicket);
+                  if (usedIcrmTicketsForIchat.has(crTicket) || matchedIcrmTicketSet.has(crTicket) || (crClean && (explicitCrmRefOwner.has(crClean) || matchedIcrmTicketSet.has(crClean)))) return false;
                   const ck = evaluateIcrmCandidateConsistency(cr, omniMatchCtx, 'FALLBACK');
                   return ck.ok;
                 });
@@ -4305,6 +4442,7 @@ export const AutoDistribution = () => {
                   matchedIcrmRow = found;
                   matchedIcrmTicket = (getRowVal(found, ['idTiket', 'idtiket', 'ID_Tiket', 'ticket_id', 'Ticket']) || '').toUpperCase().trim();
                   matchedIcrmTicketSet.add(matchedIcrmTicket);
+                  if (cleanRefKey(matchedIcrmTicket)) matchedIcrmTicketSet.add(cleanRefKey(matchedIcrmTicket));
                   omniMatchInfo = { confidence: 'WEAK', reason: `Fallback Non-Digilive (${resolvedChannel} + CSO)`, ownershipMismatch: false };
                 }
               }
@@ -4387,6 +4525,7 @@ export const AutoDistribution = () => {
                 summary: [matchedIcrmTicket ? `Ref iCRM: ${matchedIcrmTicket}` : null, omniNote || omniSubject || issueDescVal || null].filter(Boolean).join(' • ').slice(0, 500),
                 issue_description: issueDescVal,
                 raw_handling: rawHandling,
+                transaction_duration_seconds: parseDurationSeconds(rawHandling),
                 is_matched: isFullyMatched,
                 icrm_matched: isFullyMatched,
                 match_confidence: omniMatchInfo.confidence,
@@ -4442,7 +4581,7 @@ export const AutoDistribution = () => {
               const uId = idTiket.toUpperCase().trim();
               const cleanId = uId.replace(/[^A-Za-z0-9]/g, '');
 
-              if (matchedIcrmTicketSet.has(uId) || (cleanId && matchedIcrmTicketSet.has(cleanId))) {
+              if (matchedIcrmTicketSet.has(uId) || usedIcrmTicketsForIchat.has(uId) || seenGlobalCandidateKeys.has(uId) || (cleanId && (matchedIcrmTicketSet.has(cleanId) || usedIcrmTicketsForIchat.has(cleanId) || seenGlobalCandidateKeys.has(cleanId)))) {
                 continue;
               }
               matchedIcrmTicketSet.add(uId);
@@ -4453,13 +4592,16 @@ export const AutoDistribution = () => {
               const rawAgent = getRowVal(r, ['penerimaLaporan', 'penerimalaporan', 'Agent', 'agent']);
               const rawKelompok = getRowVal(r, ['namaKelompok', 'namakelompok', 'Category', 'category']) || 'GANGGUAN';
               const customerName = getRowVal(r, ['namaPelanggan', 'namapelanggan', 'Customer Name', 'User', 'Name']);
-              const customerPhone = getRowVal(r, ['telepon', 'telppelanggan', 'Phone', 'phone', 'noTelp']);
               const issueDesc = getRowVal(r, ['isiLaporan', 'keluhan', 'tanggapan', 'summary', 'Subject', 'subject']);
+              const rawPhoneField = getRowVal(r, ['telepon', 'telppelanggan', 'Phone', 'phone', 'noTelp']);
+              const customerPhone = rawPhoneField || (issueDesc ? (String(issueDesc).match(/\b(?:\+?62|0)8\d{7,11}\b/) || [''])[0] : '');
               const interactionDate = getRowVal(r, ['waktuGangguan', 'waktugangguan', 'waktuLapor', 'waktulapor', 'waktubuat', 'Date', 'date']);
-              const idPel = getRowVal(r, ['idPelanggan', 'idpelanggan', 'ID Pelanggan', 'id_pelanggan']);
+              const idPelRaw = getRowVal(r, ['idPelanggan', 'idpelanggan', 'ID Pelanggan', 'id_pelanggan']);
+              const idPel = cleanIdpel(idPelRaw) || extractIdpelFromText(customerName) || extractIdpelFromText(issueDesc);
+              const icrmDurSec = parseDurationSeconds(getRowVal(r, ['Durasi Transaksi', 'durasi_transaksi', 'Durasi', 'durasi', 'Duration', 'AHT', 'handlingTime', 'handlingtime']));
 
               let isNonPelanggan = false;
-              if ((customerName || '').toUpperCase().includes('NON PELANGGAN') || !idPel || idPel === '-') {
+              if ((customerName || '').toUpperCase().includes('NON PELANGGAN') || !idPel) {
                 isNonPelanggan = true;
               }
 
@@ -4497,7 +4639,7 @@ export const AutoDistribution = () => {
               }
 
               const icrmItem = {
-                ...r,
+                ...cleanSpread(r),
                 ticket_id: idTiket,
                 baku_ticket_id: idTiket,
                 baku_type: 'ICRM',
@@ -4518,6 +4660,7 @@ export const AutoDistribution = () => {
                 customer_phone: customerPhone,
                 customer_type: isNonPelanggan ? 'NON_PELANGGAN' : 'PELANGGAN',
                 customer_idpel: isNonPelanggan ? null : (idPel && idPel !== '-' ? idPel : null),
+                transaction_duration_seconds: icrmDurSec,
                 tarikan_source: 'ICRM',
                 digilive_sub_source: 'DIGILIVE_GENERAL',
                 notes: issueDesc,

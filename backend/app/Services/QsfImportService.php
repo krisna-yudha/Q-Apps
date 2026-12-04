@@ -32,7 +32,13 @@ class QsfImportService
     public static function parseDurationToSeconds($val): ?int
     {
         if ($val === null || $val === '') return null;
-        if (is_numeric($val)) return (int)$val;
+        if (is_numeric($val)) {
+            $f = (float)$val;
+            if ($f > 0 && $f < 1 && str_contains((string)$val, '.')) {
+                return (int)round($f * 86400);
+            }
+            return (int)round($f);
+        }
 
         $str = trim((string)$val);
         $parts = explode(':', $str);
@@ -734,16 +740,21 @@ class QsfImportService
                 $rawTrn     = self::extractValue($row, ['trainer', 'Trainer', 'Trainer Pengampu', 'Nama Trainer']);
 
                 // Roadmap V2 §23 & Raw Ticketing — nilai asli dari kolom Excel untuk traceability
-                $rawSourceCa      = self::extractValue($row, ['source_ca', 'icrm_ticket_id', 'icrm_ticket', 'idTiketCrm', 'id_tiket_crm', 'ID Tiket CRM', 'idtiket', 'id_tiket', 'Note', 'note', 'CA', 'ca', 'IDCA', 'ID CA']);
+                $rawSourceCa      = self::extractValue($row, ['source_ca', 'ticket_id', 'CA', 'ca', 'IDCA', 'ID CA', 'idTiketCrm', 'id_tiket_crm', 'ID Tiket CRM', 'icrm_ticket_id', 'icrm_ticket', 'idtiket', 'id_tiket', 'Note', 'note']);
                 $rawSourceLayanan = self::extractValue($row, ['channel', 'Layanan', 'layanan', 'Service', 'Saluran', 'namasumber', 'nama_sumber', 'sumber', 'Channel']);
-                $rawHashtag       = self::extractValue($row, ['Hashtag', 'hashtag', 'Tag', '#', 'Tags', 'tags']);
+                $rawHashtag       = self::extractValue($row, ['hashtag', 'Hashtag', 'Tag', '#', 'Tags', 'tags']);
                 $rawEverChanged   = self::extractValue($row, ['Pernah Diubah', 'pernah_diubah', 'Ever Changed', 'Changed']);
                 $rawSiteCode      = self::extractValue($row, ['site_code', 'Site', 'site', 'Lokasi', 'SITE', 'namasbu', 'nama_sbu', 'namakp']);
                 $rawCustomer      = self::extractValue($row, ['customer_name', 'Pelanggan', 'pelanggan', 'namapelanggan', 'nama_pelanggan', 'Customer', 'Customer Name', 'namapelapor', 'nama_pelapor', 'Nama Pelapor', 'pelapor', 'User', 'user', 'Name', 'name']);
-                $rawPhone         = self::extractValue($row, ['customer_phone', 'Phone', 'phone', 'telppelanggan', 'telepon', 'Telepon', 'No Telepon', 'no_telepon', 'No. Telepon', 'No HP', 'no_hp']);
+                $rawPhone         = self::extractValue($row, ['customer_phone', 'Phone', 'phone', 'telppelanggan', 'telepon', 'Telepon', 'No Telepon', 'no_telepon', 'No. Telepon', 'No HP', 'no_hp', 'noTelp']);
+                $rawIdpel         = self::extractValue($row, ['customer_idpel', 'idPelanggan', 'idpelanggan', 'id_pelanggan', 'ID Pelanggan', 'id_pengguna', 'idPengguna']);
+                $rawCustType      = self::extractValue($row, ['customer_type']);
+                $rawIcrmRef       = self::extractValue($row, ['icrm_ticket_id', 'icrm_id', 'id_tiket_crm', 'idTiketCrm']);
+                $rawIchatRef      = self::extractValue($row, ['ichat_ticket_id', 'ichat_id']);
+                $rawOmniRef       = self::extractValue($row, ['omni_ticket_id', 'omni_id']);
                 $rawCategory      = self::extractValue($row, ['category', 'Category', 'namakelompok', 'nama_kelompok', 'Kelompok', 'Kategori', 'Jenis', 'Topic', 'Kelompok Gangguan'], 'GANGGUAN');
                 $rawSubCategory   = self::extractValue($row, ['sub_category', 'namakondisi', 'nama_kondisi', 'namaKondisi', 'Nama Kondisi', 'Kondisi', 'kondisi', 'Sub Kategori', 'Subkategori', 'Sub Jenis', 'Sub Kategori Gangguan', 'Klasifikasi', 'klasifikasi']);
-                $rawSummary       = self::extractValue($row, ['issue_description', 'notes', 'Note', 'note', 'isiLaporan', 'keluhan', 'Ket Summary', 'summary', 'Catatan', 'Kesimpulan', 'Subject', 'subject']);
+                $rawSummary       = self::extractValue($row, ['summary', 'Ket Summary', 'issue_description', 'isiLaporan', 'isilaporan', 'isi_laporan', 'keluhan', 'keterangan', 'Kesimpulan', 'Catatan', 'notes', 'Note', 'note', 'Subject', 'subject']);
 
                 // Standardize Category name (Prioritaskan rawCategory dan rawSubCategory agar kategori <-> subkategori selaras)
                 $uCat = strtoupper(trim((string)$rawCategory));
@@ -1145,8 +1156,37 @@ class QsfImportService
                     $cleanFcr = ($cleanCa >= 85) ? 'YA' : 'TIDAK';
                 }
 
-                $transDuration = self::parseDurationToSeconds(self::extractValue($row, ['Durasi Transaksi', 'durasi_transaksi', 'Transaction Duration', 'Durasi', 'AHT']));
-                $sampDuration = self::parseDurationToSeconds(self::extractValue($row, ['Durasi Sampling', 'durasi_sampling', 'Sampling Duration', 'Durasi Observasi']));
+                $transDuration = self::parseDurationToSeconds(self::extractValue($row, ['transaction_duration_seconds', 'Durasi Transaksi', 'durasi_transaksi', 'Transaction Duration', 'handlingTime', 'handlingtime', 'duration', 'Duration', 'Durasi', 'durasi', 'AHT']));
+                $sampDuration = self::parseDurationToSeconds(self::extractValue($row, ['sampling_duration_seconds', 'Durasi Sampling', 'durasi_sampling', 'Sampling Duration', 'Durasi Observasi']));
+
+                // Ekstrak ID referensi terstruktur & identifikasi pelanggan yang konsisten
+                $icrmTicketId = ($rawIcrmRef && \App\Services\Sampling\AutoDistributionEngineService::isValidIcrmTicketId($rawIcrmRef)) ? strtoupper(trim($rawIcrmRef)) : null;
+                $ichatTicketId = $rawIchatRef ? trim((string)$rawIchatRef) : null;
+                $omniTicketId = $rawOmniRef ? trim((string)$rawOmniRef) : null;
+                $cleanCustIdpel = ($rawIdpel && $rawIdpel !== '-' && !str_contains(strtoupper($rawIdpel), 'NON')) ? preg_replace('/\.0+$/', '', trim((string)$rawIdpel)) : null;
+                $cleanCustType = $rawCustType ? strtoupper(trim((string)$rawCustType)) : ($cleanCustIdpel ? 'PELANGGAN' : null);
+
+                if ($rawHashtag) {
+                    if (!$ichatTicketId && preg_match('/#ICHAT:([^\s#]+)/i', $rawHashtag, $m)) {
+                        $ichatTicketId = trim($m[1]);
+                    }
+                    if (!$omniTicketId && preg_match('/#OMNI:([^\s#]+)/i', $rawHashtag, $m)) {
+                        $omniTicketId = trim($m[1]);
+                    }
+                    if (!$icrmTicketId && preg_match('/#ICRM:([^\s#]+)/i', $rawHashtag, $m) && \App\Services\Sampling\AutoDistributionEngineService::isValidIcrmTicketId($m[1])) {
+                        $icrmTicketId = strtoupper(trim($m[1]));
+                    }
+                    if (!$cleanCustIdpel && preg_match('/#PELANGGAN:([^\s#]+)/i', $rawHashtag, $m) && trim($m[1]) !== '-' && !str_contains(strtoupper($m[1]), 'NON')) {
+                        $cleanCustIdpel = trim($m[1]);
+                        $cleanCustType = 'PELANGGAN';
+                    }
+                    if (!$cleanCustType && str_contains(strtoupper($rawHashtag), '#NON_PELANGGAN')) {
+                        $cleanCustType = 'NON_PELANGGAN';
+                    }
+                }
+                if (!$icrmTicketId && $rawTicket && \App\Services\Sampling\AutoDistributionEngineService::isValidIcrmTicketId($rawTicket) && $rawTicket !== $ichatTicketId && $rawTicket !== $omniTicketId) {
+                    $icrmTicketId = strtoupper(trim($rawTicket));
+                }
 
                 // Lookup employee ID
                 $resolvedEmployeeId = $resolvedEmployee?->id;
@@ -1159,12 +1199,31 @@ class QsfImportService
                     $cleanIdca = 'CA-' . $rawTicket;
                 }
 
-                // Upsert Assessment Transaction Record
+                // Upsert Assessment Transaction Record (Isolasi KETAT CRM_RAW vs QSF + Lindungi histori sampling aktif)
+                $targetSource = $isCrmRaw ? 'CRM_RAW' : 'QSF';
                 $matchKey = ['idca' => $cleanIdca];
                 if ($rawTicket) {
-                    $existingTkt = CaAssessment::where('ticket_id', $rawTicket)->first();
+                    $existingTkt = CaAssessment::where('ticket_id', $rawTicket)
+                        ->where('source', $targetSource)
+                        ->first();
                     if ($existingTkt) {
-                        $matchKey = ['id' => $existingTkt->id];
+                        $hasProtectedAssignment = $isCrmRaw && \App\Models\SamplingAssignment::where('assessment_id', $existingTkt->id)
+                            ->where('status', '!=', 'CANCELLED')
+                            ->exists();
+                        $isDifferentAgent = ($existingTkt->agent_id && $agent->id && (int)$existingTkt->agent_id !== (int)$agent->id);
+                        $incomingTx = !empty($resolvedRowDates['transaction_at']) ? \Carbon\Carbon::parse($resolvedRowDates['transaction_at']) : null;
+                        $existingTx = $existingTkt->transaction_at ? \Carbon\Carbon::parse($existingTkt->transaction_at) : null;
+                        $isFarDifferentDate = ($incomingTx && $existingTx && abs($incomingTx->diffInDays($existingTx)) > 3);
+
+                        if ($hasProtectedAssignment && ($isDifferentAgent || $isFarDifferentDate)) {
+                            // Jangan timpa histori tiket & agent pada sampling_assignments sebelumnya (mencegah mutasi relasi)
+                            $suffix = $incomingTx ? $incomingTx->format('ymd') : date('ymd');
+                            $rawTicket = "{$rawTicket}-{$suffix}";
+                            $cleanIdca = 'CA-' . $rawTicket;
+                            $matchKey = ['ticket_id' => $rawTicket];
+                        } else {
+                            $matchKey = ['id' => $existingTkt->id];
+                        }
                     } elseif ($isCrmRaw) {
                         $matchKey = ['ticket_id' => $rawTicket];
                     }
@@ -1181,6 +1240,9 @@ class QsfImportService
                     [
                         'idca'                         => $cleanIdca,
                         'ticket_id'                    => $rawTicket,
+                        'icrm_ticket_id'               => $icrmTicketId,
+                        'ichat_ticket_id'              => $ichatTicketId,
+                        'omni_ticket_id'               => $omniTicketId,
                         'site_id'                      => $finalSiteId,
                         'service_id'                   => $rowService->id,
                         'category_id'                  => $category->id,
@@ -1194,6 +1256,9 @@ class QsfImportService
                         'agent_name'                   => $agent->name,
                         'qa_name'                      => $qaUser->name,
                         'customer_name'                => $rawCustomer ?: self::extractValue($row, ['Pelanggan', 'customer_name', 'Customer', 'Nama Pelanggan', 'namapelanggan', 'nama_pelanggan']),
+                        'customer_type'                => $cleanCustType,
+                        'customer_idpel'               => $cleanCustIdpel,
+                        'customer_phone'               => $rawPhone ?: null,
                         'transaction_at'               => $resolvedRowDates['transaction_at'],
                         'measurement_at'               => $resolvedRowDates['measurement_at'],
                         'transaction_duration_seconds' => $transDuration,
@@ -1205,7 +1270,7 @@ class QsfImportService
                         'hashtag'                      => $rawHashtag,
                         'ever_changed'                 => in_array(strtoupper(trim((string)($rawEverChanged ?? ''))), ['YA', '1', 'TRUE', 'YES']),
                         'score_ca'                     => $isCrmRaw ? null : $cleanCa,
-                        'summary'                      => $rawSummary ?: self::extractValue($row, ['Ket Summary', 'summary', 'Catatan', 'Kesimpulan', 'notes', 'issue_description', 'isiLaporan', 'isilaporan', 'isi_laporan', 'keluhan', 'keterangan']),
+                        'summary'                      => $rawSummary ?: self::extractValue($row, ['summary', 'Ket Summary', 'issue_description', 'isiLaporan', 'isilaporan', 'isi_laporan', 'keluhan', 'keterangan', 'Kesimpulan', 'Catatan', 'notes']),
                         'recommendation'               => self::extractValue($row, ['Rekomendasi', 'recommendation', 'Saran']),
                         'recommendation_note'          => self::extractValue($row, ['Ket Rekomendasi', 'recommendation_note', 'Catatan Rekomendasi']),
                         'source'                       => $isCrmRaw ? 'CRM_RAW' : 'QSF',
