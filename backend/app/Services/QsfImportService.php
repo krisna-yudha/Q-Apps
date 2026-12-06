@@ -775,13 +775,13 @@ class QsfImportService
 
                 if (empty($rawCategory) || in_array($rawCategory, ['ALL', 'LAINNYA', 'OTHER', 'GENERAL', 'UMUM', '-'])) {
                     if (!empty($uSubCat)) {
-                        if (str_contains($uSubCat, 'GANGGUAN') || str_contains($uSubCat, 'GGN') || str_contains($uSubCat, 'LOS') || str_contains($uSubCat, 'RUSAK') || str_contains($uSubCat, 'DOWN') || str_contains($uSubCat, 'PUTUS') || str_contains($uSubCat, 'NO INTERNET')) {
+                        if (str_contains($uSubCat, 'GANGGUAN') || str_contains($uSubCat, 'GGN') || str_contains($uSubCat, 'LOS') || str_contains($uSubCat, 'RUSAK') || (!str_contains($uSubCat, 'DOWNGRADE') && str_contains($uSubCat, 'DOWN')) || str_contains($uSubCat, 'PUTUS') || str_contains($uSubCat, 'NO INTERNET') || str_contains($uSubCat, 'CABLE PROBLEM') || str_contains($uSubCat, 'AKSES WEB')) {
                             $rawCategory = 'GANGGUAN';
-                        } elseif (str_contains($uSubCat, 'KELUHAN') || str_contains($uSubCat, 'KOMPLAIN') || str_contains($uSubCat, 'LAMBAT') || str_contains($uSubCat, 'SLA') || str_contains($uSubCat, 'ISOLIR') || str_contains($uSubCat, 'REFUND')) {
+                        } elseif (str_contains($uSubCat, 'KELUHAN') || str_contains($uSubCat, 'KOMPLAIN') || str_contains($uSubCat, 'LAMBAT') || str_contains($uSubCat, 'SLA') || str_contains($uSubCat, 'ISOLIR') || str_contains($uSubCat, 'REFUND') || str_contains($uSubCat, 'PENGECEKAN NORMAL') || str_contains($uSubCat, 'KENDALA PELANGGAN') || str_contains($uSubCat, 'PEMELIHARAAN') || str_contains($uSubCat, 'PEMAKAIAN TIDAK WAJAR') || str_contains($uSubCat, 'SUSPECT RESELLING') || str_contains($uSubCat, 'SETTING ONT') || str_contains($uSubCat, 'PERANGKAT PELANGGAN') || str_contains($uSubCat, 'ICON PLAY') || str_contains($uSubCat, 'PERMOHONAN RELOKASI')) {
                             $rawCategory = 'KELUHAN';
                         } elseif (str_contains($uSubCat, 'PERMOHONAN') || str_contains($uSubCat, 'PASANG') || str_contains($uSubCat, 'PSB') || str_contains($uSubCat, 'MUTASI') || str_contains($uSubCat, 'RELOKASI') || str_contains($uSubCat, 'UPGRADE')) {
                             $rawCategory = 'PERMOHONAN';
-                        } elseif (str_contains($uSubCat, 'INFORMASI') || str_contains($uSubCat, 'INFO') || str_contains($uSubCat, 'TAGIHAN') || str_contains($uSubCat, 'BILLING')) {
+                        } elseif (str_contains($uSubCat, 'INFORMASI') || str_contains($uSubCat, 'INFO') || str_contains($uSubCat, 'TAGIHAN') || str_contains($uSubCat, 'BILLING') || str_contains($uSubCat, 'ICONPLAY')) {
                             $rawCategory = 'INFORMASI';
                         }
                     }

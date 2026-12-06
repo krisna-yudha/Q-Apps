@@ -2483,13 +2483,19 @@ export const AutoDistribution = () => {
     const u = String(rawCat).toUpperCase().trim();
     if (!u) return fallback;
 
-    // 0. Hormati prefix eksplisit (e.g. "INFORMASI - BILLING", "GANGGUAN - INTERNET SLOW")
+    // 0. Hormati kategori baku atau prefix eksplisit (e.g. "INFORMASI - BILLING", "GANGGUAN - INTERNET SLOW")
     const prefixMatch = u.match(/^(INFORMASI|KELUHAN|GANGGUAN|PERMOHONAN)\s*[-:]/);
     if (prefixMatch) {
       return prefixMatch[1];
     }
+    if (u === 'INFORMASI' || u === 'KELUHAN' || u === 'GANGGUAN' || u === 'PERMOHONAN') {
+      return u;
+    }
 
     // 0b. Cek explicit PERMOHONAN dahulu sebelum GANGGUAN agar "DOWNGRADE" tidak terkena substring "DOWN"
+    if (u.includes('PERMOHONAN RELOKASI')) {
+      return 'KELUHAN';
+    }
     if (u.includes('DOWNGRADE') || u.includes('UPGRADE')) {
       return 'PERMOHONAN';
     }
@@ -2500,8 +2506,9 @@ export const AutoDistribution = () => {
       || u.includes('INTERNET SLOW') || u.includes('LAMBAT') || u.includes('SLOW')
       || u.includes('INTERMITTEN') || u.includes('MATI TOTAL') || u.includes('PUTUS')
       || u.includes('NO INTERNET') || u.includes('RED BLINK') || u.includes('PON LOSS')
-      || u.includes('ONT ') || u.includes('CABLE') || u.includes('NO ACCESS')
-      || u.includes('KENDALA JARINGAN') || u.includes('KENDALA KONEKSI') || u.includes('KENDALA WIFI') || u.includes('KENDALA INTERNET')) {
+      || u.includes('ONT PROBLEM') || u.includes('ONT OFFLINE') || u.includes('CABLE') || u.includes('NO ACCESS')
+      || u.includes('TIDAK BISA AKSES WEB') || u.includes('KENDALA JARINGAN') || u.includes('KENDALA KONEKSI')
+      || u.includes('KENDALA WIFI') || u.includes('KENDALA INTERNET')) {
       return 'GANGGUAN';
     }
 
@@ -2509,16 +2516,19 @@ export const AutoDistribution = () => {
     if (u === 'INFORMASI' || u.startsWith('INFORMASI') || u.includes('INFO') || u.includes('TAGIHAN') || u.includes('BILLING')
       || u.includes('PRODUK') || u.includes('BIAYA') || u.includes('ADMINISTRASI') || u.includes('PEMBAYARAN')
       || u.includes('INVOICE') || u.includes('CARA BAYAR') || u.includes('PENJELASAN') || u.includes('COVERAGE')
-      || u.includes('PROMO') || u.includes('TANYA') || u.includes('JADWAL')) {
+      || u.includes('PROMO') || u.includes('TANYA') || u.includes('JADWAL') || u === 'ICONPLAY') {
       return 'INFORMASI';
     }
 
-    // 3. KELUHAN (komplain non-teknis, isolir, refund, petugas, kendala aplikasi)
+    // 3. KELUHAN (komplain non-teknis, isolir, refund, petugas, kendala aplikasi, pengecekan normal, setting ONT, dll.)
     if (u === 'KELUHAN' || u.startsWith('KELUHAN') || u.includes('KOMPLAIN') || u.includes('COMPLAINT') || u.includes('KLH')
       || u.includes('SLA') || u.includes('REFUND') || u.includes('PENGEMBALIAN DANA') || u.includes('RESTITUSI')
       || u.includes('ISOLIR') || u.includes('UNISOLIR') || u.includes('PENGADUAN') || u.includes('KEBERATAN')
       || u.includes('PETUGAS') || u.includes('PEMASANGAN')
-      || u.includes('KENDALA FITUR') || u.includes('KENDALA FUNCTION') || u.includes('KENDALA LOG') || u.includes('KENDALA MENGHUBUNGKAN')) {
+      || u.includes('KENDALA FITUR') || u.includes('KENDALA FUNCTION') || u.includes('KENDALA LOG') || u.includes('KENDALA MENGHUBUNGKAN')
+      || u.includes('PENGECEKAN NORMAL') || u.includes('KENDALA PELANGGAN') || u.includes('PEMELIHARAAN')
+      || u.includes('PEMAKAIAN TIDAK WAJAR') || u.includes('SUSPECT RESELLING') || u.includes('SETTING ONT')
+      || u.includes('PERANGKAT PELANGGAN') || u.includes('ICON PLAY')) {
       return 'KELUHAN';
     }
 
@@ -5456,6 +5466,7 @@ export const AutoDistribution = () => {
           if (isSupervisor) {
             fetchMonitoringData(true);
             fetchQaRoster(dailyTargetDate, true);
+            fetchSubCategoryOptions();
           }
 
           if (activeTab === 'qa_bucket') {

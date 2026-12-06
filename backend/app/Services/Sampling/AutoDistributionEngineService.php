@@ -194,6 +194,7 @@ class AutoDistributionEngineService
         }
         $subName = self::resolveSubCategoryName($asm);
         $strippedSub = trim((string)preg_replace('/^(INFORMASI|KELUHAN|GANGGUAN|PERMOHONAN)\s*[-:]\s*/i', '', $subName));
+        $compactSub = preg_replace('/[\s\-_]+/', '', $strippedSub);
         $summary = strtoupper(trim((string)($asm->summary ?? ($asm->notes ?? ''))));
         $hashtag = strtoupper(trim((string)($asm->hashtag ?? '')));
         $haystack = "{$subName} {$summary} {$hashtag}";
@@ -211,8 +212,12 @@ class AutoDistributionEngineService
             $stripped = preg_replace('/^(INFORMASI|KELUHAN|GANGGUAN|PERMOHONAN)\s*[-:]?\s*/i', '', $needle);
             $stripped = trim((string)$stripped);
             if ($stripped === '') $stripped = $needle;
+            $compactNeedle = preg_replace('/[\s\-_]+/', '', $stripped);
 
             if ($subName === $needle || ($strippedSub !== '' && $strippedSub === $stripped)) {
+                return true;
+            }
+            if ($compactNeedle !== '' && strlen($compactNeedle) >= 5 && $compactSub !== '' && ($compactSub === $compactNeedle || str_contains($compactSub, $compactNeedle))) {
                 return true;
             }
             if (str_contains($subName, $needle) || ($stripped !== '' && str_contains($subName, $stripped))) {
@@ -255,17 +260,30 @@ class AutoDistributionEngineService
             }
         }
 
-        // 1. Cek Subkategori yang spesifik terlebih dahulu (GANGGUAN diprioritaskan untuk kasus teknis lambat/slow/link loss)
+        // 1. Cek Subkategori yang spesifik terlebih dahulu
         if (!empty($subCatName)) {
-            // Prioritas Subkategori: GANGGUAN (termasuk internet lambat/slow, kendala jaringan/wifi/koneksi/ont)
-            if (str_contains($subCatName, 'GANGGUAN') || str_contains($subCatName, 'GGN') || str_contains($subCatName, 'LOS')
-                || str_contains($subCatName, 'RUSAK') || str_contains($subCatName, 'DOWN') || str_contains($subCatName, 'PUTUS')
+            $isPureOutageSubCat = str_contains($subCatName, 'GANGGUAN') || str_contains($subCatName, 'GGN') || str_contains($subCatName, 'LOS')
+                || str_contains($subCatName, 'RUSAK') || (!str_contains($subCatName, 'DOWNGRADE') && str_contains($subCatName, 'DOWN')) || str_contains($subCatName, 'PUTUS')
                 || str_contains($subCatName, 'NO INTERNET') || str_contains($subCatName, 'RED BLINK') || str_contains($subCatName, 'LINK LOSS')
-                || str_contains($subCatName, 'PON LOSS') || str_contains($subCatName, 'INTERMITTEN') || str_contains($subCatName, 'ONT')
+                || str_contains($subCatName, 'PON LOSS') || str_contains($subCatName, 'INTERMITTEN')
+                || str_contains($subCatName, 'ONT PROBLEM') || str_contains($subCatName, 'ONT OFFLINE') || str_contains($subCatName, 'ONT RUSAK') || str_contains($subCatName, 'ONT MATI')
                 || str_contains($subCatName, 'MATI TOTAL') || str_contains($subCatName, 'LAMBAT') || str_contains($subCatName, 'SLOW')
-                || str_contains($subCatName, 'CABLE PROBLEM') || str_contains($subCatName, 'NO ACCESS') || str_contains($subCatName, 'AKSES WEB')
-                || str_contains($subCatName, 'TV PROBLEM') || str_contains($subCatName, 'KENDALA JARINGAN') || str_contains($subCatName, 'KENDALA KONEKSI')
-                || str_contains($subCatName, 'KENDALA WIFI') || str_contains($subCatName, 'KENDALA INTERNET')) {
+                || str_contains($subCatName, 'NO ACCESS') || str_contains($subCatName, 'TV PROBLEM')
+                || str_contains($subCatName, 'KENDALA JARINGAN') || str_contains($subCatName, 'KENDALA KONEKSI')
+                || str_contains($subCatName, 'KENDALA WIFI') || str_contains($subCatName, 'KENDALA INTERNET');
+
+            // Hormati kategori induk KELUHAN untuk seluruh sub-kategori KELUHAN (termasuk PERMOHONAN RELOKASI,
+            // SETTING ONT, PERANGKAT PELANGGAN, PENGECEKAN NORMAL, ICON PLAY, KENDALA PELANGGAN, PEMELIHARAAN,
+            // PEMAKAIAN TIDAK WAJAR, SUSPECT RESELLING, ISOLIR, TIDAK BISA AKSES WEB, CABLE PROBLEM).
+            if ($explicitCat === 'KELUHAN') {
+                if ($isPureOutageSubCat) {
+                    return 'GANGGUAN';
+                }
+                return 'KELUHAN';
+            }
+
+            // Prioritas Subkategori: GANGGUAN (termasuk internet lambat/slow, kendala jaringan/wifi/koneksi)
+            if ($isPureOutageSubCat || str_contains($subCatName, 'CABLE PROBLEM') || str_contains($subCatName, 'AKSES WEB')) {
                 return 'GANGGUAN';
             }
 
@@ -289,7 +307,11 @@ class AutoDistributionEngineService
                 || (str_contains($subCatName, 'REFUND') && $explicitCat !== 'INFORMASI') || str_contains($subCatName, 'RESTITUSI')
                 || str_contains($subCatName, 'PENGADUAN') || str_contains($subCatName, 'PETUGAS') || str_contains($subCatName, 'PEMASANGAN')
                 || str_contains($subCatName, 'KENDALA FITUR') || str_contains($subCatName, 'KENDALA FUNCTION')
-                || str_contains($subCatName, 'KENDALA LOG') || str_contains($subCatName, 'KENDALA MENGHUBUNGKAN')) {
+                || str_contains($subCatName, 'KENDALA LOG') || str_contains($subCatName, 'KENDALA MENGHUBUNGKAN')
+                || str_contains($subCatName, 'PENGECEKAN NORMAL') || str_contains($subCatName, 'KENDALA PELANGGAN')
+                || str_contains($subCatName, 'PEMELIHARAAN') || str_contains($subCatName, 'PEMAKAIAN TIDAK WAJAR')
+                || str_contains($subCatName, 'SUSPECT RESELLING') || str_contains($subCatName, 'ICON PLAY')
+                || ($explicitCat !== 'INFORMASI' && (str_contains($subCatName, 'SETTING ONT') || str_contains($subCatName, 'PERANGKAT PELANGGAN')))) {
                 return 'KELUHAN';
             }
         }

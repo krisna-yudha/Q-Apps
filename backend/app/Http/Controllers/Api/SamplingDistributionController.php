@@ -381,14 +381,20 @@ class SamplingDistributionController extends Controller
                       $sq->whereNull('category_name')
                          ->where(function($subQ) use ($catUpper) {
                              if ($catUpper === 'PERMOHONAN') {
-                                 $subQ->whereHas('assessment.subCategory', fn($sub) => $sub->whereRaw("UPPER(name) REGEXP 'DEAKTIVASI|PASANG|PSB|MUTASI|RELOKASI|UPGRADE|DOWNGRADE|UBAH DATA|AKTIVASI|REGISTRASI'"))
-                                      ->orWhereHas('assessment.category', fn($cQ) => $cQ->whereRaw("UPPER(name) REGEXP 'PERMOHONAN|PASANG|MUTASI'"));
+                                 $subQ->whereHas('assessment.category', fn($cQ) => $cQ->whereRaw("UPPER(name) REGEXP 'PERMOHONAN|PASANG|MUTASI'"))
+                                      ->orWhere(function($orQ) {
+                                          $orQ->whereHas('assessment.category', fn($cQ) => $cQ->whereRaw("UPPER(name) NOT REGEXP 'KELUHAN|KOMPLAIN'"))
+                                              ->whereHas('assessment.subCategory', fn($sub) => $sub->whereRaw("UPPER(name) REGEXP 'DEAKTIVASI|PASANG|PSB|MUTASI|RELOKASI|UPGRADE|DOWNGRADE|UBAH DATA|AKTIVASI|REGISTRASI'"));
+                                      });
                              } elseif ($catUpper === 'KELUHAN') {
-                                 $subQ->whereHas('assessment.subCategory', fn($sub) => $sub->whereRaw("UPPER(name) REGEXP 'KOMPLAIN|KELUHAN|LAMBAT|SLOW|SLA|ISOLIR|UNISOLIR|REFUND|RESTITUSI|PENGADUAN'"))
-                                      ->orWhereHas('assessment.category', fn($cQ) => $cQ->whereRaw("UPPER(name) REGEXP 'KELUHAN|KOMPLAIN'"));
+                                 $subQ->whereHas('assessment.category', fn($cQ) => $cQ->whereRaw("UPPER(name) REGEXP 'KELUHAN|KOMPLAIN'"))
+                                      ->orWhereHas('assessment.subCategory', fn($sub) => $sub->whereRaw("UPPER(name) REGEXP 'KOMPLAIN|KELUHAN|LAMBAT|SLOW|SLA|ISOLIR|UNISOLIR|REFUND|RESTITUSI|PENGADUAN|PENGECEKAN NORMAL|KENDALA PELANGGAN|PEMELIHARAAN|PEMAKAIAN TIDAK WAJAR|SUSPECT RESELLING|SETTING ONT|PERANGKAT PELANGGAN|ICON PLAY'"));
                              } elseif ($catUpper === 'GANGGUAN') {
-                                 $subQ->whereHas('assessment.subCategory', fn($sub) => $sub->whereRaw("UPPER(name) REGEXP 'GANGGUAN|GGN|LOS|RUSAK|DOWN|PUTUS|NO INTERNET|RED BLINK|LINK LOSS|PON LOSS|INTERMITTEN|ONT PROBLEM|ONT OFFLINE|MATI TOTAL'"))
-                                      ->orWhereHas('assessment.category', fn($cQ) => $cQ->whereRaw("UPPER(name) REGEXP 'GANGGUAN|GGN|INCIDENT|TROUBLE'"));
+                                 $subQ->whereHas('assessment.category', fn($cQ) => $cQ->whereRaw("UPPER(name) REGEXP 'GANGGUAN|GGN|INCIDENT|TROUBLE'"))
+                                      ->orWhere(function($orQ) {
+                                          $orQ->whereHas('assessment.category', fn($cQ) => $cQ->whereRaw("UPPER(name) NOT REGEXP 'KELUHAN|KOMPLAIN|^INFORMASI'"))
+                                              ->whereHas('assessment.subCategory', fn($sub) => $sub->whereRaw("UPPER(name) REGEXP 'GANGGUAN|GGN|LOS|RUSAK|DOWN|PUTUS|NO INTERNET|RED BLINK|LINK LOSS|PON LOSS|INTERMITTEN|ONT PROBLEM|ONT OFFLINE|MATI TOTAL|CABLE PROBLEM|TIDAK BISA AKSES WEB'"));
+                                      });
                              } else {
                                  $subQ->whereHas('assessment.category', fn($cQ) => $cQ->where('name', $catUpper));
                              }
@@ -1291,12 +1297,16 @@ class SamplingDistributionController extends Controller
             ->leftJoin('sub_categories', 'ca_assessments.sub_category_id', '=', 'sub_categories.id')
             ->selectRaw("
                 CASE
-                    WHEN UPPER(COALESCE(sub_categories.name, '')) REGEXP 'GANGGUAN|GGN|LOS|RUSAK|DOWN|PUTUS|NO INTERNET|INTERNET SLOW|LAMBAT|SLOW|RED BLINK|LINK LOSS|PON LOSS|INTERMITTEN|ONT|MATI TOTAL|CABLE PROBLEM|NO ACCESS|KENDALA JARINGAN|KENDALA KONEKSI|KENDALA WIFI|KENDALA INTERNET' 
+                    WHEN UPPER(COALESCE(categories.name, '')) REGEXP 'KELUHAN|KOMPLAIN'
+                         AND UPPER(COALESCE(sub_categories.name, '')) NOT REGEXP 'INTERNET DOWN|NO INTERNET|INTERNET SLOW|LINK LOSS|PON LOSS|RED BLINK|INTERMITTEN|ONT PROBLEM|ONT OFFLINE|DEVICE DOWN|MATI TOTAL' THEN 'KELUHAN'
+                    WHEN UPPER(COALESCE(categories.name, '')) REGEXP '^INFORMASI'
+                         AND UPPER(COALESCE(sub_categories.name, '')) NOT REGEXP 'INTERNET DOWN|NO INTERNET|INTERNET SLOW|LINK LOSS|PON LOSS|RED BLINK|INTERMITTEN|ONT PROBLEM|ONT OFFLINE|DEVICE DOWN|MATI TOTAL' THEN 'INFORMASI'
+                    WHEN UPPER(COALESCE(sub_categories.name, '')) REGEXP 'GANGGUAN|GGN|LOS|RUSAK|DEVICE DOWN|INTERNET DOWN|PUTUS|NO INTERNET|INTERNET SLOW|LAMBAT|SLOW|RED BLINK|LINK LOSS|PON LOSS|INTERMITTEN|ONT PROBLEM|ONT OFFLINE|MATI TOTAL|CABLE PROBLEM|NO ACCESS|AKSES WEB|KENDALA JARINGAN|KENDALA KONEKSI|KENDALA WIFI|KENDALA INTERNET' 
                          OR UPPER(COALESCE(categories.name, '')) REGEXP 'GANGGUAN|GGN|INCIDENT|TROUBLE' THEN 'GANGGUAN'
                     WHEN UPPER(COALESCE(categories.name, '')) REGEXP '^INFORMASI' THEN 'INFORMASI'
                     WHEN UPPER(COALESCE(sub_categories.name, '')) REGEXP 'PASANG BARU|PSB|MUTASI|RELOKASI|PENDAFTARAN|PERMOHONAN' 
                          OR UPPER(COALESCE(categories.name, '')) REGEXP 'PERMOHONAN|PASANG|MUTASI' THEN 'PERMOHONAN'
-                    WHEN UPPER(COALESCE(sub_categories.name, '')) REGEXP 'KOMPLAIN|KELUHAN|SLA|ISOLIR|UNISOLIR|REFUND|RESTITUSI|PENGADUAN|PETUGAS' 
+                    WHEN UPPER(COALESCE(sub_categories.name, '')) REGEXP 'KOMPLAIN|KELUHAN|SLA|ISOLIR|UNISOLIR|REFUND|RESTITUSI|PENGADUAN|PETUGAS|PENGECEKAN NORMAL|KENDALA PELANGGAN|PEMELIHARAAN|PEMAKAIAN TIDAK WAJAR|SUSPECT RESELLING|SETTING ONT|PERANGKAT PELANGGAN|ICON PLAY' 
                          OR UPPER(COALESCE(categories.name, '')) REGEXP 'KELUHAN|KOMPLAIN' THEN 'KELUHAN'
                     ELSE 'INFORMASI'
                 END as cat, count(*) as total
@@ -4157,27 +4167,40 @@ class SamplingDistributionController extends Controller
                 'DEAKTIVASI',
                 'BATAL DEAKTIVASI',
                 'ICONPLAY',
+                'PERANGKAT PELANGGAN',
                 'REBOOT BY ACS',
                 'REFUND',
+                'SETTING ONT',
                 'LAIN-LAIN',
             ],
             'KELUHAN' => [
                 'BILLING',
+                'CABLE PROBLEM',
+                'ICON PLAY',
                 'ISOLIR',
+                'KENDALA PELANGGAN',
+                'PEMAKAIAN TIDAK WAJAR',
                 'PEMASANGAN',
+                'PEMELIHARAAN',
+                'PENGECEKAN NORMAL',
                 'PENGEMBALIAN DANA / REFUND',
-                'PETUGAS CONTACT CENTER',
-                'PETUGAS GANGGUAN',
+                'PERANGKAT PELANGGAN',
                 'PERMOHONAN DOWNGRADE',
+                'PERMOHONAN PENDAFTARAN',
+                'PERMOHONAN RELOKASI',
                 'PERMOHONAN UBAH DATA',
                 'PERMOHONAN UPGRADE',
-                'PERMOHONAN PENDAFTARAN',
+                'PETUGAS CONTACT CENTER',
+                'PETUGAS GANGGUAN',
                 'MYICON+ KENDALA FITUR',
                 'MYICON+ KENDALA FUNCTION',
                 'MYICON+ KENDALA LOG IN',
                 'MYICON+ KENDALA MENGHUBUNGKAN AKUN',
                 'ICONCASH',
                 'PLN MOBILE',
+                'SETTING ONT',
+                'SUSPECT RESELLING',
+                'TIDAK BISA AKSES WEB',
                 'LAIN-LAIN',
             ],
             'GANGGUAN' => [
@@ -4214,7 +4237,7 @@ class SamplingDistributionController extends Controller
         }
 
         // Include any additional valid sub-categories from DB only if they belong to the category & are not noise/duplicates
-        $normalizeSubLabel = function (string $raw): string {
+        $normalizeSubLabel = function (string $raw, string $dbCat = ''): string {
             $s = strtoupper(trim($raw));
             $s = preg_replace('/^(INFORMASI|KELUHAN|GANGGUAN|PERMOHONAN)\s*[-:]\s*/i', '', $s);
             $s = preg_replace('/\s+/', ' ', (string)$s);
@@ -4223,11 +4246,29 @@ class SamplingDistributionController extends Controller
             $s = str_replace(['GANGGUAN-ICONPLAY'], 'GANGGUAN ICONPLAY', $s);
             $s = str_replace(['GANGGUAN-VIDIO'], 'GANGGUAN VIDIO', $s);
             $s = str_replace(['GANGGUAN-VIU'], 'GANGGUAN VIU', $s);
-            return trim($s);
+            $s = trim($s);
+            if ($s === 'ICONPLAY' && str_contains(strtoupper($dbCat), 'KELUHAN')) {
+                $s = 'ICON PLAY';
+            } elseif ($s === 'ICON PLAY' && str_contains(strtoupper($dbCat), 'INFORMASI')) {
+                $s = 'ICONPLAY';
+            }
+            return $s;
         };
 
-        $classifySubCat = function (string $cleanName, string $dbCat): string {
-            if (str_contains($cleanName, 'ONT ') || str_contains($cleanName, 'INTERMITTEN') || str_contains($cleanName, 'INTERNET DOWN')
+        $classifySubCat = function (string $cleanName, string $dbCat) use ($canonicalCleanMap): string {
+            $dbCatNorm = null;
+            if (str_contains($dbCat, 'KELUHAN')) $dbCatNorm = 'KELUHAN';
+            elseif (str_contains($dbCat, 'GANGGUAN')) $dbCatNorm = 'GANGGUAN';
+            elseif (str_contains($dbCat, 'PERMOHONAN')) $dbCatNorm = 'PERMOHONAN';
+            elseif (str_contains($dbCat, 'INFORMASI')) $dbCatNorm = 'INFORMASI';
+
+            // Hormati kategori DB apabila sub-kategori tersebut merupakan daftar kanonik valid pada kategori tsb
+            if ($dbCatNorm && isset($canonicalCleanMap[$dbCatNorm]) && in_array($cleanName, $canonicalCleanMap[$dbCatNorm], true)) {
+                return $dbCatNorm;
+            }
+
+            if (str_contains($cleanName, 'ONT PROBLEM') || str_contains($cleanName, 'ONT OFFLINE') || str_contains($cleanName, 'ONT ')
+                || str_contains($cleanName, 'INTERMITTEN') || str_contains($cleanName, 'INTERNET DOWN')
                 || str_contains($cleanName, 'INTERNET SLOW') || str_contains($cleanName, 'LINK LOSS') || str_contains($cleanName, 'CABLE PROBLEM')
                 || str_contains($cleanName, 'DEVICE DOWN') || str_contains($cleanName, 'NO ACCESS') || str_contains($cleanName, 'AKSES WEB')
                 || str_contains($cleanName, 'TV PROBLEM') || str_contains($cleanName, 'GANGGUAN ')) {
@@ -4235,15 +4276,16 @@ class SamplingDistributionController extends Controller
             }
             if (str_contains($cleanName, 'KENDALA') || str_contains($cleanName, 'ISOLIR') || str_contains($cleanName, 'PETUGAS')
                 || str_contains($cleanName, 'PENGEMBALIAN DANA') || str_contains($cleanName, 'PEMASANGAN') || str_contains($cleanName, 'PLN MOBILE')
-                || str_contains($cleanName, 'ICONCASH')) {
+                || str_contains($cleanName, 'ICONCASH') || str_contains($cleanName, 'PENGECEKAN NORMAL')
+                || str_contains($cleanName, 'PEMELIHARAAN') || str_contains($cleanName, 'PEMAKAIAN TIDAK WAJAR')
+                || str_contains($cleanName, 'SUSPECT RESELLING') || str_contains($cleanName, 'PERMOHONAN RELOKASI')
+                || str_contains($cleanName, 'ICON PLAY')) {
                 return 'KELUHAN';
             }
             if (str_contains($cleanName, 'PASANG BARU') || str_contains($cleanName, 'MUTASI') || str_contains($cleanName, 'RELOKASI')) {
                 return 'PERMOHONAN';
             }
-            if (str_contains($dbCat, 'KELUHAN')) return 'KELUHAN';
-            if (str_contains($dbCat, 'GANGGUAN')) return 'GANGGUAN';
-            if (str_contains($dbCat, 'PERMOHONAN')) return 'PERMOHONAN';
+            if ($dbCatNorm) return $dbCatNorm;
             return 'INFORMASI';
         };
 
@@ -4254,27 +4296,28 @@ class SamplingDistributionController extends Controller
             if ($rawName === '' || $rawName === '-' || str_contains($rawName, 'TIDAK ADA RESPON') || str_contains($rawName, 'NO RESPON')) {
                 continue;
             }
-            $clean = $normalizeSubLabel($rawName);
+            $dbCat = strtoupper(trim((string)($sc->category?->name ?? 'INFORMASI')));
+            $clean = $normalizeSubLabel($rawName, $dbCat);
             if ($clean === '' || in_array($clean, $noiseSubCats, true)) {
                 continue;
             }
-            $dbCat = strtoupper(trim((string)($sc->category?->name ?? 'INFORMASI')));
             $targetCat = $classifySubCat($clean, $dbCat);
             if (!in_array($clean, $grouped[$targetCat], true)) {
                 $grouped[$targetCat][] = $clean;
             }
         }
 
-        // Keep Wajib items at the top for INFORMASI and sort the rest cleanly
+        // Keep Wajib items at the top for INFORMASI, LAIN-LAIN at the bottom, and sort the rest cleanly
         foreach ($grouped as $catKey => &$items) {
             $items = array_values(array_unique($items));
+            $hasLain = in_array('LAIN-LAIN', $items, true);
             if ($catKey === 'INFORMASI') {
                 $top = array_values(array_intersect($wajibInfo, $items));
-                $rest = array_values(array_diff($items, $wajibInfo));
+                $rest = array_values(array_diff($items, $wajibInfo, ['LAIN-LAIN']));
                 sort($rest);
+                if ($hasLain) $rest[] = 'LAIN-LAIN';
                 $items = array_merge($top, $rest);
             } else {
-                $hasLain = in_array('LAIN-LAIN', $items, true);
                 $rest = array_values(array_diff($items, ['LAIN-LAIN']));
                 sort($rest);
                 if ($hasLain) $rest[] = 'LAIN-LAIN';
