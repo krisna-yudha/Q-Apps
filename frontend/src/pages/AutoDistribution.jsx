@@ -3720,8 +3720,11 @@ export const AutoDistribution = () => {
         ]);
         const rawDate = rawDateSelesai || rawDateMasuk;
         const rawHandlingTime = getRowVal(r, ['handlingTime', 'handlingtime', 'duration', 'durasi', 'Duration']);
-        const chatCategoryRaw = getRowVal(r, ['kategori', 'category', 'Kategori', 'kelompok', 'namaKelompok']);
-        const chatSubCatRaw = getRowVal(r, ['subKategori', 'sub_category', 'Sub Kategori', 'Subkategori', 'namaKondisi']);
+        const chatCategoryRaw = getRowVal(r, ['kategori', 'category', 'Kategori', 'kelompok', 'namaKelompok', 'nama_kelompok', 'Category', 'Group']);
+        const chatSubCatRaw = getRowVal(r, [
+          'subKategori', 'sub_category', 'Sub Kategori', 'Subkategori', 'namaKondisi', 'nama_kondisi',
+          'Type of Complaint', 'typeOfComplaint', 'type_of_complaint', 'Complaint Type', 'complaint_type', 'Jenis Keluhan'
+        ]);
         const chatTopic = getRowVal(r, [
           'topik', 'topic', 'issue', 'Subjek', 'Subject', 'Tag', 'Tags', 'Deskripsi', 'kategori', 'category', 'status'
         ]);
@@ -3772,19 +3775,18 @@ export const AutoDistribution = () => {
         };
 
         // 1. MAGNETIC POINT 1 (PRIORITAS TERTINGGI): Cek langsung idTiketCrm terhadap idTiket di iCRM
+        // Izinkan pembacaan metadata iCRM meskipun sudah direferensikan sesi iChat lain (agar sub-kategori tetap terbaca akurat; anti-duplikasi tetap dijaga seenGlobalCandidateKeys)
         if (hasValidCrmId) {
           const directMatch = icrmMapByTicket.get(uIdTiketCrm) || (uIdTiketCrm.replace(/[^A-Za-z0-9]/g, '') ? icrmMapByTicket.get(uIdTiketCrm.replace(/[^A-Za-z0-9]/g, '')) : null);
           if (directMatch) {
             const crTicket = (getRowVal(directMatch, ['idTiket', 'idtiket', 'ID_Tiket', 'ticket_id', 'Ticket']) || uIdTiketCrm).toUpperCase().trim();
-            if (!usedIcrmTicketsForIchat.has(crTicket) && !matchedIcrmTicketSet.has(crTicket)) {
-              const check = evaluateIcrmCandidateConsistency(directMatch, ichatMatchCtx, 'EXACT_ID');
-              if (check.ok) {
-                matchedIcrmRow = directMatch;
-                matchedIcrmTicketId = crTicket;
-                matchConfidenceInfo = check;
-              } else {
-                matchConfidenceInfo = check;
-              }
+            const check = evaluateIcrmCandidateConsistency(directMatch, ichatMatchCtx, 'EXACT_ID');
+            if (check.ok) {
+              matchedIcrmRow = directMatch;
+              matchedIcrmTicketId = crTicket;
+              matchConfidenceInfo = check;
+            } else {
+              matchConfidenceInfo = check;
             }
           }
         }
@@ -3848,18 +3850,16 @@ export const AutoDistribution = () => {
             }
             if (matchedIcrmRow) break;
 
-            // Cek index idTiket iCRM
+            // Cek index idTiket iCRM (EXACT_ID tetap mewarisi metadata kategori/sub-kategori meski sudah dipakai sesi lain)
             for (const lookupKey of [uCand, cleanCand].filter(Boolean)) {
               if (!icrmMapByTicket.has(lookupKey)) continue;
               const cr = icrmMapByTicket.get(lookupKey);
-              if (!usedIcrmTicketsForIchat.has(lookupKey) && !matchedIcrmTicketSet.has(lookupKey)) {
-                const ck = evaluateIcrmCandidateConsistency(cr, ichatMatchCtx, 'EXACT_ID');
-                if (ck.ok) {
-                  matchedIcrmRow = cr;
-                  matchedIcrmTicketId = lookupKey;
-                  matchConfidenceInfo = ck;
-                  break;
-                }
+              const ck = evaluateIcrmCandidateConsistency(cr, ichatMatchCtx, 'EXACT_ID');
+              if (ck.ok) {
+                matchedIcrmRow = cr;
+                matchedIcrmTicketId = lookupKey;
+                matchConfidenceInfo = ck;
+                break;
               }
             }
             if (matchedIcrmRow) break;
@@ -4138,7 +4138,9 @@ export const AutoDistribution = () => {
           }
 
           const interactionDateVal = rawDate || '';
-          let resolvedCategory = resolveCategoryName(chatCategoryRaw || chatSubCatRaw || chatTopic, 'INFORMASI');
+          const hasExplicitChatMeta = Boolean((chatCategoryRaw || '').trim() || (chatSubCatRaw || '').trim() || (chatTopic || '').trim());
+          const defaultCatForCrmRef = /^A\d+/i.test(directCrmRef) ? 'GANGGUAN' : 'INFORMASI';
+          let resolvedCategory = resolveCategoryName(chatCategoryRaw || chatSubCatRaw || chatTopic, defaultCatForCrmRef);
 
           let cleanTopic = (chatSubCatRaw || chatTopic || 'MyIcon+ LiveChat').trim();
           if (cleanTopic.length > 100 || cleanTopic.includes('\n') || cleanTopic.includes('\r')) {
@@ -4164,6 +4166,7 @@ export const AutoDistribution = () => {
             channel: 'Digilive',
             category: resolvedCategory,
             sub_category: cleanTopic,
+            _needs_icrm_db_lookup: !hasExplicitChatMeta && /^MYICON\+?\s*LIVE\s*CHAT$/i.test(cleanTopic),
             customer_name: namaPengguna || (isPelanggan ? 'Pelanggan' : 'Non-Pelanggan'),
             customer_phone: cleanIchatPhone || '',
             customer_type: isPelanggan ? 'PELANGGAN' : 'NON_PELANGGAN',
@@ -4791,16 +4794,69 @@ export const AutoDistribution = () => {
             }
           }
 
-          // Trigger preview payload audit
-          const sampleRows = rowsToUse.slice(0, 50);
-          const payload = {
-            import_type: 'CRM_RAW',
-            rows: sampleRows,
-            file_name: ichatFileName || omniFileName || icrmFileName || 'Matched_Tri_CRM_Omni_iChat.xlsx',
-            channel: 'Auto',
-          };
+          // Enrich unresolved iCRM refs (e.g. cross-day A... incident refs missing from today's ListTicketingRetail) from DB before preview
+          const unresolvedIcrmRefs = Array.from(new Set(
+            rowsToUse
+              .filter(item => item?._needs_icrm_db_lookup && item?.icrm_ticket_id)
+              .map(item => String(item.icrm_ticket_id).toUpperCase().trim())
+              .filter(Boolean)
+          ));
 
-          api.previewImport(payload).then(res => {
+          const enrichPromise = unresolvedIcrmRefs.length > 0
+            ? api.lookupIcrmRefs(unresolvedIcrmRefs).then(lookupRes => {
+                const matchesMap = (lookupRes?.success && lookupRes?.matches) ? lookupRes.matches : {};
+                if (!matchesMap || Object.keys(matchesMap).length === 0) return rowsToUse;
+                let enrichedCount = 0;
+                const updatedRows = rowsToUse.map(item => {
+                  if (!item?._needs_icrm_db_lookup || !item?.icrm_ticket_id) return item;
+                  const rawRef = String(item.icrm_ticket_id).toUpperCase().trim();
+                  const cleanRef = rawRef.replace(/[^A-Z0-9]/g, '');
+                  const meta = matchesMap[rawRef] || (cleanRef ? matchesMap[cleanRef] : null);
+                  if (!meta) return item;
+                  enrichedCount++;
+                  const nextCat = resolveCategoryName(meta.category_name, item.category || 'GANGGUAN');
+                  const nextSub = (meta.sub_category_name || item.sub_category || '').trim();
+                  const nextIdpel = item.customer_idpel || meta.customer_idpel || null;
+                  const nextCustType = (nextIdpel && nextIdpel !== '-') ? 'PELANGGAN' : (meta.customer_type || item.customer_type);
+                  const nextCustName = (!item.customer_name || item.customer_name === 'Non-Pelanggan' || String(item.customer_name).startsWith('User')) && meta.customer_name
+                    ? meta.customer_name
+                    : item.customer_name;
+                  return {
+                    ...item,
+                    category: nextCat,
+                    sub_category: nextSub || item.sub_category,
+                    customer_idpel: nextIdpel,
+                    customer_type: nextCustType,
+                    customer_name: nextCustName,
+                    customer_phone: item.customer_phone || meta.customer_phone || '',
+                    summary: [
+                      `Ref iCRM: ${rawRef}`,
+                      nextSub || null,
+                      meta.summary ? String(meta.summary).slice(0, 350) : null,
+                    ].filter(Boolean).join(' • ').slice(0, 500),
+                    match_reason: `${item.match_reason || 'Ref iCRM'} + DB iCRM (${nextCat} / ${nextSub})`,
+                    _needs_icrm_db_lookup: false,
+                  };
+                });
+                if (enrichedCount > 0) {
+                  setParsedRows(updatedRows);
+                  setMatchingResult(prev => prev ? { ...prev, dbEnrichedIcrmCount: enrichedCount } : prev);
+                }
+                return updatedRows;
+              }).catch(() => rowsToUse)
+            : Promise.resolve(rowsToUse);
+
+          // Trigger preview payload audit
+          enrichPromise.then(finalRowsForPreview => {
+            const sampleRows = finalRowsForPreview.slice(0, 50);
+            const payload = {
+              import_type: 'CRM_RAW',
+              rows: sampleRows,
+              file_name: ichatFileName || omniFileName || icrmFileName || 'Matched_Tri_CRM_Omni_iChat.xlsx',
+              channel: 'Auto',
+            };
+            return api.previewImport(payload);
+          }).then(res => {
             if (res?.success) {
               setPreviewResult({
                 ...res,

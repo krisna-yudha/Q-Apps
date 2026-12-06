@@ -4609,6 +4609,101 @@ class SamplingDistributionController extends Controller
             'data' => $clusterData,
         ]);
     }
+
+    /**
+     * Lookup existing iCRM ticket metadata in ca_assessments for iChat/Omni references
+     * missing from the active day's ListTicketingRetail upload (e.g. cross-day A... incident refs).
+     * POST /api/sampling/lookup-icrm-refs
+     */
+    public function lookupIcrmRefs(Request $request)
+    {
+        $rawRefs = $request->input('refs', []);
+        if (!is_array($rawRefs) || empty($rawRefs)) {
+            return response()->json(['success' => true, 'matches' => (object)[]]);
+        }
+
+        $normalizedKeys = [];
+        $keyAliases = [];
+        foreach (array_slice($rawRefs, 0, 2000) as $ref) {
+            $raw = strtoupper(trim((string)$ref));
+            $clean = preg_replace('/[^A-Z0-9]/', '', $raw);
+            if ($clean === '' || strlen($clean) < 5) continue;
+            $normalizedKeys[$raw] = true;
+            $normalizedKeys[$clean] = true;
+            $keyAliases[$raw] = $clean;
+            $keyAliases[$clean] = $clean;
+        }
+
+        if (empty($normalizedKeys)) {
+            return response()->json(['success' => true, 'matches' => (object)[]]);
+        }
+
+        $searchKeys = array_keys($normalizedKeys);
+        $placeholderSubs = [
+            '', '-', 'N/A', 'UMUM', 'OTHER', 'LAINNYA',
+            'MYICON+ LIVECHAT', 'MYICON+ LIVE CHAT', 'MYICON+ (LIVE CHAT)',
+            'LIVECHAT', 'LIVE CHAT', 'BELUM TERKLASIFIKASI (ICRM)',
+        ];
+
+        $matches = [];
+        foreach (array_chunk($searchKeys, 400) as $chunk) {
+            $rows = CaAssessment::with(['category:id,name', 'subCategory:id,name'])
+                ->where(function ($q) use ($chunk) {
+                    $q->whereIn('ticket_id', $chunk)
+                      ->orWhereIn('icrm_ticket_id', $chunk);
+                })
+                ->orderByDesc('id')
+                ->get([
+                    'id', 'ticket_id', 'icrm_ticket_id', 'category_id', 'sub_category_id',
+                    'source_system', 'customer_name', 'customer_type', 'customer_idpel',
+                    'customer_phone', 'summary', 'transaction_at',
+                ]);
+
+            foreach ($rows as $row) {
+                $catName = strtoupper(trim((string)($row->category?->name ?? '')));
+                $subName = trim((string)($row->subCategory?->name ?? ''));
+                $subUpper = strtoupper(preg_replace('/\s+/', ' ', $subName));
+                if ($subName === '' || in_array($subUpper, $placeholderSubs, true)) {
+                    continue;
+                }
+
+                $srcSys = strtoupper(trim((string)($row->source_system ?? '')));
+                $priority = ($srcSys === 'ICRM' || $srcSys === 'CSC') ? 2 : 1;
+
+                $payload = [
+                    'category_name' => $catName !== '' ? $catName : 'GANGGUAN',
+                    'sub_category_name' => $subName,
+                    'summary' => $row->summary,
+                    'customer_name' => $row->customer_name,
+                    'customer_type' => $row->customer_type,
+                    'customer_idpel' => $row->customer_idpel,
+                    'customer_phone' => $row->customer_phone,
+                    'transaction_at' => $row->transaction_at ? $row->transaction_at->format('Y-m-d H:i:s') : null,
+                    '_priority' => $priority,
+                ];
+
+                foreach ([$row->ticket_id, $row->icrm_ticket_id] as $candId) {
+                    $uId = strtoupper(trim((string)$candId));
+                    $cId = preg_replace('/[^A-Z0-9]/', '', $uId);
+                    foreach (array_filter([$uId, $cId]) as $k) {
+                        if (!isset($normalizedKeys[$k])) continue;
+                        if (!isset($matches[$k]) || $priority > ($matches[$k]['_priority'] ?? 0)) {
+                            $matches[$k] = $payload;
+                        }
+                    }
+                }
+            }
+        }
+
+        foreach ($matches as $k => $v) {
+            unset($matches[$k]['_priority']);
+        }
+
+        return response()->json([
+            'success' => true,
+            'matches' => empty($matches) ? (object)[] : $matches,
+        ]);
+    }
 }
 
 

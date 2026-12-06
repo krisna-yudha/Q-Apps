@@ -104,6 +104,7 @@ Route::get('/sampling/badrating-elimination-keys', [SamplingDistributionControll
 Route::get('/sampling/weekly-targets', [SamplingDistributionController::class, 'getWeeklyTargets']);
 Route::post('/sampling/weekly-targets', [SamplingDistributionController::class, 'saveWeeklyTargets']);
 Route::post('/sampling/sync-baku-tickets', [SamplingDistributionController::class, 'syncBakuTickets']);
+Route::post('/sampling/lookup-icrm-refs', [SamplingDistributionController::class, 'lookupIcrmRefs']);
 Route::get('/sampling/sub-categories/options', [SamplingDistributionController::class, 'getSubCategoryOptions']);
 Route::get('/sampling/monitoring/sub-category-report', [SamplingDistributionController::class, 'getSubCategoryReport']);
 Route::post('/sampling/periods/{period}/sub-category-rules', [SamplingDistributionController::class, 'saveSubCategoryRules']);

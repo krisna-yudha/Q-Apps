@@ -504,6 +504,15 @@ export const api = {
     return res.data;
   },
 
+  async lookupIcrmRefs(refs = []) {
+    try {
+      const res = await apiClient.post('/sampling/lookup-icrm-refs', { refs }, { timeout: 25000 });
+      return res.data;
+    } catch (e) {
+      return { success: false, matches: {} };
+    }
+  },
+
   // ---------------------------------------------------------------------
   // Bad Rating Sync & Ticket Elimination
   // ---------------------------------------------------------------------

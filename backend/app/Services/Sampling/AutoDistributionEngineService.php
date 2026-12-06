@@ -1874,7 +1874,14 @@ class AutoDistributionEngineService
                         $matchesSub = empty($catSubChecklist) ? true : self::matchesSubCategoryList($cand, $catSubChecklist);
                         if ($strictSubCat && !empty($catSubChecklist) && !$matchesSub) continue;
 
-                        // Compute priority rank (1 = best)
+                        $candSubUpper = strtoupper(preg_replace('/\s+/', ' ', trim((string)($cand->subCategory->name ?? ''))));
+                        $isPlaceholderSub = $candSubUpper === '' || in_array($candSubUpper, [
+                            '-', 'N/A', 'UMUM', 'OTHER', 'LAINNYA',
+                            'MYICON+ LIVECHAT', 'MYICON+ LIVE CHAT', 'MYICON+ (LIVE CHAT)',
+                            'LIVECHAT', 'LIVE CHAT', 'BELUM TERKLASIFIKASI (ICRM)',
+                        ], true);
+
+                        // Compute priority rank (1 = best; placeholder sub-category selalu diprioritaskan paling akhir)
                         if ($currentQaAgentCount === 0 && $inActiveCluster && $matchesSub) {
                             $rank = 1;
                         } elseif ($currentQaAgentCount === 0 && $inActiveCluster) {
@@ -1891,6 +1898,12 @@ class AutoDistributionEngineService
                             $rank = 7;
                         } else {
                             $rank = 8;
+                        }
+
+                        if ($isPlaceholderSub) {
+                            $rank += 8;
+                        } elseif (!empty($catSubChecklist) && !$matchesSub) {
+                            $rank += 2;
                         }
 
                         if ($rank < $bestRank) {

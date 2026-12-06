@@ -713,6 +713,66 @@ class QsfImportService
         try {
             $now = now();
             $paramScoresToUpsert = [];
+
+            // Preload iCRM ref classifications (in-batch + DB) so placeholder iChat rows inherit real Category/SubCategory
+            $placeholderSubSet = [
+                '', '-', 'N/A', 'UMUM', 'OTHER', 'LAINNYA',
+                'MYICON+ LIVECHAT', 'MYICON+ LIVE CHAT', 'MYICON+ (LIVE CHAT)',
+                'LIVECHAT', 'LIVE CHAT', 'BELUM TERKLASIFIKASI (ICRM)',
+            ];
+            $inBatchIcrmRefMap = [];
+            $refsToFetchFromDb = [];
+            if ($isCrmRaw) {
+                foreach ($rows as $preRow) {
+                    $preCat = trim((string)(self::extractValue($preRow, ['category', 'Category', 'namakelompok', 'nama_kelompok', 'Kelompok', 'Kategori', 'Jenis', 'Topic', 'Kelompok Gangguan']) ?? ''));
+                    $preSub = trim((string)(self::extractValue($preRow, ['sub_category', 'namakondisi', 'nama_kondisi', 'namaKondisi', 'Nama Kondisi', 'Kondisi', 'kondisi', 'Sub Kategori', 'Subkategori', 'Sub Jenis', 'Sub Kategori Gangguan', 'Klasifikasi', 'klasifikasi']) ?? ''));
+                    $preSubUpper = strtoupper(preg_replace('/\s+/', ' ', $preSub));
+                    $preTicket = strtoupper(trim((string)(self::extractValue($preRow, ['ticket_id', 'idtiket', 'id_tiket', 'ID Tiket', 'ID_Tiket', 'Ticket']) ?? '')));
+                    $preIcrmRef = strtoupper(trim((string)(self::extractValue($preRow, ['icrm_ticket_id', 'icrm_ticket', 'idTiketCrm', 'id_tiket_crm', 'ID Tiket CRM', 'No Tiket CRM', 'Ref iCRM', 'ref_icrm']) ?? '')));
+                    if ($preIcrmRef === '') {
+                        $preSummary = (string)(self::extractValue($preRow, ['summary', 'notes', 'Note', 'note', 'keterangan']) ?? '');
+                        if (preg_match('/Ref\s*iCRM[:\s#]*([A-Z]{1,3}[0-9][0-9A-Z]{4,14})/i', $preSummary, $mRef)) {
+                            $preIcrmRef = strtoupper(trim($mRef[1]));
+                        }
+                    }
+
+                    if ($preTicket !== '' && !in_array($preSubUpper, $placeholderSubSet, true)) {
+                        $inBatchIcrmRefMap[$preTicket] = [
+                            'category' => $preCat !== '' ? $preCat : 'GANGGUAN',
+                            'sub_category' => $preSub,
+                        ];
+                    }
+                    if ($preIcrmRef !== '' && in_array($preSubUpper, $placeholderSubSet, true)) {
+                        $cleanRef = preg_replace('/[^A-Z0-9]/', '', $preIcrmRef);
+                        if ($preIcrmRef !== '') $refsToFetchFromDb[$preIcrmRef] = true;
+                        if ($cleanRef !== '') $refsToFetchFromDb[$cleanRef] = true;
+                    }
+                }
+                if (!empty($refsToFetchFromDb)) {
+                    foreach (array_chunk(array_keys($refsToFetchFromDb), 400) as $refChunk) {
+                        $dbRefs = CaAssessment::with(['category:id,name', 'subCategory:id,name'])
+                            ->where(function ($q) use ($refChunk) {
+                                $q->whereIn('ticket_id', $refChunk)
+                                  ->orWhereIn('icrm_ticket_id', $refChunk);
+                            })
+                            ->orderByDesc('id')
+                            ->get(['id', 'ticket_id', 'icrm_ticket_id', 'category_id', 'sub_category_id']);
+                        foreach ($dbRefs as $dbRef) {
+                            $dbSub = trim((string)($dbRef->subCategory?->name ?? ''));
+                            $dbSubUpper = strtoupper(preg_replace('/\s+/', ' ', $dbSub));
+                            if (in_array($dbSubUpper, $placeholderSubSet, true)) continue;
+                            $dbCat = strtoupper(trim((string)($dbRef->category?->name ?? 'GANGGUAN')));
+                            foreach ([$dbRef->ticket_id, $dbRef->icrm_ticket_id] as $rk) {
+                                $rkUp = strtoupper(trim((string)$rk));
+                                if ($rkUp !== '' && !isset($inBatchIcrmRefMap[$rkUp])) {
+                                    $inBatchIcrmRefMap[$rkUp] = ['category' => $dbCat, 'sub_category' => $dbSub];
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             foreach ($rows as $idx => $row) {
                 $rowNum = $idx + 1;
 
@@ -753,8 +813,30 @@ class QsfImportService
                 $rawIchatRef      = self::extractValue($row, ['ichat_ticket_id', 'ichat_id']);
                 $rawOmniRef       = self::extractValue($row, ['omni_ticket_id', 'omni_id']);
                 $rawCategory      = self::extractValue($row, ['category', 'Category', 'namakelompok', 'nama_kelompok', 'Kelompok', 'Kategori', 'Jenis', 'Topic', 'Kelompok Gangguan'], 'GANGGUAN');
-                $rawSubCategory   = self::extractValue($row, ['sub_category', 'namakondisi', 'nama_kondisi', 'namaKondisi', 'Nama Kondisi', 'Kondisi', 'kondisi', 'Sub Kategori', 'Subkategori', 'Sub Jenis', 'Sub Kategori Gangguan', 'Klasifikasi', 'klasifikasi']);
+                $rawSubCategory   = self::extractValue($row, ['sub_category', 'Type of Complaint', 'typeOfComplaint', 'type_of_complaint', 'Complaint Type', 'Jenis Keluhan', 'namakondisi', 'nama_kondisi', 'namaKondisi', 'Nama Kondisi', 'Kondisi', 'kondisi', 'Sub Kategori', 'Subkategori', 'Sub Jenis', 'Sub Kategori Gangguan', 'Klasifikasi', 'klasifikasi']);
                 $rawSummary       = self::extractValue($row, ['summary', 'Ket Summary', 'issue_description', 'isiLaporan', 'isilaporan', 'isi_laporan', 'keluhan', 'keterangan', 'Kesimpulan', 'Catatan', 'notes', 'Note', 'note', 'Subject', 'subject']);
+
+                if ($isCrmRaw) {
+                    $rowSubUpper = strtoupper(preg_replace('/\s+/', ' ', trim((string)$rawSubCategory)));
+                    if (in_array($rowSubUpper, $placeholderSubSet, true)) {
+                        $rowIcrmRef = strtoupper(trim((string)(self::extractValue($row, ['icrm_ticket_id', 'icrm_ticket', 'idTiketCrm', 'id_tiket_crm', 'ID Tiket CRM', 'No Tiket CRM', 'Ref iCRM', 'ref_icrm']) ?? '')));
+                        if ($rowIcrmRef === '' && $rawSummary && preg_match('/Ref\s*iCRM[:\s#]*([A-Z]{1,3}[0-9][0-9A-Z]{4,14})/i', (string)$rawSummary, $mRowRef)) {
+                            $rowIcrmRef = strtoupper(trim($mRowRef[1]));
+                        }
+                        $rowCleanRef = $rowIcrmRef !== '' ? preg_replace('/[^A-Z0-9]/', '', $rowIcrmRef) : '';
+                        $resolvedRefMeta = ($rowIcrmRef !== '' && isset($inBatchIcrmRefMap[$rowIcrmRef]))
+                            ? $inBatchIcrmRefMap[$rowIcrmRef]
+                            : (($rowCleanRef !== '' && isset($inBatchIcrmRefMap[$rowCleanRef])) ? $inBatchIcrmRefMap[$rowCleanRef] : null);
+
+                        if ($resolvedRefMeta) {
+                            $rawCategory = $resolvedRefMeta['category'];
+                            $rawSubCategory = $resolvedRefMeta['sub_category'];
+                        } elseif ($rowIcrmRef !== '' && preg_match('/^A\d+/i', $rowIcrmRef) && strtoupper(trim((string)$rawCategory)) === 'INFORMASI') {
+                            // Tiket berawalan A... adalah tiket insiden/reaktif iCRM (tidak pernah kategori INFORMASI murni)
+                            $rawCategory = 'GANGGUAN';
+                        }
+                    }
+                }
 
                 // Standardize Category name (Prioritaskan rawCategory dan rawSubCategory agar kategori <-> subkategori selaras)
                 $uCat = strtoupper(trim((string)$rawCategory));
