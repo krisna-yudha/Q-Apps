@@ -2481,7 +2481,7 @@ export const AutoDistribution = () => {
   const resolveCategoryName = (rawCat, fallback = 'INFORMASI') => {
     if (!rawCat) return fallback;
     const u = String(rawCat).toUpperCase().trim();
-    if (!u) return fallback;
+    if (!u || ['ALL', 'LAINNYA', 'OTHER', 'GENERAL', 'UMUM', '-'].includes(u)) return fallback;
 
     // 0. Hormati kategori baku atau prefix eksplisit (e.g. "INFORMASI - BILLING", "GANGGUAN - INTERNET SLOW")
     const prefixMatch = u.match(/^(INFORMASI|KELUHAN|GANGGUAN|PERMOHONAN)\s*[-:]/);
@@ -2524,7 +2524,7 @@ export const AutoDistribution = () => {
     if (u === 'KELUHAN' || u.startsWith('KELUHAN') || u.includes('KOMPLAIN') || u.includes('COMPLAINT') || u.includes('KLH')
       || u.includes('SLA') || u.includes('REFUND') || u.includes('PENGEMBALIAN DANA') || u.includes('RESTITUSI')
       || u.includes('ISOLIR') || u.includes('UNISOLIR') || u.includes('PENGADUAN') || u.includes('KEBERATAN')
-      || u.includes('PETUGAS') || u.includes('PEMASANGAN')
+      || u.includes('PETUGAS')
       || u.includes('KENDALA FITUR') || u.includes('KENDALA FUNCTION') || u.includes('KENDALA LOG') || u.includes('KENDALA MENGHUBUNGKAN')
       || u.includes('PENGECEKAN NORMAL') || u.includes('KENDALA PELANGGAN') || u.includes('PEMELIHARAAN')
       || u.includes('PEMAKAIAN TIDAK WAJAR') || u.includes('SUSPECT RESELLING') || u.includes('SETTING ONT')
@@ -4033,10 +4033,10 @@ export const AutoDistribution = () => {
           }
 
           const custNameFromIcrm = (getRowVal(matchedIcrmRow, ['namaPelanggan', 'namapelanggan', 'Customer Name', 'User', 'Name']) || '').toUpperCase();
-          const idpelFromIcrm = getRowVal(matchedIcrmRow, ['idPelanggan', 'idpelanggan', 'ID Pelanggan', 'id_pelanggan']);
+          const idpelFromIcrm = getRowVal(matchedIcrmRow, ['idPelanggan', 'idpelanggan', 'ID Pelanggan', 'id_pelanggan', 'idpel', 'id_pel', 'no_pelanggan', 'noPelanggan']);
           const cleanIcrmIdpel = cleanIdpel(idpelFromIcrm) || extractIdpelFromText(custNameFromIcrm);
 
-          if (cleanIcrmIdpel && !custNameFromIcrm.includes('NON PELANGGAN')) {
+          if (cleanIcrmIdpel && (!custNameFromIcrm.includes('NON PELANGGAN') || /^\d{8,16}$/.test(cleanIcrmIdpel))) {
             finalIdpel = cleanIcrmIdpel;
             isPelanggan = true;
           } else if (cleanIchatIdpel) {
@@ -4063,14 +4063,15 @@ export const AutoDistribution = () => {
           const rawKondisi = getRowVal(matchedIcrmRow, ['namaKondisi', 'namakondisi', 'NamaKondisi', 'Sub Kategori', 'Subkategori', 'sub_category', 'Subject']);
           const rawKelompok = getRowVal(matchedIcrmRow, ['namaKelompok', 'namakelompok', 'Category', 'category']) || '';
           const icrmCatResolved = resolveCategoryName(rawKelompok, resolveCategoryName(rawKondisi, 'INFORMASI'));
-          const preferIchatRealTopic = matchConfidenceInfo.confidence !== 'EXACT_ID'
+          const hasExplicitIcrmMeta = Boolean(rawKelompok || rawKondisi);
+          const preferIchatRealTopic = !hasExplicitIcrmMeta
+            && matchConfidenceInfo.confidence !== 'EXACT_ID'
             && Boolean(chatSubCatRaw || chatTopic)
-            && Boolean(ichatCategory)
-            && !(icrmCatResolved === 'INFORMASI' && ichatCategory === 'PERMOHONAN');
+            && Boolean(ichatCategory);
           let resolvedCategory = preferIchatRealTopic ? ichatCategory : icrmCatResolved;
           const interactionDateVal = rawDate || getRowVal(matchedIcrmRow, ['waktuLapor', 'waktuGangguan', 'waktubuat', 'date']) || '';
 
-          // Subkategori sinkron: jaga topik real iChat bila match bersifat WEAK agar kasus Link Loss tidak tertimpa Billing
+          // Patokan UTAMA = row iCRM (namaKelompok & namaKondisi) agar tema/kategori & subkategori tetap selaras
           let cleanIchatSubCat = ((preferIchatRealTopic ? (chatSubCatRaw || chatTopic) : (rawKondisi || chatSubCatRaw || chatTopic)) || 'MyIcon+ LiveChat').trim();
           if (cleanIchatSubCat.length > 100 || cleanIchatSubCat.includes('\n') || cleanIchatSubCat.includes('\r')) {
             cleanIchatSubCat = cleanIchatSubCat.replace(/[\r\n\t]+/g, ' ').slice(0, 100);
@@ -4095,6 +4096,8 @@ export const AutoDistribution = () => {
             channel: 'Digilive',
             category: resolvedCategory,
             sub_category: cleanIchatSubCat,
+            namaKelompok: resolvedCategory,
+            namaKondisi: cleanIchatSubCat,
             customer_name: customerNameVal,
             customer_phone: customerPhoneVal,
             customer_type: isPelanggan ? 'PELANGGAN' : 'NON_PELANGGAN',
@@ -4166,7 +4169,7 @@ export const AutoDistribution = () => {
             channel: 'Digilive',
             category: resolvedCategory,
             sub_category: cleanTopic,
-            _needs_icrm_db_lookup: !hasExplicitChatMeta && /^MYICON\+?\s*LIVE\s*CHAT$/i.test(cleanTopic),
+            _needs_icrm_db_lookup: true,
             customer_name: namaPengguna || (isPelanggan ? 'Pelanggan' : 'Non-Pelanggan'),
             customer_phone: cleanIchatPhone || '',
             customer_type: isPelanggan ? 'PELANGGAN' : 'NON_PELANGGAN',
@@ -4279,7 +4282,7 @@ export const AutoDistribution = () => {
                 'Note', 'note', 'Notes', 'notes', 'isiLaporan', 'keterangan', 'tanggapan', 'Keterangan', 'lastkomen', 'deskripsi', 'keluhan'
               ]);
               const omniChannelVal = getRowVal(omniRow, ['Channel', 'channel', 'Source', 'source', 'namaSumber', 'namasumber', 'Layanan', 'layanan']);
-              const omniCategory = getRowVal(omniRow, ['Category', 'category', 'namaKelompok', 'namakelompok', 'Topik', 'topik']) || 'GANGGUAN';
+              const omniCategory = getRowVal(omniRow, ['namaKelompok', 'namakelompok', 'Category', 'category', 'Topik', 'topik']) || '';
               const omniDate = getRowVal(omniRow, [
                 'Date', 'date', 'waktuLapor', 'waktuGangguan', 'waktubuat', 'Interaction Date', 'tanggal', 'waktu', 'CreatedAt', 'Timestamp'
               ]);
@@ -4469,13 +4472,14 @@ export const AutoDistribution = () => {
               let idpelVal = null;
               if (matchedIcrmRow) {
                 const custName = (getRowVal(matchedIcrmRow, ['namaPelanggan', 'namapelanggan', 'Customer Name']) || '').toUpperCase();
-                const rawIdpel = getRowVal(matchedIcrmRow, ['idPelanggan', 'idpelanggan', 'ID Pelanggan', 'id_pelanggan']);
-                if (custName.includes('NON PELANGGAN') || !rawIdpel || rawIdpel === '-' || String(rawIdpel).trim() === '') {
+                const rawIdpel = getRowVal(matchedIcrmRow, ['idPelanggan', 'idpelanggan', 'ID Pelanggan', 'id_pelanggan', 'idpel', 'id_pel', 'no_pelanggan', 'noPelanggan']);
+                const cleanedIcrmIdpel = cleanIdpel(rawIdpel) || extractIdpelFromText(custName);
+                if (!cleanedIcrmIdpel || (custName.includes('NON PELANGGAN') && !/^\d{8,16}$/.test(cleanedIcrmIdpel))) {
                   isNonPelanggan = true;
                   idpelVal = null;
                 } else {
                   isNonPelanggan = false;
-                  idpelVal = String(rawIdpel).trim();
+                  idpelVal = cleanedIcrmIdpel;
                 }
               } else {
                 const userStr = String(omniUser || '').trim();
@@ -4491,7 +4495,7 @@ export const AutoDistribution = () => {
               const omniSubject = getRowVal(omniRow, ['Subject', 'subject', 'Deskripsi', 'deskripsi', 'isiLaporan', 'keluhan']);
               const matchedIcrmCat = getRowVal(matchedIcrmRow, ['namaKelompok', 'namakelompok', 'Category', 'category']);
               const rawCatToResolve = matchedIcrmCat || omniCategory || omniSubject || '';
-              let resolvedCategory = resolveCategoryName(rawCatToResolve);
+              let resolvedCategory = resolveCategoryName(rawCatToResolve, resolveCategoryName(rawKondisi, 'GANGGUAN'));
 
               const customerNameVal = getRowVal(matchedIcrmRow, ['namaPelanggan', 'namapelanggan']) || omniUser || '';
               const customerPhoneVal = getRowVal(matchedIcrmRow, ['telppelanggan', 'telpPelanggan', 'noTelp']) || omniPhone || '';
@@ -4532,6 +4536,9 @@ export const AutoDistribution = () => {
                 digilive_sub_source: isNonPelanggan ? 'OMNI_NON_PELANGGAN' : 'OMNI_PELANGGAN',
                 category: resolvedCategory,
                 sub_category: cleanOmniSubCat,
+                namaKelompok: resolvedCategory,
+                namaKondisi: cleanOmniSubCat,
+                _needs_icrm_db_lookup: Boolean(!matchedIcrmRow && (matchedIcrmTicket || directNoteIcrm)),
                 notes: omniNote ? (matchedIcrmTicket && !String(omniNote).includes(matchedIcrmTicket) ? `${omniNote} • Ref iCRM: ${matchedIcrmTicket}` : omniNote) : (matchedIcrmTicket ? `Ref iCRM: ${matchedIcrmTicket}` : ''),
                 note: omniNote || '',
                 Note: omniNote || '',
@@ -4603,13 +4610,13 @@ export const AutoDistribution = () => {
               const rawKondisi = getRowVal(r, ['namaKondisi', 'namakondisi', 'Sub Kategori', 'sub_category', 'Subkategori']);
               const rawSumber = getRowVal(r, ['namaSumber', 'namasumber', 'Layanan', 'layanan', 'Channel', 'channel', 'sumber']);
               const rawAgent = getRowVal(r, ['penerimaLaporan', 'penerimalaporan', 'Agent', 'agent']);
-              const rawKelompok = getRowVal(r, ['namaKelompok', 'namakelompok', 'Category', 'category']) || 'GANGGUAN';
+              const rawKelompok = getRowVal(r, ['namaKelompok', 'namakelompok', 'Category', 'category']) || '';
               const customerName = getRowVal(r, ['namaPelanggan', 'namapelanggan', 'Customer Name', 'User', 'Name']);
               const issueDesc = getRowVal(r, ['isiLaporan', 'keluhan', 'tanggapan', 'summary', 'Subject', 'subject']);
               const rawPhoneField = getRowVal(r, ['telepon', 'telppelanggan', 'Phone', 'phone', 'noTelp']);
               const customerPhone = rawPhoneField || (issueDesc ? (String(issueDesc).match(/\b(?:\+?62|0)8\d{7,11}\b/) || [''])[0] : '');
               const interactionDate = getRowVal(r, ['waktuGangguan', 'waktugangguan', 'waktuLapor', 'waktulapor', 'waktubuat', 'Date', 'date']);
-              const idPelRaw = getRowVal(r, ['idPelanggan', 'idpelanggan', 'ID Pelanggan', 'id_pelanggan']);
+              const idPelRaw = getRowVal(r, ['idPelanggan', 'idpelanggan', 'ID Pelanggan', 'id_pelanggan', 'idpel', 'id_pel', 'no_pelanggan', 'noPelanggan']);
               const idPel = cleanIdpel(idPelRaw) || extractIdpelFromText(customerName) || extractIdpelFromText(issueDesc);
               const icrmDurSec = parseDurationSeconds(getRowVal(r, ['Durasi Transaksi', 'durasi_transaksi', 'Durasi', 'durasi', 'Duration', 'AHT', 'handlingTime', 'handlingtime']));
 
@@ -4669,6 +4676,8 @@ export const AutoDistribution = () => {
                 channel: resolvedChannel,
                 category: resolvedCategory,
                 sub_category: cleanIcrmSubCat,
+                namaKelompok: resolvedCategory,
+                namaKondisi: cleanIcrmSubCat,
                 customer_name: customerName,
                 customer_phone: customerPhone,
                 customer_type: isNonPelanggan ? 'NON_PELANGGAN' : 'PELANGGAN',
@@ -4794,9 +4803,15 @@ export const AutoDistribution = () => {
             }
           }
 
-          // Enrich unresolved iCRM refs (e.g. cross-day A... incident refs missing from today's ListTicketingRetail) from DB before preview
+          // Enrich unresolved iCRM refs (e.g. cross-day refs / iChat direct refs missing from uploaded ListTicketingRetail) from DB before preview & submit
+          const candidatePoolForLookup = [
+            ...rowsToUse,
+            ...(matchingSummary.matched || []),
+            ...(matchingSummary.sopBalanced || []),
+            ...(matchingSummary.unmatchedSmg || []),
+          ];
           const unresolvedIcrmRefs = Array.from(new Set(
-            rowsToUse
+            candidatePoolForLookup
               .filter(item => item?._needs_icrm_db_lookup && item?.icrm_ticket_id)
               .map(item => String(item.icrm_ticket_id).toUpperCase().trim())
               .filter(Boolean)
@@ -4807,13 +4822,13 @@ export const AutoDistribution = () => {
                 const matchesMap = (lookupRes?.success && lookupRes?.matches) ? lookupRes.matches : {};
                 if (!matchesMap || Object.keys(matchesMap).length === 0) return rowsToUse;
                 let enrichedCount = 0;
-                const updatedRows = rowsToUse.map(item => {
+                const applyDbIcrmMeta = (item, trackCount = false) => {
                   if (!item?._needs_icrm_db_lookup || !item?.icrm_ticket_id) return item;
                   const rawRef = String(item.icrm_ticket_id).toUpperCase().trim();
                   const cleanRef = rawRef.replace(/[^A-Z0-9]/g, '');
                   const meta = matchesMap[rawRef] || (cleanRef ? matchesMap[cleanRef] : null);
                   if (!meta) return item;
-                  enrichedCount++;
+                  if (trackCount) enrichedCount++;
                   const nextCat = resolveCategoryName(meta.category_name, item.category || 'GANGGUAN');
                   const nextSub = (meta.sub_category_name || item.sub_category || '').trim();
                   const nextIdpel = item.customer_idpel || meta.customer_idpel || null;
@@ -4821,10 +4836,18 @@ export const AutoDistribution = () => {
                   const nextCustName = (!item.customer_name || item.customer_name === 'Non-Pelanggan' || String(item.customer_name).startsWith('User')) && meta.customer_name
                     ? meta.customer_name
                     : item.customer_name;
+                  const nextHashtag = (nextIdpel && nextIdpel !== '-')
+                    ? (String(item.hashtag || '').includes('#PELANGGAN:')
+                        ? String(item.hashtag || '')
+                        : `${String(item.hashtag || '').replace(/#NON_PELANGGAN/gi, '').trim()} #PELANGGAN:${nextIdpel}`.trim())
+                    : String(item.hashtag || '');
                   return {
                     ...item,
+                    hashtag: nextHashtag,
                     category: nextCat,
                     sub_category: nextSub || item.sub_category,
+                    namaKelompok: nextCat,
+                    namaKondisi: nextSub || item.sub_category,
                     customer_idpel: nextIdpel,
                     customer_type: nextCustType,
                     customer_name: nextCustName,
@@ -4837,11 +4860,16 @@ export const AutoDistribution = () => {
                     match_reason: `${item.match_reason || 'Ref iCRM'} + DB iCRM (${nextCat} / ${nextSub})`,
                     _needs_icrm_db_lookup: false,
                   };
-                });
-                if (enrichedCount > 0) {
-                  setParsedRows(updatedRows);
-                  setMatchingResult(prev => prev ? { ...prev, dbEnrichedIcrmCount: enrichedCount } : prev);
-                }
+                };
+                const updatedRows = rowsToUse.map(item => applyDbIcrmMeta(item, true));
+                setParsedRows(updatedRows);
+                setMatchingResult(prev => prev ? {
+                  ...prev,
+                  matched: (prev.matched || []).map(item => applyDbIcrmMeta(item, false)),
+                  sopBalanced: (prev.sopBalanced || []).map(item => applyDbIcrmMeta(item, false)),
+                  unmatchedSmg: (prev.unmatchedSmg || []).map(item => applyDbIcrmMeta(item, false)),
+                  dbEnrichedIcrmCount: enrichedCount,
+                } : prev);
                 return updatedRows;
               }).catch(() => rowsToUse)
             : Promise.resolve(rowsToUse);

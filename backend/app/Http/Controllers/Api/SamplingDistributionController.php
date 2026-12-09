@@ -474,7 +474,56 @@ class SamplingDistributionController extends Controller
             ->whereNotIn('status', ['COMPLETED', 'CANCELLED', 'ABANDONED', 'SKIPPED'])
             ->count();
 
-        $formatted = collect($paginated->items())->map(function ($item) use ($today, $isBlindToQa) {
+        $pageItems = collect($paginated->items());
+        $icrmRefCandidates = [];
+        foreach ($pageItems as $pi) {
+            foreach ([$pi->icrm_ticket_id, $pi->ticket_id, $pi->assessment?->icrm_ticket_id] as $cid) {
+                $cu = strtoupper(trim((string)$cid));
+                if ($cu !== '' && \App\Services\Sampling\AutoDistributionEngineService::isValidIcrmTicketId($cu)) {
+                    $icrmRefCandidates[$cu] = true;
+                }
+            }
+            if (!empty($pi->notes) && preg_match('/Ref\s+iCRM:\s*([A-Za-z0-9_\-]+)/i', (string)$pi->notes, $mN)) {
+                $cu = strtoupper(trim($mN[1]));
+                if (\App\Services\Sampling\AutoDistributionEngineService::isValidIcrmTicketId($cu)) {
+                    $icrmRefCandidates[$cu] = true;
+                }
+            }
+            if (!empty($pi->assessment?->hashtag) && preg_match('/#ICRM:([A-Za-z0-9_\-]+)/i', (string)$pi->assessment->hashtag, $mH)) {
+                $cu = strtoupper(trim($mH[1]));
+                if (\App\Services\Sampling\AutoDistributionEngineService::isValidIcrmTicketId($cu)) {
+                    $icrmRefCandidates[$cu] = true;
+                }
+            }
+        }
+
+        $icrmAsmMap = [];
+        if (!empty($icrmRefCandidates)) {
+            $refKeys = array_keys($icrmRefCandidates);
+            $icrmRows = \App\Models\CaAssessment::with(['category:id,name', 'subCategory:id,name'])
+                ->where('source', 'CRM_RAW')
+                ->where(function ($q) use ($refKeys) {
+                    $q->whereIn('ticket_id', $refKeys)
+                      ->orWhereIn('icrm_ticket_id', $refKeys);
+                })
+                ->orderByDesc('id')
+                ->get();
+            foreach ($icrmRows as $ir) {
+                $srcFileUpper = strtoupper((string)($ir->source_file ?? ''));
+                $isStandaloneIcrm = empty($ir->ichat_ticket_id) && empty($ir->omni_ticket_id)
+                    && (str_contains($srcFileUpper, 'LISTTICKETING') || str_contains($srcFileUpper, 'ICRM') || strtoupper(trim((string)$ir->ticket_id)) === strtoupper(trim((string)$ir->icrm_ticket_id)));
+                $priority = $isStandaloneIcrm ? 3 : (!empty($ir->customer_idpel) ? 2 : 1);
+                foreach ([$ir->ticket_id, $ir->icrm_ticket_id] as $ik) {
+                    $iku = strtoupper(trim((string)$ik));
+                    if ($iku === '' || !isset($icrmRefCandidates[$iku])) continue;
+                    if (!isset($icrmAsmMap[$iku]) || $priority > ($icrmAsmMap[$iku]['priority'] ?? 0)) {
+                        $icrmAsmMap[$iku] = ['priority' => $priority, 'model' => $ir];
+                    }
+                }
+            }
+        }
+
+        $formatted = $pageItems->map(function ($item) use ($today, $isBlindToQa, $icrmAsmMap) {
             $rawAgentName = $item->agent ? $item->agent->name : ($item->assessment?->agent_name ?: 'Unknown');
             $cleanAgentName = \App\Services\Sampling\NakerVerificationService::cleanCsoName($rawAgentName);
             $asm = $item->assessment;
@@ -633,9 +682,29 @@ class SamplingDistributionController extends Controller
                 $custType = 'NON_PELANGGAN';
             } elseif ($ichatId || $omniId) {
                 // Fallback untuk Digilive tanpa token: gunakan customer_type dari DB
-                $custType = $asm?->customer_type ?: 'NON_PELANGGAN';
+                $custType = $asm?->customer_type ?: null;
                 $custIdpel = $asm?->customer_idpel ?: null;
             }
+
+            $lookupIcrmKey = strtoupper(trim((string)($icrmId ?: ($bakuInfo['icrm_id'] ?: ($bakuInfo['canonical_id'] ?: $item->ticket_id)))));
+            $icrmAsm = ($lookupIcrmKey !== '' && isset($icrmAsmMap[$lookupIcrmKey])) ? $icrmAsmMap[$lookupIcrmKey]['model'] : null;
+            $authoritativeAsm = ($icrmAsm && (!empty($icrmAsm->category_id) || !empty($icrmAsm->sub_category_id))) ? $icrmAsm : $asm;
+            $resolvedCatFromAsm = $authoritativeAsm ? AutoDistributionEngineService::resolveCategoryName($authoritativeAsm) : null;
+            $resolvedSubFromAsm = $authoritativeAsm ? AutoDistributionEngineService::resolveSubCategoryName($authoritativeAsm) : null;
+            $itemSubClean = (!empty($item->sub_category_name) && !in_array(strtoupper(trim($item->sub_category_name)), ['-', 'UMUM'], true))
+                ? $item->sub_category_name
+                : null;
+            $resolvedSubClean = ($resolvedSubFromAsm && !in_array(strtoupper(trim($resolvedSubFromAsm)), ['-', 'UMUM', 'MYICON+ LIVECHAT'], true))
+                ? $resolvedSubFromAsm
+                : null;
+
+            $resolvedIdpel = $custIdpel ?: ($icrmAsm?->customer_idpel ?: ($item->customer_idpel ?: ($bakuInfo['customer_idpel'] ?: null)));
+            if ($resolvedIdpel === '' || $resolvedIdpel === '-' || $resolvedIdpel === '0') {
+                $resolvedIdpel = null;
+            }
+            $resolvedCustType = !empty($resolvedIdpel)
+                ? 'PELANGGAN'
+                : ($custType ?: ($icrmAsm?->customer_type ?: ($item->customer_type ?: ($bakuInfo['customer_type'] ?: 'NON_PELANGGAN'))));
 
             $tarikanSource = $bakuInfo['baku_type'];
 
@@ -665,10 +734,8 @@ class SamplingDistributionController extends Controller
                 'channel' => $item->channel ?: ($item->service ? $item->service->name : ($asm?->service?->name ?: 'Inbound')),
                 
                 // Detail Tiket Lengkap
-                'category_name' => $item->category_name ?: ($asm ? AutoDistributionEngineService::resolveCategoryName($asm) : ($asm?->category?->name ?: 'GANGGUAN')),
-                'sub_category_name' => (!empty($item->sub_category_name) && !in_array(strtoupper(trim($item->sub_category_name)), ['-', 'UMUM'], true))
-                    ? $item->sub_category_name
-                    : ($asm?->subCategory?->name ?: ($item->sub_category_name ?: '-')),
+                'category_name' => $resolvedCatFromAsm ?: ($item->category_name ?: ($asm?->category?->name ?: 'GANGGUAN')),
+                'sub_category_name' => $icrmAsm ? ($resolvedSubClean ?: ($itemSubClean ?: '-')) : ($itemSubClean ?: ($resolvedSubClean ?: ($item->sub_category_name ?: '-'))),
                 'platform_name' => $asm?->platform?->name ?: ($item->channel ?: 'Digilive'),
                 'customer_name' => ($item->customer_name && $item->customer_name !== 'Pelanggan') ? $item->customer_name : ($asm?->customer_name ?: ($item->customer_name ?: 'Pelanggan')),
                 'customer_phone' => ($item->customer_phone && $item->customer_phone !== '-') ? $item->customer_phone : ($asm?->customer_phone ?: '-'),
@@ -695,8 +762,8 @@ class SamplingDistributionController extends Controller
                 'ichat_ticket_id' => $ichatId,
                 'omni_ticket_id' => $omniId,
                 'icrm_ticket_id' => $icrmId ?: ($bakuInfo['icrm_id'] ?? null),
-                'customer_type' => $custType ?: ($item->customer_type ?: $bakuInfo['customer_type']),
-                'customer_idpel' => $custIdpel ?: ($item->customer_idpel ?: $bakuInfo['customer_idpel']),
+                'customer_type' => $resolvedCustType,
+                'customer_idpel' => $resolvedIdpel,
                 'tarikan_source' => $tarikanSource,
 
                 // Status Distribusi, Siklus Hidup, Harian & Penumpukan
@@ -803,12 +870,12 @@ class SamplingDistributionController extends Controller
 
         // Raw CRM Imported Tickets Pool vs Assigned to QA Sampling Buckets (Strictly CRM_RAW)
         $totalRawImported = CaAssessment::where('source', 'CRM_RAW')->where(function($q) use ($periodCode) {
-            $q->where(\Illuminate\Support\Facades\DB::raw("LEFT(COALESCE(measurement_at, transaction_at), 7)"), '=', $periodCode)
+            $q->where(\Illuminate\Support\Facades\DB::raw("SUBSTR(COALESCE(measurement_at, transaction_at), 1, 7)"), '=', $periodCode)
               ->orWhere('source_file', 'LIKE', "%{$periodCode}%");
         })->count();
 
         $latestRawTx = CaAssessment::where('source', 'CRM_RAW')->where(function($q) use ($periodCode) {
-            $q->where(\Illuminate\Support\Facades\DB::raw("LEFT(COALESCE(measurement_at, transaction_at), 7)"), '=', $periodCode)
+            $q->where(\Illuminate\Support\Facades\DB::raw("SUBSTR(COALESCE(measurement_at, transaction_at), 1, 7)"), '=', $periodCode)
               ->orWhere('source_file', 'LIKE', "%{$periodCode}%");
         })->whereNotNull('transaction_at')->max('transaction_at');
 
@@ -1297,17 +1364,17 @@ class SamplingDistributionController extends Controller
             ->leftJoin('sub_categories', 'ca_assessments.sub_category_id', '=', 'sub_categories.id')
             ->selectRaw("
                 CASE
-                    WHEN UPPER(COALESCE(categories.name, '')) REGEXP 'KELUHAN|KOMPLAIN'
-                         AND UPPER(COALESCE(sub_categories.name, '')) NOT REGEXP 'INTERNET DOWN|NO INTERNET|INTERNET SLOW|LINK LOSS|PON LOSS|RED BLINK|INTERMITTEN|ONT PROBLEM|ONT OFFLINE|DEVICE DOWN|MATI TOTAL' THEN 'KELUHAN'
-                    WHEN UPPER(COALESCE(categories.name, '')) REGEXP '^INFORMASI'
-                         AND UPPER(COALESCE(sub_categories.name, '')) NOT REGEXP 'INTERNET DOWN|NO INTERNET|INTERNET SLOW|LINK LOSS|PON LOSS|RED BLINK|INTERMITTEN|ONT PROBLEM|ONT OFFLINE|DEVICE DOWN|MATI TOTAL' THEN 'INFORMASI'
-                    WHEN UPPER(COALESCE(sub_categories.name, '')) REGEXP 'GANGGUAN|GGN|LOS|RUSAK|DEVICE DOWN|INTERNET DOWN|PUTUS|NO INTERNET|INTERNET SLOW|LAMBAT|SLOW|RED BLINK|LINK LOSS|PON LOSS|INTERMITTEN|ONT PROBLEM|ONT OFFLINE|MATI TOTAL|CABLE PROBLEM|NO ACCESS|AKSES WEB|KENDALA JARINGAN|KENDALA KONEKSI|KENDALA WIFI|KENDALA INTERNET' 
-                         OR UPPER(COALESCE(categories.name, '')) REGEXP 'GANGGUAN|GGN|INCIDENT|TROUBLE' THEN 'GANGGUAN'
-                    WHEN UPPER(COALESCE(categories.name, '')) REGEXP '^INFORMASI' THEN 'INFORMASI'
-                    WHEN UPPER(COALESCE(sub_categories.name, '')) REGEXP 'PASANG BARU|PSB|MUTASI|RELOKASI|PENDAFTARAN|PERMOHONAN' 
-                         OR UPPER(COALESCE(categories.name, '')) REGEXP 'PERMOHONAN|PASANG|MUTASI' THEN 'PERMOHONAN'
-                    WHEN UPPER(COALESCE(sub_categories.name, '')) REGEXP 'KOMPLAIN|KELUHAN|SLA|ISOLIR|UNISOLIR|REFUND|RESTITUSI|PENGADUAN|PETUGAS|PENGECEKAN NORMAL|KENDALA PELANGGAN|PEMELIHARAAN|PEMAKAIAN TIDAK WAJAR|SUSPECT RESELLING|SETTING ONT|PERANGKAT PELANGGAN|ICON PLAY' 
-                         OR UPPER(COALESCE(categories.name, '')) REGEXP 'KELUHAN|KOMPLAIN' THEN 'KELUHAN'
+                    WHEN UPPER(COALESCE(categories.name, '')) REGEXP 'GANGGUAN|GGN|INCIDENT|TROUBLE' THEN 'GANGGUAN'
+                    WHEN UPPER(COALESCE(categories.name, '')) REGEXP 'KELUHAN|KOMPLAIN|COMPLAINT|KLH' THEN 'KELUHAN'
+                    WHEN UPPER(COALESCE(categories.name, '')) REGEXP 'PERMOHONAN|REQUEST|PASANG|MUTASI' THEN 'PERMOHONAN'
+                    WHEN UPPER(COALESCE(categories.name, '')) REGEXP 'INFORMASI|INFO|BILLING|TAGIHAN' THEN 'INFORMASI'
+                    WHEN UPPER(COALESCE(sub_categories.name, '')) REGEXP '^(GANGGUAN)[[:space:]]*[-:]' THEN 'GANGGUAN'
+                    WHEN UPPER(COALESCE(sub_categories.name, '')) REGEXP '^(KELUHAN)[[:space:]]*[-:]' THEN 'KELUHAN'
+                    WHEN UPPER(COALESCE(sub_categories.name, '')) REGEXP '^(PERMOHONAN)[[:space:]]*[-:]' THEN 'PERMOHONAN'
+                    WHEN UPPER(COALESCE(sub_categories.name, '')) REGEXP '^(INFORMASI)[[:space:]]*[-:]' THEN 'INFORMASI'
+                    WHEN UPPER(COALESCE(sub_categories.name, '')) REGEXP 'GANGGUAN|GGN|LOS|RUSAK|DEVICE DOWN|INTERNET DOWN|PUTUS|NO INTERNET|INTERNET SLOW|LAMBAT|SLOW|RED BLINK|LINK LOSS|PON LOSS|INTERMITTEN|ONT PROBLEM|ONT OFFLINE|MATI TOTAL|CABLE PROBLEM|NO ACCESS|AKSES WEB|KENDALA JARINGAN|KENDALA KONEKSI|KENDALA WIFI|KENDALA INTERNET' THEN 'GANGGUAN'
+                    WHEN UPPER(COALESCE(sub_categories.name, '')) REGEXP 'PASANG BARU|PSB|MUTASI|RELOKASI|PENDAFTARAN|PERMOHONAN' THEN 'PERMOHONAN'
+                    WHEN UPPER(COALESCE(sub_categories.name, '')) REGEXP 'KOMPLAIN|KELUHAN|SLA|ISOLIR|UNISOLIR|REFUND|RESTITUSI|PENGADUAN|PETUGAS|PEMASANGAN|PENGECEKAN NORMAL|KENDALA PELANGGAN|PEMELIHARAAN|PEMAKAIAN TIDAK WAJAR|SUSPECT RESELLING|SETTING ONT|PERANGKAT PELANGGAN|ICON PLAY' THEN 'KELUHAN'
                     ELSE 'INFORMASI'
                 END as cat, count(*) as total
             ")
@@ -4167,7 +4234,9 @@ class SamplingDistributionController extends Controller
                 'DEAKTIVASI',
                 'BATAL DEAKTIVASI',
                 'ICONPLAY',
+                'PEMASANGAN',
                 'PERANGKAT PELANGGAN',
+                'PERMOHONAN PENDAFTARAN',
                 'REBOOT BY ACS',
                 'REFUND',
                 'SETTING ONT',
@@ -4262,8 +4331,11 @@ class SamplingDistributionController extends Controller
             elseif (str_contains($dbCat, 'PERMOHONAN')) $dbCatNorm = 'PERMOHONAN';
             elseif (str_contains($dbCat, 'INFORMASI')) $dbCatNorm = 'INFORMASI';
 
-            // Hormati kategori DB apabila sub-kategori tersebut merupakan daftar kanonik valid pada kategori tsb
-            if ($dbCatNorm && isset($canonicalCleanMap[$dbCatNorm]) && in_array($cleanName, $canonicalCleanMap[$dbCatNorm], true)) {
+            // Hormati kategori DB langsung apabila sub-kategori tercatat eksplisit di bawah kategori iCRM baku
+            if ($dbCatNorm !== null) {
+                if ($dbCatNorm === 'INFORMASI' && str_contains($cleanName, 'ONT OFFLINE')) {
+                    return 'GANGGUAN';
+                }
                 return $dbCatNorm;
             }
 
@@ -4419,6 +4491,10 @@ class SamplingDistributionController extends Controller
                 $completedCount = 0;
 
                 foreach ($qaRows as $row) {
+                    $rowCat = strtoupper(trim((string)($row->category_name ?: ($row->assessment ? AutoDistributionEngineService::resolveCategoryName($row->assessment) : ''))));
+                    if ($cat !== '' && $rowCat !== '' && $rowCat !== $cat) {
+                        continue;
+                    }
                     $subStr = strtoupper(trim((string)($row->sub_category_name ?: ($row->assessment?->subCategory?->name ?: ($row->assessment?->sub_category_name ?: '')))));
                     $sumStr = strtoupper(trim((string)($row->assessment?->summary ?? '')));
                     $notesStr = strtoupper(trim((string)($row->notes ?? '')));
@@ -4654,13 +4730,14 @@ class SamplingDistributionController extends Controller
                 })
                 ->orderByDesc('id')
                 ->get([
-                    'id', 'ticket_id', 'icrm_ticket_id', 'category_id', 'sub_category_id',
-                    'source_system', 'customer_name', 'customer_type', 'customer_idpel',
+                    'id', 'ticket_id', 'icrm_ticket_id', 'ichat_ticket_id', 'omni_ticket_id',
+                    'category_id', 'sub_category_id', 'source', 'source_system', 'source_file',
+                    'customer_name', 'customer_type', 'customer_idpel',
                     'customer_phone', 'summary', 'transaction_at',
                 ]);
 
             foreach ($rows as $row) {
-                $catName = strtoupper(trim((string)($row->category?->name ?? '')));
+                $catName = AutoDistributionEngineService::resolveCategoryName($row);
                 $subName = trim((string)($row->subCategory?->name ?? ''));
                 $subUpper = strtoupper(preg_replace('/\s+/', ' ', $subName));
                 if ($subName === '' || in_array($subUpper, $placeholderSubs, true)) {
@@ -4668,15 +4745,23 @@ class SamplingDistributionController extends Controller
                 }
 
                 $srcSys = strtoupper(trim((string)($row->source_system ?? '')));
-                $priority = ($srcSys === 'ICRM' || $srcSys === 'CSC') ? 2 : 1;
+                $srcFileUpper = strtoupper(trim((string)($row->source_file ?? '')));
+                $isStandaloneIcrm = empty($row->ichat_ticket_id) && empty($row->omni_ticket_id)
+                    && ($srcSys === 'ICRM' || $srcSys === 'CSC' || str_contains($srcFileUpper, 'LISTTICKETING') || str_contains($srcFileUpper, 'ICRM') || strtoupper(trim((string)$row->ticket_id)) === strtoupper(trim((string)$row->icrm_ticket_id)));
+                $priority = $isStandaloneIcrm ? 3 : (!empty($row->customer_idpel) ? 2 : 1);
+
+                $cleanIdpelVal = (!empty($row->customer_idpel) && $row->customer_idpel !== '-' && $row->customer_idpel !== '0')
+                    ? trim((string)$row->customer_idpel)
+                    : null;
+                $cleanCustTypeVal = $cleanIdpelVal ? 'PELANGGAN' : ($row->customer_type ?: 'NON_PELANGGAN');
 
                 $payload = [
                     'category_name' => $catName !== '' ? $catName : 'GANGGUAN',
                     'sub_category_name' => $subName,
                     'summary' => $row->summary,
                     'customer_name' => $row->customer_name,
-                    'customer_type' => $row->customer_type,
-                    'customer_idpel' => $row->customer_idpel,
+                    'customer_type' => $cleanCustTypeVal,
+                    'customer_idpel' => $cleanIdpelVal,
                     'customer_phone' => $row->customer_phone,
                     'transaction_at' => $row->transaction_at ? $row->transaction_at->format('Y-m-d H:i:s') : null,
                     '_priority' => $priority,

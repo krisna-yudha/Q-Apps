@@ -251,13 +251,16 @@ class AutoDistributionEngineService
             }
         }
 
-        // 0. Hormati prefix eksplisit di sub-kategori jika ada (mis. "INFORMASI - UBAH DATA", "KELUHAN - BILLING")
+        // 0. Patokan UTAMA = Kategori eksplisit dari row iCRM (namaKelompok: GANGGUAN / KELUHAN / PERMOHONAN / INFORMASI)
+        // Subkategori yang sama lintas kategori (mis. PEMASANGAN, BILLING, DEAKTIVASI, ISOLIR, UPGRADE, DOWNGRADE, REBOOT BY ACS)
+        // tidak boleh menimpa kategori baku yang sudah tertera pada row iCRM.
+        if ($explicitCat !== null) {
+            return $explicitCat;
+        }
+
+        // 0b. Jika kategori kosong/umum, hormati prefix eksplisit di sub-kategori jika ada (mis. "INFORMASI - UBAH DATA", "KELUHAN - BILLING")
         if (!empty($subCatName) && preg_match('/^(INFORMASI|KELUHAN|GANGGUAN|PERMOHONAN)\s*[-:]\s*/i', $subCatName, $pm)) {
-            $prefCat = strtoupper($pm[1]);
-            // Hanya ikuti prefix sub-kategori jika jelas atau tidak ada kategori baku yg bertentangan
-            if ($explicitCat === null || $explicitCat === $prefCat || $explicitCat === 'INFORMASI') {
-                return $prefCat;
-            }
+            return strtoupper($pm[1]);
         }
 
         // 1. Cek Subkategori yang spesifik terlebih dahulu

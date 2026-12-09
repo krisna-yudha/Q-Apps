@@ -412,8 +412,11 @@ export const QASamplingWorksheet = () => {
     let icrmId = item.icrm_ticket_id || item.icrm_id || null;
     if (!item.icrm_ticket_id && icrmId && !isValidIcrm(icrmId)) icrmId = null;
 
-    let isPelanggan = item.customer_type === 'PELANGGAN';
     let idpel = item.customer_idpel || item.id_pelanggan || null;
+    if (idpel && (String(idpel).trim() === '' || String(idpel).trim() === '-' || String(idpel).trim() === '0' || String(idpel).toUpperCase().includes('NON'))) {
+      idpel = null;
+    }
+    let isPelanggan = String(item.customer_type || '').toUpperCase().trim() === 'PELANGGAN' || Boolean(idpel);
 
     if (!ichatId) {
       const m = hashtag.match(/#ICHAT:([A-Za-z0-9_\-]+)/);
@@ -451,7 +454,7 @@ export const QASamplingWorksheet = () => {
         isPelanggan = true;
       }
     }
-    if (hashtag.includes('#NON_PELANGGAN')) {
+    if (!idpel && hashtag.includes('#NON_PELANGGAN')) {
       isPelanggan = false;
       idpel = null;
     }
