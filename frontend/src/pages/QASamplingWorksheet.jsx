@@ -351,6 +351,11 @@ export const QASamplingWorksheet = () => {
   const [activeTickerIndex, setActiveTickerIndex] = useState(0);
   const monitoringScrollContainerRef = useRef(null);
   const spotlightItemRefs = useRef({});
+  const selectedTicketRef = useRef(null);
+  selectedTicketRef.current = selectedTicket;
+  const myTicketsReqSeqRef = useRef(0);
+  const detailTicketsReqSeqRef = useRef(0);
+  const syncHandlerRef = useRef(null);
 
   // Auto-cycle loop for Live Wallboard spotlight and active evaluation carousel
   useEffect(() => {
@@ -959,6 +964,7 @@ export const QASamplingWorksheet = () => {
 
   // Fetch QA Detail Tickets (For Dedicated QA Monitoring & SOP Compliance View)
   const fetchQaDetailTickets = async (silent = false) => {
+    const reqId = ++detailTicketsReqSeqRef.current;
     try {
       if (!silent && detailTickets.length === 0) {
         setLoadingDetail(true);
@@ -979,11 +985,12 @@ export const QASamplingWorksheet = () => {
         end_date: detailTimeframe === 'custom' && detailEndDate ? detailEndDate : undefined,
         category: detailCategoryFilter !== 'all' ? detailCategoryFilter : undefined,
         status: detailStatusFilter !== 'all' ? detailStatusFilter : undefined,
-        search: detailSearch || undefined,
+        search: detailSearch.trim() || undefined,
         per_page: 500
       };
 
       const res = await api.getSamplingBucketTickets(params);
+      if (reqId !== detailTicketsReqSeqRef.current) return;
       if (res && res.success) {
         setDetailTickets(res.data || []);
         setDetailStats(res.stats || {});
@@ -993,12 +1000,13 @@ export const QASamplingWorksheet = () => {
     } catch (err) {
       console.error('Error fetching QA detail tickets:', err);
     } finally {
-      if (!silent) setLoadingDetail(false);
+      if (!silent && reqId === detailTicketsReqSeqRef.current) setLoadingDetail(false);
     }
   };
 
   // Fetch Assigned Tickets for Worksheet
   const fetchMyTickets = async (autoSelectId = null, silent = false) => {
+    const reqId = ++myTicketsReqSeqRef.current;
     try {
       if (!silent && (!tickets || tickets.length === 0)) {
         setLoading(true);
@@ -1017,9 +1025,11 @@ export const QASamplingWorksheet = () => {
         status: statusFilter === 'all' ? undefined : statusFilter,
         category: categoryFilter !== 'all' ? categoryFilter : undefined,
         channel: channelFilter !== 'all' ? channelFilter : undefined,
-        search: search || undefined,
+        search: search.trim() || undefined,
         per_page: 200
       });
+
+      if (reqId !== myTicketsReqSeqRef.current) return;
 
       if (res && res.success) {
         const list = res.data || [];
@@ -1031,31 +1041,31 @@ export const QASamplingWorksheet = () => {
           setQaDutyStatus(res.qa_duty_status);
         }
 
-        // Determine which ticket should be selected
+        const currentSelected = selectedTicketRef.current;
+        const currentInList = currentSelected ? list.find(t => t.id === currentSelected.id) : null;
+
+        // Determine which ticket should be selected without overriding active user filter/selection on background sync
         if (autoSelectId) {
           const found = list.find(t => t.id === autoSelectId);
           if (found) {
             initTicketForm(found, false);
           }
+        } else if (silent) {
+          if (currentInList) {
+            setSelectedTicket(currentInList);
+          } else if (!currentSelected && list.length > 0) {
+            const inProgress = list.find(t => t.status === 'IN_PROGRESS');
+            const nextUncompleted = list.find(t => t.status === 'ASSIGNED' || t.status === 'PENDING');
+            initTicketForm(inProgress || nextUncompleted || list[0], false);
+          }
         } else {
-          // If there is an active in-progress ticket, select it
           const inProgress = list.find(t => t.status === 'IN_PROGRESS');
-          if (inProgress) {
-            if (!selectedTicket || selectedTicket.id !== inProgress.id) {
-              initTicketForm(inProgress, false);
-            } else {
-              setSelectedTicket(inProgress);
-            }
-          } else if (selectedTicket && selectedTicket.status !== 'COMPLETED' && selectedTicket.status !== 'SKIPPED') {
-            const current = list.find(t => t.id === selectedTicket.id);
-            if (current) {
-              setSelectedTicket(current);
-            } else if (list.length > 0) {
-              const nextUncompleted = list.find(t => t.status === 'ASSIGNED' || t.status === 'PENDING') || list[0];
-              initTicketForm(nextUncompleted, false);
-            }
-          } else if (list.length > 0) {
-            const nextUncompleted = list.find(t => t.status === 'ASSIGNED' || t.status === 'PENDING') || list[0];
+          if (currentInList && currentSelected.status !== 'COMPLETED' && currentSelected.status !== 'SKIPPED') {
+            setSelectedTicket(currentInList);
+          } else if (inProgress && (!currentSelected || currentSelected.status === 'COMPLETED' || currentSelected.status === 'SKIPPED')) {
+            initTicketForm(inProgress, false);
+          } else if (list.length > 0 && (!currentSelected || !currentInList)) {
+            const nextUncompleted = inProgress || list.find(t => t.status === 'ASSIGNED' || t.status === 'PENDING') || list[0];
             initTicketForm(nextUncompleted, false);
           }
         }
@@ -1063,7 +1073,7 @@ export const QASamplingWorksheet = () => {
     } catch (err) {
       console.error('Error fetching QA sampling tickets:', err);
     } finally {
-      if (!silent) setLoading(false);
+      if (!silent && reqId === myTicketsReqSeqRef.current) setLoading(false);
     }
   };
 
@@ -1095,21 +1105,25 @@ export const QASamplingWorksheet = () => {
     }
   }, [selectedMonth, selectedDetailQa, detailTimeframe, detailStartDate, detailEndDate, detailCategoryFilter, detailStatusFilter, detailSearch, viewMode]);
 
-  // Live Auto-Refresh Listener (Silent in-place update)
+  // Live Auto-Refresh Listener (menggunakan ref agar filter aktif, pencarian, & selectedTicket tidak pernah stale)
+  syncHandlerRef.current = () => {
+    if (isSupervisor) {
+      fetchMonitoringData(true);
+      fetchAuditData(true);
+    }
+    if (viewMode === 'detail_qa') {
+      fetchQaDetailTickets(true);
+    }
+    fetchMyTickets(null, true);
+  };
+
   useEffect(() => {
-    const handleSync = () => {
-      if (isSupervisor) {
-        fetchMonitoringData(true);
-        fetchAuditData(true);
-      }
-      if (viewMode === 'detail_qa') {
-        fetchQaDetailTickets(true);
-      }
-      fetchMyTickets(null, true);
+    const onDataRefresh = () => {
+      syncHandlerRef.current?.();
     };
-    window.addEventListener('digiqa:data_refresh', handleSync);
-    return () => window.removeEventListener('digiqa:data_refresh', handleSync);
-  }, [selectedMonth, isSupervisor, selectedQaEvaluator, selectedDetailQa, viewMode]);
+    window.addEventListener('digiqa:data_refresh', onDataRefresh);
+    return () => window.removeEventListener('digiqa:data_refresh', onDataRefresh);
+  }, []);
 
   useEscapeKey(() => {
     if (showQuotaRequestModal) {

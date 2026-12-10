@@ -631,7 +631,10 @@ export const AutoDistribution = () => {
   // -------------------------------------------------------------------------
 
   // Fetch Tab 1: QA Bucket
+  const bucketReqSeqRef = useRef(0);
+  const autoSyncHandlerRef = useRef(null);
   const fetchBucketTickets = async (page = 1, silent = false) => {
+    const reqId = ++bucketReqSeqRef.current;
     if (!silent && (!bucketData?.data || bucketData.data.length === 0)) {
       setLoadingBucket(true);
     }
@@ -648,6 +651,7 @@ export const AutoDistribution = () => {
         page: page,
         per_page: 25
       });
+      if (reqId !== bucketReqSeqRef.current) return;
       if (res?.success) {
         setBucketData(res);
         setBucketPage(page);
@@ -5896,29 +5900,33 @@ export const AutoDistribution = () => {
           }
         }, [searchParams]);
 
-        // Live Auto-Refresh Listener
+        // Live Auto-Refresh Listener (gunakan ref agar filter & halaman aktif tidak pernah stale saat auto-sync berjalan)
+        autoSyncHandlerRef.current = () => {
+          if (isSupervisor) {
+            fetchMonitoringData(true);
+            fetchQaRoster(dailyTargetDate, true);
+          }
+          if (activeTab === 'qa_bucket') {
+            fetchBucketTickets(bucketPage, true);
+          } else if (activeTab === 'target_breakdown') {
+            fetchSiteSummary(true);
+            fetchCsoTargets(true);
+          } else if (activeTab === 'reassign_logs') {
+            fetchReassignmentLogs(true);
+          } else if (activeTab === 'audit_abandoned') {
+            fetchMonitoringData(true);
+          } else if (activeTab === 'qa_roster') {
+            fetchQaRoster(rosterSelectedDate, true);
+          }
+        };
+
         useEffect(() => {
-          const handleSync = () => {
-            if (isSupervisor) {
-              fetchMonitoringData(true);
-              fetchQaRoster(dailyTargetDate, true);
-            }
-            if (activeTab === 'qa_bucket') {
-              fetchBucketTickets(bucketPage, true);
-            } else if (activeTab === 'target_breakdown') {
-              fetchSiteSummary(true);
-              fetchCsoTargets(true);
-            } else if (activeTab === 'reassign_logs') {
-              fetchReassignmentLogs(true);
-            } else if (activeTab === 'audit_abandoned') {
-              fetchMonitoringData(true);
-            } else if (activeTab === 'qa_roster') {
-              fetchQaRoster(rosterSelectedDate, true);
-            }
+          const onDataRefresh = () => {
+            autoSyncHandlerRef.current?.();
           };
-          window.addEventListener('digiqa:data_refresh', handleSync);
-          return () => window.removeEventListener('digiqa:data_refresh', handleSync);
-        }, [selectedMonth, activeTab, bucketPage, isSupervisor, dailyTargetDate, rosterSelectedDate]);
+          window.addEventListener('digiqa:data_refresh', onDataRefresh);
+          return () => window.removeEventListener('digiqa:data_refresh', onDataRefresh);
+        }, []);
 
         // Evaluator List options for Dropdowns
         const qaEvaluatorOptions = [

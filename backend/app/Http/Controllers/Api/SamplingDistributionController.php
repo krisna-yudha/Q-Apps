@@ -287,13 +287,15 @@ class SamplingDistributionController extends Controller
                 $query->whereDate('assigned_at', '<', $today)
                       ->whereNotIn('status', ['COMPLETED', 'CANCELLED', 'ABANDONED', 'SKIPPED']);
             } elseif ($sLower === 'bad_rating' || $sLower === 'bad_ratings' || $sLower === 'low_csat') {
-                $query->where(function($q) {
-                    $q->where('is_bad_rating', true)
-                      ->orWhere('assignment_type', 'BAD_RATING')
-                      ->orWhere('csat_rating', '<=', 2);
-                });
+                $query->where('status', '!=', 'CANCELLED')
+                      ->where(function($q) {
+                          $q->where('is_bad_rating', true)
+                            ->orWhere('assignment_type', 'BAD_RATING')
+                            ->orWhere('csat_rating', '<=', 2);
+                      });
             } elseif ($sLower === 'today' || $sLower === 'hari_ini') {
-                $query->whereDate('assigned_at', $today);
+                $query->where('status', '!=', 'CANCELLED')
+                      ->whereDate('assigned_at', $today);
             } else {
                 $query->where('status', strtoupper($status));
             }
@@ -332,8 +334,9 @@ class SamplingDistributionController extends Controller
                       ->orWhere(function($sub) {
                           $sub->whereNull('channel')->whereHas('service', fn($sQ) => $sQ->whereIn('code', ['BACK_OFFICE'])->orWhereIn('name', ['Back Office', 'Ketepatan Eskalasi BO']));
                       });
-                } elseif (in_array($chLower, ['digilive', 'live chat', 'livechat', 'chatbot', 'chat'])) {
-                    $q->whereIn('channel', ['Digilive', 'Live Chat', 'LiveChat', 'Chat', 'DIGILIVE', 'MYICON', 'DIGI DM', 'iChat', 'ICHAT'])
+                } elseif (in_array($chLower, ['digilive', 'live chat', 'livechat', 'chatbot', 'chat', 'myicon+', 'myicon', 'my icon+'])) {
+                    $q->whereIn('channel', ['Digilive', 'Live Chat', 'LiveChat', 'Chat', 'DIGILIVE', 'MYICON', 'MyIcon+', 'MYICON+', 'DIGI DM', 'iChat', 'ICHAT'])
+                      ->orWhere('notes', 'like', '%Layanan: DIGILIVE%')
                       ->orWhere('notes', 'like', '%Layanan: MYICON%')
                       ->orWhere('notes', 'like', '%Layanan: DIGI DM%')
                       ->orWhere(function($sub) {
@@ -405,9 +408,9 @@ class SamplingDistributionController extends Controller
         if ($category && $category !== 'all') {
             $catUpper = strtoupper(trim($category));
             $query->where(function($q) use ($catUpper) {
-                $q->where('category_name', $catUpper)
+                $q->whereRaw('UPPER(TRIM(category_name)) = ?', [$catUpper])
                   ->orWhere(function($sq) use ($catUpper) {
-                      $sq->whereNull('category_name')
+                      $sq->where(fn ($nQ) => $nQ->whereNull('category_name')->orWhere('category_name', ''))
                          ->where(function($subQ) use ($catUpper) {
                              if ($catUpper === 'PERMOHONAN') {
                                  $subQ->whereHas('assessment.category', fn($cQ) => $cQ->whereRaw("UPPER(name) REGEXP 'PERMOHONAN|PASANG|MUTASI'"))
@@ -451,7 +454,7 @@ class SamplingDistributionController extends Controller
             });
         }
 
-        $paginated = $query->orderByRaw("FIELD(status, 'IN_PROGRESS', 'ASSIGNED', 'PENDING', 'COMPLETED', 'ABANDONED', 'SKIPPED', 'REASSIGNED')")
+        $paginated = $query->orderByRaw("CASE status WHEN 'IN_PROGRESS' THEN 1 WHEN 'ASSIGNED' THEN 2 WHEN 'PENDING' THEN 3 WHEN 'COMPLETED' THEN 4 WHEN 'ABANDONED' THEN 5 WHEN 'SKIPPED' THEN 6 WHEN 'REASSIGNED' THEN 7 ELSE 8 END ASC")
             ->orderBy('id', 'asc')
             ->paginate($perPage);
 

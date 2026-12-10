@@ -1261,4 +1261,82 @@ class IcrmUploadAndLookupTest extends TestCase
         $this->assertDatabaseHas('sampling_assignments', ['ticket_id' => 'RPHVALID1', 'status' => 'ASSIGNED']);
         $this->assertSame(1, $distRes['total_inserted']);
     }
+
+    public function test_bucket_tickets_filtering_across_status_category_and_channel(): void
+    {
+        $smg = Site::firstOrCreate(['code' => 'SMG'], ['name' => 'SEMARANG', 'status' => true]);
+        $inbound = Service::firstOrCreate(['code' => 'INBOUND'], ['name' => 'Inbound', 'status' => true]);
+        $digilive = Service::firstOrCreate(['code' => 'DIGILIVE'], ['name' => 'Digilive', 'status' => true]);
+
+        $agent = \App\Models\Agent::create([
+            'name' => 'MUKAROMAH',
+            'nik' => 'mukaromah.mukaromah',
+            'channel' => 'Inbound',
+            'period_month' => '2026-12',
+            'site_id' => $smg->id,
+        ]);
+
+        $period = \App\Services\Sampling\SamplingTargetEngineService::getOrCreatePeriod('2026-12');
+
+        \App\Models\SamplingAssignment::create([
+            'sampling_period_id' => $period->id,
+            'ticket_id' => 'RPHKHQWD',
+            'agent_id' => $agent->id,
+            'evaluator_name' => 'HANI DWI SURYO',
+            'service_id' => $inbound->id,
+            'site_id' => $smg->id,
+            'channel' => 'Inbound',
+            'category_name' => 'Informasi ',
+            'sub_category_name' => 'DOWNGRADE',
+            'status' => 'IN_PROGRESS',
+            'assigned_at' => now(),
+        ]);
+
+        \App\Models\SamplingAssignment::create([
+            'sampling_period_id' => $period->id,
+            'ticket_id' => '282061',
+            'icrm_ticket_id' => 'RPHKJGQS',
+            'ichat_ticket_id' => '282061',
+            'agent_id' => $agent->id,
+            'evaluator_name' => 'HANI DWI SURYO',
+            'service_id' => $digilive->id,
+            'site_id' => $smg->id,
+            'channel' => 'Digilive',
+            'category_name' => 'KELUHAN',
+            'sub_category_name' => 'PERMOHONAN DOWNGRADE',
+            'status' => 'ASSIGNED',
+            'assigned_at' => now(),
+        ]);
+
+        \App\Models\SamplingAssignment::create([
+            'sampling_period_id' => $period->id,
+            'ticket_id' => 'RPHCANCEL1',
+            'agent_id' => $agent->id,
+            'evaluator_name' => 'HANI DWI SURYO',
+            'service_id' => $inbound->id,
+            'site_id' => $smg->id,
+            'channel' => 'Inbound',
+            'category_name' => 'INFORMASI',
+            'status' => 'CANCELLED',
+            'is_bad_rating' => true,
+            'assigned_at' => now(),
+        ]);
+
+        $ctrl = app(SamplingDistributionController::class);
+
+        $byStatus = json_decode($ctrl->bucketTickets(new Request(['period' => '2026-12', 'status' => 'in_progress']))->getContent(), true);
+        $this->assertCount(1, $byStatus['data']);
+        $this->assertSame('RPHKHQWD', $byStatus['data'][0]['ticket_id']);
+
+        $byCat = json_decode($ctrl->bucketTickets(new Request(['period' => '2026-12', 'category' => 'INFORMASI']))->getContent(), true);
+        $this->assertCount(1, $byCat['data']);
+        $this->assertSame('RPHKHQWD', $byCat['data'][0]['ticket_id']);
+
+        $byChan = json_decode($ctrl->bucketTickets(new Request(['period' => '2026-12', 'channel' => 'Digilive']))->getContent(), true);
+        $this->assertCount(1, $byChan['data']);
+        $this->assertSame('282061', $byChan['data'][0]['ticket_id']);
+
+        $byToday = json_decode($ctrl->bucketTickets(new Request(['period' => '2026-12', 'status' => 'today']))->getContent(), true);
+        $this->assertCount(2, $byToday['data']);
+    }
 }
