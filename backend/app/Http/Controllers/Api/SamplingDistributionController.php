@@ -691,10 +691,17 @@ class SamplingDistributionController extends Controller
             $authoritativeAsm = ($icrmAsm && (!empty($icrmAsm->category_id) || !empty($icrmAsm->sub_category_id))) ? $icrmAsm : $asm;
             $resolvedCatFromAsm = $authoritativeAsm ? AutoDistributionEngineService::resolveCategoryName($authoritativeAsm) : null;
             $resolvedSubFromAsm = $authoritativeAsm ? AutoDistributionEngineService::resolveSubCategoryName($authoritativeAsm) : null;
-            $itemSubClean = (!empty($item->sub_category_name) && !in_array(strtoupper(trim($item->sub_category_name)), ['-', 'UMUM'], true))
+            $placeholderSubSet = [
+                '', '-', 'N/A', 'UMUM', 'OTHER', 'LAINNYA',
+                'MYICON+ LIVECHAT', 'MYICON+ LIVE CHAT', 'MYICON+ (LIVE CHAT)',
+                'LIVECHAT', 'LIVE CHAT', 'SOCMED INTERACTION', 'BELUM TERKLASIFIKASI (ICRM)',
+            ];
+            $itemSubNorm = strtoupper(preg_replace('/\s+/', ' ', trim((string)($item->sub_category_name ?? ''))));
+            $itemSubClean = ($itemSubNorm !== '' && !in_array($itemSubNorm, $placeholderSubSet, true))
                 ? $item->sub_category_name
                 : null;
-            $resolvedSubClean = ($resolvedSubFromAsm && !in_array(strtoupper(trim($resolvedSubFromAsm)), ['-', 'UMUM', 'MYICON+ LIVECHAT'], true))
+            $resolvedSubNorm = strtoupper(preg_replace('/\s+/', ' ', trim((string)($resolvedSubFromAsm ?? ''))));
+            $resolvedSubClean = ($resolvedSubNorm !== '' && !in_array($resolvedSubNorm, $placeholderSubSet, true))
                 ? $resolvedSubFromAsm
                 : null;
 
@@ -722,7 +729,7 @@ class SamplingDistributionController extends Controller
                 'agent_name' => $cleanAgentName,
                 'raw_agent_name' => $rawAgentName,
                 'agent_nik' => $item->agent ? $item->agent->nik : ($asm?->employee?->sip_id ?: '-'),
-                'site_id' => $item->site_id ?: ($asm?->site_id ?: 1),
+                'site_id' => $item->site_id ?: ($asm?->site_id ?: (\App\Services\Sampling\NakerVerificationService::getSemarangSiteId() ?: 1)),
                 'site_code' => $asm?->site?->code ?: 'SMG',
                 'site_name' => $asm?->site?->name ?: 'SEMARANG',
                 'cso_classification' => $item->cso_classification ?: ($asm?->cso_classification ?: ($item->agent?->cso_classification ?: 'VERIFIED_NAKER')),
@@ -3837,10 +3844,16 @@ class SamplingDistributionController extends Controller
         if (empty($omniRows) && empty($ichatRows) && !empty($request->input('bad_ratings'))) {
             foreach ($request->input('bad_ratings') as $br) {
                 $src = strtoupper((string)($br['source'] ?? $br['source_channel'] ?? ''));
-                if ($src === 'OMNI' || isset($br['ID Chat']) || isset($br['idRating']) || isset($br['ID Tiket CRM'])) {
+                if ($src === 'OMNI') {
                     $omniRows[] = $br;
-                } else {
+                } elseif ($src === 'ICHAT') {
                     $ichatRows[] = $br;
+                } elseif (isset($br['ID Chat']) || isset($br['idChat']) || isset($br['idRating']) || isset($br['ID Tiket CRM']) || isset($br['namaKondisi'])) {
+                    // report-satisfaction = iChat Satisfaction
+                    $ichatRows[] = $br;
+                } else {
+                    // User_Satisfaction_Report_Table = Omni Satisfaction
+                    $omniRows[] = $br;
                 }
             }
         }
@@ -3854,224 +3867,159 @@ class SamplingDistributionController extends Controller
 
         DB::beginTransaction();
         try {
-            // Process Omni Bad Ratings (Support format report-satisfaction & standard template)
-            foreach ($omniRows as $r) {
-                $csatRating = isset($r['Rating']) ? (int)$r['Rating'] : (isset($r['rating']) ? (int)round((float)$r['rating']) : (isset($r['csat_rating']) ? (int)$r['csat_rating'] : 1));
-                // SOP Rule: Hanya Rating 1 - 2 yang merupakan Bad Rating / Low CSAT (Rating 3 ke atas tidak dieliminasi)
-                if ($csatRating <= 0 || $csatRating > 2) {
-                    continue;
-                }
+            $processBadRatingBatch = function (array $rows, string $sourceChannel, string $fileName) use (
+                $period,
+                $periodCode,
+                &$matchedSamplingCount,
+                &$matchedAssignments
+            ): int {
+                $syncedCount = 0;
+                $isIchatSource = strcasecmp($sourceChannel, 'iChat') === 0;
 
-                // Cek ID Tiket CRM lalu ID Chat
-                $crmTicketId = trim((string)($r['ID Tiket CRM'] ?? $r['idTiketCrm'] ?? $r['ID_Tiket_CRM'] ?? ''));
-                $chatId = trim((string)($r['ID Chat'] ?? $r['idChat'] ?? $r['idRating'] ?? ''));
-                $ticketId = $crmTicketId ?: ($chatId ?: trim((string)($r['Ticket Number'] ?? $r['ticket_number'] ?? $r['ID Tiket'] ?? $r['ticket_id'] ?? $r['Ticket'] ?? $r['ticket'] ?? '')));
-                if (!$ticketId || $ticketId === '-') continue;
+                foreach ($rows as $r) {
+                    $csatRating = isset($r['Rating'])
+                        ? (int)$r['Rating']
+                        : (isset($r['rating']) ? (int)round((float)$r['rating']) : (isset($r['csat_rating']) ? (int)$r['csat_rating'] : 1));
 
-                $custName = trim((string)($r['namaPengguna'] ?? $r['User'] ?? $r['user'] ?? $r['Pelanggan'] ?? $r['customer_name'] ?? 'Pelanggan'));
-                $custIdpel = trim((string)($r['idPelanggan'] ?? $r['idpelanggan'] ?? $r['No Telepon'] ?? $r['customer_phone'] ?? ''));
-                $agentName = trim((string)($r['namaAgen'] ?? $r['Agent'] ?? $r['agent'] ?? $r['agent_name'] ?? 'Agent CSO'));
-                
-                // Site Rule: Hanya agen SMG yang dimasukkan ke DigiQA (Semarang). Agen JKT / Jakarta / Non-SMG disaring dan diabaikan!
-                $isSmgAgent = preg_match('/\bSMG\b|^SMG/i', $agentName);
-                $isJktAgent = preg_match('/\bJKT\b|^JKT|JAKARTA/i', $agentName);
-                if (!$isSmgAgent || $isJktAgent) {
-                    continue;
-                }
-                
-                // Ambil keluhan/alasan bad rating
-                $advice = trim((string)($r['Advice'] ?? $r['advice'] ?? ''));
-                $comment = trim((string)($r['comment'] ?? $r['Comment'] ?? $r['komentar'] ?? ''));
-                $keluhan = trim((string)($r['keluhan'] ?? $r['Keluhan'] ?? ''));
-                $kondisi = trim((string)($r['namaKondisi'] ?? $r['namakondisi'] ?? ''));
-                $badReason = $advice ?: ($comment ?: trim((string)($r['Alasan'] ?? $r['bad_rating_reason'] ?? '')));
-                if (!$badReason) {
-                    if ($keluhan && $kondisi) $badReason = "{$keluhan} - {$kondisi}";
-                    elseif ($keluhan) $badReason = $keluhan;
-                    elseif ($kondisi) $badReason = $kondisi;
-                    else $badReason = "Low CSAT {$csatRating}/5";
-                }
-
-                $txId = $chatId ?: trim((string)($r['No Transaksi'] ?? $r['no_transaksi'] ?? $r['idTransaksi'] ?? ''));
-
-                // Look for existing sampling assignment that QA already evaluated or is currently assigned
-                $assignment = SamplingAssignment::where('sampling_period_id', $period->id)
-                    ->where(function($q) use ($ticketId, $txId) {
-                        $q->where('ticket_id', $ticketId);
-                        if ($txId) {
-                            $q->orWhere('ticket_id', $txId);
-                        }
-                    })
-                    ->first();
-
-                $isMatched = false;
-                $matchedQa = null;
-                $assignmentId = null;
-
-                if ($assignment) {
-                    $isMatched = true;
-                    $matchedQa = $assignment->evaluator_name;
-                    $assignmentId = $assignment->id;
-                    $matchedSamplingCount++;
-
-                    $noteAppend = "[BAD RATING TERDETEKSI (Omni)] CSAT: {$csatRating}/5 | Alasan: {$badReason}";
-                    $existingNotes = $assignment->notes ?: '';
-                    if (!str_contains($existingNotes, '[BAD RATING TERDETEKSI')) {
-                        $updatedNotes = $existingNotes ? ($existingNotes . "\n" . $noteAppend) : $noteAppend;
-                    } else {
-                        $updatedNotes = $existingNotes;
+                    // SOP Rule: Hanya Rating 1 - 2 yang merupakan Bad Rating / Low CSAT (Rating 3 ke atas tidak dieliminasi)
+                    if ($csatRating <= 0 || $csatRating > 2) {
+                        continue;
                     }
 
-                    $assignment->update([
+                    $crmTicketId = trim((string)($r['ID Tiket CRM'] ?? $r['idTiketCrm'] ?? $r['id_tiket_crm'] ?? $r['ID_Tiket_CRM'] ?? $r['icrm_ticket_id'] ?? ''));
+                    $chatId = trim((string)($r['ID Chat'] ?? $r['idChat'] ?? $r['id_chat'] ?? $r['ichat_ticket_id'] ?? ''));
+                    $omniTicketNumber = trim((string)($r['Ticket Number'] ?? $r['ticket_number'] ?? $r['TicketNumber'] ?? $r['omni_ticket_id'] ?? $r['Ticket'] ?? ''));
+                    $genericTicketId = trim((string)($r['ID Tiket'] ?? $r['idTiket'] ?? $r['id_tiket'] ?? $r['ticket_id'] ?? $r['ticket'] ?? ''));
+                    $txId = trim((string)($r['No Transaksi'] ?? $r['no_transaksi'] ?? $r['noTransaksi'] ?? $r['idTransaksi'] ?? ''));
+
+                    $ticketId = $isIchatSource
+                        ? ($chatId ?: ($crmTicketId ?: ($omniTicketNumber ?: $genericTicketId)))
+                        : ($omniTicketNumber ?: ($crmTicketId ?: ($chatId ?: $genericTicketId)));
+                    if (!$ticketId || $ticketId === '-') {
+                        continue;
+                    }
+
+                    $custName = trim((string)($r['namaPengguna'] ?? $r['User'] ?? $r['user'] ?? $r['Pelanggan'] ?? $r['customer_name'] ?? 'Pelanggan'));
+                    $custPhone = trim((string)($r['idPelanggan'] ?? $r['idpelanggan'] ?? $r['idPengguna'] ?? $r['No Telepon'] ?? $r['customer_phone'] ?? ''));
+                    $agentName = trim((string)($r['namaAgen'] ?? $r['Agent'] ?? $r['agent'] ?? $r['agent_name'] ?? 'Agent CSO'));
+
+                    // Site Rule: Hanya agen SMG yang dimasukkan ke DigiQA (Semarang). Agen JKT / Jakarta / Non-SMG disaring dan diabaikan!
+                    $isSmgAgent = preg_match('/^SMG[\s._\-]|[\s._\-]SMG\b|\bSMG\b|\b(CS|CSO|BO|OB|IB|AS)[\s._\-]*[0O]?2\b|\.[0O]?2\b/i', $agentName);
+                    $isJktAgent = preg_match('/\b(JKT|JAKARTA|MALANG)\b|\.0?1\b|\b(CS|CSO|BO|OB|IB|AS)[\s._\-]*0?1\b/i', $agentName);
+                    if (!$isSmgAgent || $isJktAgent) {
+                        continue;
+                    }
+
+                    // Ambil keluhan/alasan bad rating
+                    $advice = trim((string)($r['Advice'] ?? $r['advice'] ?? ''));
+                    $comment = trim((string)($r['comment'] ?? $r['Comment'] ?? $r['komentar'] ?? ''));
+                    $keluhan = trim((string)($r['keluhan'] ?? $r['Keluhan'] ?? ''));
+                    $kondisi = trim((string)($r['namaKondisi'] ?? $r['namakondisi'] ?? ''));
+                    $badReason = $advice ?: ($comment ?: trim((string)($r['Alasan'] ?? $r['bad_rating_reason'] ?? '')));
+                    if (!$badReason) {
+                        if ($keluhan && $kondisi) $badReason = "{$keluhan} - {$kondisi}";
+                        elseif ($keluhan) $badReason = $keluhan;
+                        elseif ($kondisi) $badReason = $kondisi;
+                        else $badReason = "Low CSAT {$csatRating}/5";
+                    }
+
+                    $lookupKeys = array_values(array_unique(array_filter(
+                        [$ticketId, $crmTicketId, $chatId, $omniTicketNumber, $genericTicketId, $txId],
+                        fn ($k) => is_string($k) && $k !== '' && $k !== '-' && strlen($k) >= 3
+                    )));
+                    $lookupKeys = array_values(array_unique(array_merge(
+                        $lookupKeys,
+                        array_map(fn ($k) => strtoupper($k), $lookupKeys)
+                    )));
+
+                    $assignment = SamplingAssignment::where('sampling_period_id', $period->id)
+                        ->where(function ($q) use ($lookupKeys) {
+                            $q->whereIn('ticket_id', $lookupKeys)
+                              ->orWhereIn('icrm_ticket_id', $lookupKeys)
+                              ->orWhereIn('ichat_ticket_id', $lookupKeys)
+                              ->orWhereIn('omni_ticket_id', $lookupKeys);
+                        })
+                        ->first();
+
+                    $isMatched = false;
+                    $matchedQa = null;
+                    $assignmentId = null;
+
+                    if ($assignment) {
+                        $isMatched = true;
+                        $matchedQa = $assignment->evaluator_name;
+                        $assignmentId = $assignment->id;
+                        $matchedSamplingCount++;
+
+                        $noteAppend = "[BAD RATING TERDETEKSI ({$sourceChannel})] CSAT: {$csatRating}/5 | Alasan: {$badReason}";
+                        $existingNotes = $assignment->notes ?: '';
+                        $updatedNotes = !str_contains($existingNotes, '[BAD RATING TERDETEKSI')
+                            ? ($existingNotes ? ($existingNotes . "\n" . $noteAppend) : $noteAppend)
+                            : $existingNotes;
+
+                        $assignment->update([
+                            'is_bad_rating' => true,
+                            'csat_rating' => $csatRating,
+                            'bad_rating_reason' => $badReason,
+                            'notes' => $updatedNotes,
+                        ]);
+
+                        $matchedAssignments[] = [
+                            'ticket_id' => $ticketId,
+                            'agent_name' => $agentName,
+                            'evaluator_name' => $matchedQa,
+                            'channel' => $sourceChannel,
+                            'csat_rating' => $csatRating,
+                        ];
+                    }
+
+                    $refNoTransaksi = $isIchatSource
+                        ? ($crmTicketId ?: ($txId ?: null))
+                        : ($txId ?: ($crmTicketId ?: null));
+
+                    \App\Models\BadRatingTicket::updateOrCreate(
+                        [
+                            'ticket_id' => $ticketId,
+                            'source_channel' => $sourceChannel,
+                            'period_month' => $periodCode,
+                        ],
+                        [
+                            'no_transaksi' => $refNoTransaksi,
+                            'customer_name' => $custName,
+                            'customer_phone' => $custPhone,
+                            'agent_name' => $agentName,
+                            'csat_rating' => $csatRating,
+                            'bad_rating_reason' => $badReason,
+                            'sampling_assignment_id' => $assignmentId,
+                            'is_matched_sampling' => $isMatched,
+                            'matched_qa_name' => $matchedQa,
+                            'file_name' => $fileName,
+                        ]
+                    );
+
+                    \App\Models\CaAssessment::where(function ($q) use ($lookupKeys) {
+                        $q->whereIn('ticket_id', $lookupKeys)
+                          ->orWhereIn('source_ca', $lookupKeys)
+                          ->orWhereIn('icrm_ticket_id', $lookupKeys)
+                          ->orWhereIn('ichat_ticket_id', $lookupKeys)
+                          ->orWhereIn('omni_ticket_id', $lookupKeys);
+                    })->update([
                         'is_bad_rating' => true,
                         'csat_rating' => $csatRating,
                         'bad_rating_reason' => $badReason,
-                        'notes' => $updatedNotes,
                     ]);
 
-                    $matchedAssignments[] = [
-                        'ticket_id' => $ticketId,
-                        'agent_name' => $agentName,
-                        'evaluator_name' => $matchedQa,
-                        'channel' => 'Omni',
-                        'csat_rating' => $csatRating,
-                    ];
+                    $syncedCount++;
                 }
 
-                \App\Models\BadRatingTicket::updateOrCreate(
-                    [
-                        'ticket_id' => $ticketId,
-                        'source_channel' => 'Omni',
-                        'period_month' => $periodCode,
-                    ],
-                    [
-                        'no_transaksi' => $txId ?: null,
-                        'customer_name' => $custName,
-                        'customer_phone' => $custIdpel,
-                        'agent_name' => $agentName,
-                        'csat_rating' => $csatRating,
-                        'bad_rating_reason' => $badReason,
-                        'sampling_assignment_id' => $assignmentId,
-                        'is_matched_sampling' => $isMatched,
-                        'matched_qa_name' => $matchedQa,
-                        'file_name' => $fileNameOmni,
-                    ]
-                );
+                return $syncedCount;
+            };
 
-                \App\Models\CaAssessment::where(function($q) use ($ticketId, $txId) {
-                    $q->where('ticket_id', $ticketId)->orWhere('source_ca', $ticketId);
-                    if ($txId) {
-                        $q->orWhere('ticket_id', $txId)->orWhere('source_ca', $txId);
-                    }
-                })->update([
-                    'is_bad_rating' => true,
-                    'csat_rating' => $csatRating,
-                    'bad_rating_reason' => $badReason,
-                ]);
+            // Process Omni Bad Ratings (User_Satisfaction_Report_Table & standard template)
+            $syncedOmniCount = $processBadRatingBatch($omniRows, 'Omni', $fileNameOmni);
 
-                $syncedOmniCount++;
-            }
-
-            // Process iChat Bad Ratings (Support format User_Satisfaction_Report_Table & standard template)
-            foreach ($ichatRows as $r) {
-                $csatRating = isset($r['Rating']) ? (int)$r['Rating'] : (isset($r['rating']) ? (int)round((float)$r['rating']) : (isset($r['csat_rating']) ? (int)$r['csat_rating'] : 1));
-                // SOP Rule: Hanya Rating 1 - 2 yang merupakan Bad Rating / Low CSAT (Rating 3 ke atas tidak dieliminasi)
-                if ($csatRating <= 0 || $csatRating > 2) {
-                    continue;
-                }
-
-                $ticketId = trim((string)($r['Ticket Number'] ?? $r['ticket_number'] ?? $r['TicketNumber'] ?? $r['ID Tiket'] ?? $r['ticket_id'] ?? $r['idTiket'] ?? $r['Ticket'] ?? ''));
-                if (!$ticketId || $ticketId === '-') continue;
-
-                $custName = trim((string)($r['User'] ?? $r['user'] ?? $r['namaPengguna'] ?? $r['customer_name'] ?? 'Pelanggan'));
-                $custPhone = trim((string)($r['No Telepon'] ?? $r['customer_phone'] ?? ''));
-                $agentName = trim((string)($r['Agent'] ?? $r['agent'] ?? $r['namaAgen'] ?? 'Agent CSO'));
-                
-                // Site Rule: Hanya agen SMG yang dimasukkan ke DigiQA (Semarang). Agen JKT / Jakarta / Non-SMG disaring dan diabaikan!
-                $isSmgAgent = preg_match('/\bSMG\b|^SMG/i', $agentName);
-                $isJktAgent = preg_match('/\bJKT\b|^JKT|JAKARTA/i', $agentName);
-                if (!$isSmgAgent || $isJktAgent) {
-                    continue;
-                }
-                $badReason = trim((string)($r['Advice'] ?? $r['advice'] ?? $r['Alasan'] ?? $r['bad_rating_reason'] ?? "Low CSAT {$csatRating}/5"));
-                $txId = trim((string)($r['No Transaksi'] ?? $r['no_transaksi'] ?? $r['idTransaksi'] ?? ''));
-
-                $assignment = SamplingAssignment::where('sampling_period_id', $period->id)
-                    ->where(function($q) use ($ticketId, $txId) {
-                        $q->where('ticket_id', $ticketId);
-                        if ($txId) {
-                            $q->orWhere('ticket_id', $txId);
-                        }
-                    })
-                    ->first();
-
-                $isMatched = false;
-                $matchedQa = null;
-                $assignmentId = null;
-
-                if ($assignment) {
-                    $isMatched = true;
-                    $matchedQa = $assignment->evaluator_name;
-                    $assignmentId = $assignment->id;
-                    $matchedSamplingCount++;
-
-                    $noteAppend = "[BAD RATING TERDETEKSI (iChat)] CSAT: {$csatRating}/5 | Alasan: {$badReason}";
-                    $existingNotes = $assignment->notes ?: '';
-                    if (!str_contains($existingNotes, '[BAD RATING TERDETEKSI')) {
-                        $updatedNotes = $existingNotes ? ($existingNotes . "\n" . $noteAppend) : $noteAppend;
-                    } else {
-                        $updatedNotes = $existingNotes;
-                    }
-
-                    $assignment->update([
-                        'is_bad_rating' => true,
-                        'csat_rating' => $csatRating,
-                        'bad_rating_reason' => $badReason,
-                        'notes' => $updatedNotes,
-                    ]);
-
-                    $matchedAssignments[] = [
-                        'ticket_id' => $ticketId,
-                        'agent_name' => $agentName,
-                        'evaluator_name' => $matchedQa,
-                        'channel' => 'iChat',
-                        'csat_rating' => $csatRating,
-                    ];
-                }
-
-                \App\Models\BadRatingTicket::updateOrCreate(
-                    [
-                        'ticket_id' => $ticketId,
-                        'source_channel' => 'iChat',
-                        'period_month' => $periodCode,
-                    ],
-                    [
-                        'no_transaksi' => $txId ?: null,
-                        'customer_name' => $custName,
-                        'customer_phone' => $custPhone,
-                        'agent_name' => $agentName,
-                        'csat_rating' => $csatRating,
-                        'bad_rating_reason' => $badReason,
-                        'sampling_assignment_id' => $assignmentId,
-                        'is_matched_sampling' => $isMatched,
-                        'matched_qa_name' => $matchedQa,
-                        'file_name' => $fileNameIchat,
-                    ]
-                );
-
-                \App\Models\CaAssessment::where(function($q) use ($ticketId, $txId) {
-                    $q->where('ticket_id', $ticketId)->orWhere('source_ca', $ticketId);
-                    if ($txId) {
-                        $q->orWhere('ticket_id', $txId)->orWhere('source_ca', $txId);
-                    }
-                })->update([
-                    'is_bad_rating' => true,
-                    'csat_rating' => $csatRating,
-                    'bad_rating_reason' => $badReason,
-                ]);
-
-                $syncedIchatCount++;
-            }
+            // Process iChat Bad Ratings (report-satisfaction & standard template)
+            $syncedIchatCount = $processBadRatingBatch($ichatRows, 'iChat', $fileNameIchat);
 
             DB::commit();
 

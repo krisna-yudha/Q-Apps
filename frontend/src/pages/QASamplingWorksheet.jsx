@@ -468,7 +468,7 @@ export const QASamplingWorksheet = () => {
     if (!ichatId && item.source_ca && String(item.source_ca).startsWith('ICHAT_')) {
       ichatId = String(item.source_ca).replace(/^ICHAT_/, '');
     }
-    if (!omniId && item.source_ca && item.source_ca !== item.ticket_id && !String(item.source_ca).startsWith('ICHAT_')) {
+    if (!omniId && item.source_ca && item.source_ca !== item.ticket_id && !String(item.source_ca).startsWith('ICHAT_') && !isValidIcrm(item.source_ca)) {
       omniId = item.source_ca;
     }
 
@@ -627,7 +627,7 @@ export const QASamplingWorksheet = () => {
         t.fcr || '-',
         t.is_bad_rating ? `YA (${t.csat_rating || 1}★)` : 'TIDAK',
         shouldHideQaIdentity ? 'Terproteksi' : (t.evaluator_name ? t.evaluator_name.split(' ')[0] : '-'),
-        t.category_name || '-',
+        t.category_name ? `${t.category_name}${t.sub_category_name && t.sub_category_name !== '-' ? ` - ${t.sub_category_name}` : ''}` : '-',
         t.completed_at ? t.completed_at.split(' ')[0] : (t.assigned_date_formatted || '-')
       ]);
 
@@ -796,7 +796,7 @@ export const QASamplingWorksheet = () => {
           t.channel || '-',
           formatAgentName(t.agent_name),
           t.agent_nik || '-',
-          t.category_name || '-',
+          t.category_name ? `${t.category_name}${t.sub_category_name && t.sub_category_name !== '-' ? ` - ${t.sub_category_name}` : ''}` : '-',
           formatDuration(t.transaction_duration_seconds),
           t.status_label || t.status || '-',
           t.score_ca !== null && t.score_ca !== undefined ? `${t.score_ca}` : '-',
@@ -875,7 +875,7 @@ export const QASamplingWorksheet = () => {
           t.channel || '-',
           formatAgentName(t.agent_name),
           t.agent_nik || '-',
-          t.category_name || '-',
+          t.category_name ? `${t.category_name}${t.sub_category_name && t.sub_category_name !== '-' ? ` - ${t.sub_category_name}` : ''}` : '-',
           formatDuration(t.transaction_duration_seconds),
           t.status_label || t.status || '-',
           t.score_ca !== null && t.score_ca !== undefined ? `${t.score_ca}` : '-',
@@ -4586,13 +4586,20 @@ export const QASamplingWorksheet = () => {
                             <span className="text-[10px] text-slate-400 font-mono">NIK: {t.agent_nik || '-'}</span>
                           </td>
                           <td className="py-2 px-2 text-center">
-                            <span className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold uppercase font-mono ${t.category_name === 'INFORMASI' ? 'bg-blue-50 text-blue-800 border border-blue-200' :
-                              t.category_name === 'GANGGUAN' ? 'bg-rose-50 text-rose-800 border border-rose-200' :
-                                t.category_name === 'KELUHAN' ? 'bg-amber-50 text-amber-800 border border-amber-200' :
-                                  'bg-purple-50 text-purple-800 border border-purple-200'
-                              }`}>
-                              {t.category_name || '-'}
-                            </span>
+                            <div className="flex flex-col items-center gap-0.5">
+                              <span className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold uppercase font-mono ${t.category_name === 'INFORMASI' ? 'bg-blue-50 text-blue-800 border border-blue-200' :
+                                t.category_name === 'GANGGUAN' ? 'bg-rose-50 text-rose-800 border border-rose-200' :
+                                  t.category_name === 'KELUHAN' ? 'bg-amber-50 text-amber-800 border border-amber-200' :
+                                    'bg-purple-50 text-purple-800 border border-purple-200'
+                                }`}>
+                                {t.category_name || '-'}
+                              </span>
+                              {t.sub_category_name && t.sub_category_name !== '-' && (
+                                <span className="text-[9.5px] text-slate-600 truncate max-w-[130px]" title={t.sub_category_name}>
+                                  {t.sub_category_name}
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td className="py-2 px-2 text-center font-mono text-slate-600 text-[10px]">
                             {formatDuration(t.transaction_duration_seconds)}
@@ -4727,13 +4734,20 @@ export const QASamplingWorksheet = () => {
                         <span className="font-bold text-slate-900 truncate block">{formatAgentName(t.agent_name)}</span>
                         <span className="text-[10px] text-slate-400 font-mono">NIK: {t.agent_nik || '-'}</span>
                       </div>
-                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase font-mono ${t.category_name === 'INFORMASI' ? 'bg-blue-50 text-blue-800' :
-                        t.category_name === 'GANGGUAN' ? 'bg-rose-50 text-rose-800' :
-                          t.category_name === 'KELUHAN' ? 'bg-amber-50 text-amber-800' :
-                            'bg-purple-50 text-purple-800'
-                        }`}>
-                        {t.category_name || '-'}
-                      </span>
+                      <div className="flex flex-col items-end gap-0.5 max-w-[55%]">
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase font-mono ${t.category_name === 'INFORMASI' ? 'bg-blue-50 text-blue-800' :
+                          t.category_name === 'GANGGUAN' ? 'bg-rose-50 text-rose-800' :
+                            t.category_name === 'KELUHAN' ? 'bg-amber-50 text-amber-800' :
+                              'bg-purple-50 text-purple-800'
+                          }`}>
+                          {t.category_name || '-'}
+                        </span>
+                        {t.sub_category_name && t.sub_category_name !== '-' && (
+                          <span className="text-[10px] text-slate-600 truncate max-w-full" title={t.sub_category_name}>
+                            {t.sub_category_name}
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     {/* Scores & Details Row */}
@@ -5428,9 +5442,15 @@ export const QASamplingWorksheet = () => {
                             </div>
 
                             {/* Ticket Category & Details */}
-                            <div className="text-[10px] text-blue-900 font-semibold mt-0.5 truncate flex items-center gap-1">
+                            <div
+                              className="text-[10px] text-blue-900 font-semibold mt-0.5 truncate flex items-center gap-1"
+                              title={`${t.category_name || 'Kategori Umum'}${t.sub_category_name && t.sub_category_name !== '-' ? ` • ${t.sub_category_name}` : ''}`}
+                            >
                               <Tag className="w-2.5 h-2.5 text-blue-600 flex-shrink-0" />
-                              <span className="truncate">{t.category_name || 'Kategori Umum'}</span>
+                              <span className="truncate">
+                                {t.category_name || 'Kategori Umum'}
+                                {t.sub_category_name && t.sub_category_name !== '-' ? ` • ${t.sub_category_name}` : ''}
+                              </span>
                             </div>
 
                             <div className="text-[10px] text-slate-500 font-mono truncate mt-0.5">

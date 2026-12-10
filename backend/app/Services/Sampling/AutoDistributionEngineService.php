@@ -155,8 +155,8 @@ class AutoDistributionEngineService
     {
         $keys = [];
         $s = strtoupper(trim((string)$name));
-        // Strip leading/token prefixes (CSO.02, CS 02, BO.01, SMG, etc.)
-        $s = preg_replace('/\b(CSO|CS|BO|OB|AS|IB|KOOPS|QA|TL|SMG)[\s._\-]*0?[12]?\b/i', ' ', $s);
+        // Strip leading/token prefixes (CSO.02, CSO.O2, CS 02, BO.01, SMG, etc.)
+        $s = preg_replace('/\b(CSO|CS|BO|OB|AS|IB|KOOPS|QA|TL|SMG)[\s._\-]*[0O]?[12]?\b/i', ' ', $s);
         $cleanName = preg_replace('/[^A-Z0-9]/', '', (string)$s);
         if ($cleanName !== '') {
             $keys[] = 'NAME:' . $cleanName;
@@ -647,9 +647,11 @@ class AutoDistributionEngineService
             $cso = NakerVerificationService::classifyCso($rawName, $nik, $nakerCaches);
             if (!empty($cso['employee'])) {
                 $asn = $nakerCaches['assignments']->get($cso['employee']->id) ?? null;
-                if ($asn && ($asn->service_id == 7 
-                    || str_contains(strtoupper($asn->service?->code ?? ''), 'BACK_OFFICE') 
-                    || str_contains(strtoupper($asn->service?->name ?? ''), 'BACK OFFICE') 
+                $boSvcCode = strtoupper((string)($asn->service?->code ?? ''));
+                if ($asn && ($boSvcCode === 'BACK_OFFICE'
+                    || ($boSvcCode === '' && $asn->service_id == 7)
+                    || str_contains(strtoupper($asn->service?->code ?? ''), 'BACK_OFFICE')
+                    || str_contains(strtoupper($asn->service?->name ?? ''), 'BACK OFFICE')
                     || str_contains(strtoupper($asn->sub_service ?? ''), 'BACK OFFICE'))) {
                     return 'BACK OFFICE';
                 }
@@ -669,7 +671,8 @@ class AutoDistributionEngineService
                 $cso = NakerVerificationService::classifyCso($rawName, $nik, $nakerCaches);
                 if (!empty($cso['employee'])) {
                     $asn = $nakerCaches['assignments']->get($cso['employee']->id) ?? null;
-                    if ($asn && ($asn->service_id == 5 || str_contains(strtoupper($asn->service?->code ?? ''), 'OUTBOUND') || str_contains(strtoupper($asn->service?->name ?? ''), 'OUTBOUND'))) {
+                    $emSvcCode = strtoupper((string)($asn->service?->code ?? ''));
+                    if ($asn && (($emSvcCode === '' && $asn->service_id == 5) || str_contains($emSvcCode, 'OUTBOUND') || str_contains(strtoupper($asn->service?->name ?? ''), 'OUTBOUND'))) {
                         return 'OUTBOND';
                     }
                 }
@@ -685,7 +688,8 @@ class AutoDistributionEngineService
                 $cso = NakerVerificationService::classifyCso($rawName, $nik, $nakerCaches);
                 if (!empty($cso['employee'])) {
                     $asn = $nakerCaches['assignments']->get($cso['employee']->id) ?? null;
-                    if ($asn && ($asn->service_id == 6 || str_contains(strtoupper($asn->service?->code ?? ''), 'OUTBOUND') || str_contains(strtoupper($asn->service?->name ?? ''), 'OUTBOUND') || str_contains(strtoupper($asn->sub_service ?? ''), 'OUTBOUND'))) {
+                    $inbSvcCode = strtoupper((string)($asn->service?->code ?? ''));
+                    if ($asn && (($inbSvcCode === '' && $asn->service_id == 6) || str_contains($inbSvcCode, 'OUTBOUND') || str_contains(strtoupper($asn->service?->name ?? ''), 'OUTBOUND') || str_contains(strtoupper($asn->sub_service ?? ''), 'OUTBOUND'))) {
                         return 'OUTBOND';
                     }
                 }
@@ -739,8 +743,8 @@ class AutoDistributionEngineService
             return [false, null, null, null, "Agen '{$rawName}' terdeteksi berkode Jakarta (CSO.01 / .01). DigiQA khusus untuk agen Semarang (CSO.02).", null];
         }
 
-        if ((int)($cand->site_id ?? 0) === 2) {
-            return [false, null, null, null, "Tiket tercatat berasal dari Site Jakarta & Banten (site_id: 2). DigiQA khusus Site Semarang (CSO.02).", null];
+        if (NakerVerificationService::isNonSemarangSiteId((int)($cand->site_id ?? 0))) {
+            return [false, null, null, null, "Tiket tercatat berasal dari Site non-Semarang (site_id: {$cand->site_id}). DigiQA khusus Site Semarang (CSO.02).", null];
         }
 
         $cso = NakerVerificationService::classifyCso($rawName, $nik, $caches);
@@ -758,11 +762,15 @@ class AutoDistributionEngineService
             return [false, null, null, null, "Employee '{$emp->name}' belum memiliki penugasan layanan aktif di Master NAKER", null];
         }
 
-        // VALIDASI SITE SEMARANG (CSO.02 / Site 1) UNTUK SEMUA LAYANAN:
-        // Agen wajib berasal dari Site Semarang (site_id: 1, kode CSO.02 / OB.02 / BO.02 / SMG).
+        // VALIDASI SITE SEMARANG (CSO.02 / Site SMG dinamis) UNTUK SEMUA LAYANAN:
+        // Agen wajib berasal dari Site Semarang (kode CSO.02 / OB.02 / BO.02 / SMG).
         $siteInfo = NakerVerificationService::detectSite($rawUpper, $emp, $caches);
         $empSiteId = (int)($asn->site_id ?? 0);
-        if (!$siteInfo['is_semarang'] || $empSiteId === 2 || ($empSiteId !== 0 && $empSiteId !== 1)) {
+        $smgSiteId = (int)($caches['smg_site_id'] ?? (NakerVerificationService::getSemarangSiteId() ?? 0));
+        $isInvalidEmpSite = ($empSiteId > 0 && $smgSiteId > 0)
+            ? ($empSiteId !== $smgSiteId)
+            : ($empSiteId !== 0 && $empSiteId !== 1);
+        if (!$siteInfo['is_semarang'] || $isInvalidEmpSite) {
             return [
                 false,
                 null,
@@ -773,8 +781,14 @@ class AutoDistributionEngineService
             ];
         }
 
-        // Batasi hanya untuk CSO operasional (service_id 1-7). Role TL, Trainer, QA, SPV, dll. TIDAK boleh disampling.
-        if ((int)$asn->service_id > 7) {
+        // Batasi hanya untuk CSO operasional (berbasis kode layanan DB / bukan TL, Trainer, QA, SPV, Koordinator, Support).
+        $agentMasterServiceCode = strtoupper(trim((string)($asn->service?->code ?? '')));
+        $agentMasterServiceName = strtoupper(trim((string)($asn->service?->name ?? '')));
+        $operationalServiceCodes = ['INBOUND', 'DIGILIVE', 'SOCMED', 'EMAIL', 'EMAIL_INBOUND', 'EMAIL_OUTBOUND', 'OUTBOUND_CALL', 'BACK_OFFICE'];
+        $nonOperationalServiceCodes = ['SUPERVISOR', 'QUALITY_ASSURANCE', 'TEAM_LEADER', 'TRAINER', 'KOORDINATOR_QA', 'NON_CSO_SUPPORT'];
+        $isOperationalRole = in_array($agentMasterServiceCode, $operationalServiceCodes, true)
+            || ($agentMasterServiceCode === '' && !preg_match('/(SUPERVISOR|QUALITY|TEAM LEADER|TRAINER|KOORDINATOR|PENDUKUNG)/i', $agentMasterServiceName) && (int)$asn->service_id <= 7);
+        if (!$isOperationalRole || in_array($agentMasterServiceCode, $nonOperationalServiceCodes, true)) {
             $srvName = $asn->service?->name ?? "ID {$asn->service_id}";
             return [false, null, null, null, "Employee '{$emp->name}' bukan CSO operasional ({$srvName})", null];
         }
@@ -785,10 +799,14 @@ class AutoDistributionEngineService
         }
 
         // Resolusi kanal resmi Master NAKER
-        $agentMasterServiceCode = strtoupper(trim((string)($asn->service?->code ?? '')));
-        $agentMasterServiceName = strtoupper(trim((string)($asn->service?->name ?? '')));
         $agentMasterChannel = self::resolveChannel($asn->service?->name ?: $asn->sub_service);
         $agentServiceId = (int)$asn->service_id;
+        $resolveSvcId = function (string $code, int $legacyId) use ($caches, $asn): int {
+            if (!empty($caches['services_by_code'][$code])) {
+                return (int)$caches['services_by_code'][$code];
+            }
+            return (int)($asn->service_id ?: $legacyId);
+        };
 
         // Resolusi kanal pada tiket transaksi mentah
         $ticketRaw = (string)($cand->source_layanan ?: ($cand->source_ca ?: ''));
@@ -798,25 +816,21 @@ class AutoDistributionEngineService
 
         // ---------------------------------------------------------------------
         // 1. ATURAN BAKU EMAIL: Inbound Email vs Email Outbound
-        // Di iCRM, seluruh transaksi email masuk melalui satu incoming: 'Email'.
-        // Sistem membedakan secara presisi berdasarkan Master Data NAKER:
-        // - Jika CSO penugasannya CSO EMAIL (service_id 4 atau 5) -> Layanan: EMAIL.
         // ---------------------------------------------------------------------
         $isEmailTicket = ($ticketChannel === 'Email' || str_contains($ticketUpper, 'EMAIL') || str_contains($ticketUpper, 'MAIL'));
-        $isAgentEmail = ($agentServiceId === 4 
-            || $agentServiceId === 5 
-            || $agentMasterServiceCode === 'EMAIL_INBOUND' 
-            || $agentMasterServiceCode === 'EMAIL_OUTBOUND' 
-            || $agentMasterServiceCode === 'EMAIL' 
-            || str_contains($agentMasterServiceName, 'EMAIL') 
+        $isAgentEmail = ($agentMasterServiceCode === 'EMAIL_INBOUND'
+            || $agentMasterServiceCode === 'EMAIL_OUTBOUND'
+            || $agentMasterServiceCode === 'EMAIL'
+            || str_contains($agentMasterServiceName, 'EMAIL')
             || str_contains($subServiceUpper, 'EMAIL')
-            || str_contains($agentMasterChannel, 'Email'));
+            || str_contains($agentMasterChannel, 'Email')
+            || ($agentMasterServiceCode === '' && ($agentServiceId === 4 || $agentServiceId === 5)));
 
         if ($isEmailTicket) {
             if ($isAgentEmail) {
                 $ticketChannel = 'Email';
                 $agentMasterChannel = 'Email';
-                $agentServiceId = 4;
+                $agentServiceId = $resolveSvcId('EMAIL_INBOUND', 4);
                 $validatedLayanan = 'EMAIL';
             } else {
                 return [
@@ -832,39 +846,30 @@ class AutoDistributionEngineService
 
         // ---------------------------------------------------------------------
         // 2. ATURAN BAKU BACK OFFICE: Kategori Internal iCRM & CSO Back Office
-        // Di iCRM, tiket penanganan Back Office masuk dengan kategori tiket 'INTERNAL'
-        // atau di-handling oleh agen yang terdaftar sebagai CSO Back Office di Master NAKER.
-        // Aturan Khusus: Wajib agen SMG Semarang (BO 02). Selain BO 02 / SMG Semarang TIDAK BOLEH.
         // ---------------------------------------------------------------------
         $ticketCategory = strtoupper(trim((string)($cand->category?->name ?? ($cand->category_name ?? ''))));
-        $isAgentBackOffice = ($agentServiceId === 7 
-            || $agentMasterServiceCode === 'BACK_OFFICE' 
-            || str_contains($agentMasterServiceName, 'BACK OFFICE') 
-            || str_contains($agentMasterServiceName, 'BACKOFFICE') 
-            || str_contains($subServiceUpper, 'BACK OFFICE') 
-            || str_contains($subServiceUpper, 'BACKOFFICE') 
-            || ($agentMasterChannel === 'Back Office'));
+        $isAgentBackOffice = ($agentMasterServiceCode === 'BACK_OFFICE'
+            || str_contains($agentMasterServiceName, 'BACK OFFICE')
+            || str_contains($agentMasterServiceName, 'BACKOFFICE')
+            || str_contains($subServiceUpper, 'BACK OFFICE')
+            || str_contains($subServiceUpper, 'BACKOFFICE')
+            || ($agentMasterChannel === 'Back Office')
+            || ($agentMasterServiceCode === '' && $agentServiceId === 7));
 
-        $isInternalTicket = ($ticketChannel === 'Back Office' 
-            || str_contains($ticketCategory, 'INTERNAL') 
-            || str_contains($ticketUpper, 'INTERNAL') 
-            || str_contains($ticketUpper, 'BACK OFFICE') 
-            || str_contains($ticketUpper, 'BACKOFFICE') 
-            || str_contains($ticketUpper, 'ESKALASI') 
+        $isInternalTicket = ($ticketChannel === 'Back Office'
+            || str_contains($ticketCategory, 'INTERNAL')
+            || str_contains($ticketUpper, 'INTERNAL')
+            || str_contains($ticketUpper, 'BACK OFFICE')
+            || str_contains($ticketUpper, 'BACKOFFICE')
+            || str_contains($ticketUpper, 'ESKALASI')
             || str_contains($ticketUpper, 'KETEPATAN ESKALASI BO'));
 
         if ($isAgentBackOffice) {
-            // Validasi Ketat BO 02: Wajib Agent SMG Semarang (BO 02). Selain itu TIDAK BOLEH!
-            $siteInfo = NakerVerificationService::detectSite($rawName, $emp, $caches);
-            $empSiteId = (int)($asn->site_id ?? 0);
-            $rawUpper = strtoupper((string)($cand->agent_name ?? $rawName));
+            // Validasi Ketat BO 02: Wajib Agent SMG Semarang. Kode Jakarta (.01 / JKT) ditolak.
+            $rawUpperCheck = strtoupper((string)($cand->agent_name ?? $rawName));
+            $isExplicitNonSmg = preg_match('/(\.0?1\b|\b(CSO|OB|AS|BO|IB|KOOPS|QA|TL)[\s._]*0?1\b|\bJKT\b|JAKARTA)/i', $rawUpperCheck);
 
-            // Jika agent eksplisit berkode Jakarta / BO 01 / .01 atau bertugas di luar Site 1 (SMG)
-            $isExplicitNonSmg = preg_match('/(\.0?1\b|\b(CSO|OB|AS|BO|IB|KOOPS|QA|TL)[\s._]*0?1\b|\bJKT\b|JAKARTA)/i', $rawUpper);
-            $hasBo02 = preg_match('/(\bBO[\s._\-]*0?2\b|\bSMG\b)/i', $rawUpper) || preg_match('/(\bBO[\s._\-]*0?2\b|\bSMG\b)/i', $emp->name);
-            $isSmgSite = ($siteInfo['is_semarang'] && ($empSiteId === 0 || $empSiteId === 1));
-
-            if ($isExplicitNonSmg || !$hasBo02 || !$isSmgSite || $empSiteId === 2) {
+            if ($isExplicitNonSmg || !$siteInfo['is_semarang'] || $isInvalidEmpSite) {
                 return [
                     false,
                     null,
@@ -877,7 +882,7 @@ class AutoDistributionEngineService
 
             $ticketChannel = 'Back Office';
             $agentMasterChannel = 'Back Office';
-            $agentServiceId = 7;
+            $agentServiceId = $resolveSvcId('BACK_OFFICE', 7);
             $validatedLayanan = 'BACK OFFICE';
         } elseif ($isInternalTicket && !$isEmailTicket) {
             return [
@@ -892,35 +897,31 @@ class AutoDistributionEngineService
 
         // ---------------------------------------------------------------------
         // 3. ATURAN BAKU PHONE / TELEPON: Inbound Call vs Outbound Call
-        // Di iCRM, panggilan suara masuk melalui kategori phone/inbound.
-        // Sistem membedakan secara presisi berdasarkan Master Data NAKER:
-        // - Jika CSO penugasannya OUTBOUND_CALL -> Tiket diakui sebagai Outbound Call (Layanan: OUTBOND).
-        // - Jika CSO penugasannya INBOUND -> Tiket diakui sebagai Inbound Call (Layanan: INBOUND).
         // ---------------------------------------------------------------------
         $isPhoneTicket = ($ticketChannel === 'Inbound' || str_contains($ticketUpper, 'INBOUND') || str_contains($ticketUpper, 'PHONE') || str_contains($ticketUpper, 'VOICE') || str_contains($ticketUpper, 'CALL'));
-        $isAgentOutboundCall = ($agentServiceId === 6 
-            || $agentMasterServiceCode === 'OUTBOUND_CALL' 
-            || str_contains($agentMasterServiceName, 'OUTBOUND CALL') 
-            || str_contains($agentMasterServiceName, 'OUTBOND CALL') 
-            || str_contains($subServiceUpper, 'OUTBOUND CALL') 
-            || str_contains($subServiceUpper, 'OUTBOND CALL') 
-            || ($agentMasterChannel === 'Outbound Call'));
+        $isAgentOutboundCall = ($agentMasterServiceCode === 'OUTBOUND_CALL'
+            || str_contains($agentMasterServiceName, 'OUTBOUND CALL')
+            || str_contains($agentMasterServiceName, 'OUTBOND CALL')
+            || str_contains($subServiceUpper, 'OUTBOUND CALL')
+            || str_contains($subServiceUpper, 'OUTBOND CALL')
+            || ($agentMasterChannel === 'Outbound Call')
+            || ($agentMasterServiceCode === '' && $agentServiceId === 6));
 
-        $isAgentInboundCall = ($agentServiceId === 1 
-            || $agentMasterServiceCode === 'INBOUND' 
-            || (str_contains($agentMasterServiceName, 'INBOUND') && !str_contains($agentMasterServiceName, 'EMAIL')) 
-            || ($agentMasterChannel === 'Inbound'));
+        $isAgentInboundCall = ($agentMasterServiceCode === 'INBOUND'
+            || (str_contains($agentMasterServiceName, 'INBOUND') && !str_contains($agentMasterServiceName, 'EMAIL'))
+            || ($agentMasterChannel === 'Inbound')
+            || ($agentMasterServiceCode === '' && $agentServiceId === 1));
 
         if ($isPhoneTicket && !$isEmailTicket && !$isAgentBackOffice) {
             if ($isAgentOutboundCall) {
                 $ticketChannel = 'Outbound Call';
                 $agentMasterChannel = 'Outbound Call';
-                $agentServiceId = 6;
+                $agentServiceId = $resolveSvcId('OUTBOUND_CALL', 6);
                 $validatedLayanan = 'OUTBOND';
             } elseif ($isAgentInboundCall) {
                 $ticketChannel = 'Inbound';
                 $agentMasterChannel = 'Inbound';
-                $agentServiceId = 1;
+                $agentServiceId = $resolveSvcId('INBOUND', 1);
                 $validatedLayanan = 'INBOUND';
             } else {
                 return [
@@ -937,13 +938,14 @@ class AutoDistributionEngineService
         // ---------------------------------------------------------------------
         // 4. ATURAN DIGILIVE & SOCMED: iChat (MyIcon+) vs Omni (Livechat / DM / Socmed)
         // ---------------------------------------------------------------------
-        $isIchat = str_contains(strtolower((string)($cand->source_file ?? '')), 'conversation') 
-                || str_contains(strtolower((string)($cand->source_file ?? '')), 'ichat') 
+        $isIchat = !empty($cand->ichat_ticket_id)
+                || str_contains(strtolower((string)($cand->source_file ?? '')), 'conversation')
+                || str_contains(strtolower((string)($cand->source_file ?? '')), 'ichat')
                 || str_contains(strtoupper((string)($cand->hashtag ?? '')), '#ICHAT');
         if ($isIchat && !$validatedLayanan) {
             $ticketChannel = 'Digilive';
             $agentMasterChannel = 'Digilive';
-            $agentServiceId = 2;
+            $agentServiceId = $resolveSvcId('DIGILIVE', 2);
             $validatedLayanan = 'MYICON';
         }
 
@@ -959,19 +961,19 @@ class AutoDistributionEngineService
             ];
         }
 
-        $isOmniOrSocmed = str_contains(strtolower((string)($cand->source_file ?? '')), 'summary') 
-                       || str_contains(strtolower((string)($cand->source_file ?? '')), 'omni') 
+        $isOmniOrSocmed = str_contains(strtolower((string)($cand->source_file ?? '')), 'summary')
+                       || str_contains(strtolower((string)($cand->source_file ?? '')), 'omni')
                        || str_contains(strtoupper((string)($cand->hashtag ?? '')), '#OMNI')
                        || $ticketChannel === 'Socmed' || $ticketChannel === 'Digilive';
 
         if ($isOmniOrSocmed && !$validatedLayanan) {
             if ($agentMasterChannel === 'Digilive') {
                 $ticketChannel = 'Digilive';
-                $agentServiceId = 2;
+                $agentServiceId = $resolveSvcId('DIGILIVE', 2);
                 $validatedLayanan = 'DIGI DM';
             } elseif ($agentMasterChannel === 'Socmed' || $agentMasterChannel === 'Sosmed') {
                 $ticketChannel = 'Socmed';
-                $agentServiceId = 3;
+                $agentServiceId = $resolveSvcId('SOCMED', 3);
                 $validatedLayanan = 'SOSMED';
             }
         }
@@ -1390,11 +1392,11 @@ class AutoDistributionEngineService
         if ($unmappedRaw->isNotEmpty()) {
             foreach ($unmappedRaw as $uRaw) {
                 // Jangan verifikasi tiket dari Site 2 (Jakarta) atau ber-prefix Jakarta .01
-                if ((int)$uRaw->site_id === 2 || preg_match('/(\.0?1\b|\b(CSO|OB|AS|BO|IB|KOOPS|QA|TL)[\s._]*0?1\b|\bJKT\b|JAKARTA)/i', (string)$uRaw->agent_name)) {
+                if (NakerVerificationService::isNonSemarangSiteId((int)($uRaw->site_id ?? 0)) || preg_match('/(\.0?1\b|\b(CSO|OB|AS|BO|IB|KOOPS|QA|TL)[\s._]*0?1\b|\bJKT\b|JAKARTA)/i', (string)$uRaw->agent_name)) {
                     continue;
                 }
                 $cso = NakerVerificationService::classifyCso($uRaw->agent_name, $uRaw->employee_id, $nakerCaches);
-                if ($cso['is_naker_verified'] && $cso['is_semarang'] && (int)($cso['site_id'] ?? 0) !== 2) {
+                if ($cso['is_naker_verified'] && $cso['is_semarang'] && !NakerVerificationService::isNonSemarangSiteId((int)($cso['site_id'] ?? 0))) {
                     $agId = $resolveAgentId($uRaw);
                     $uRaw->update([
                         'cso_classification' => NakerVerificationService::CLASSIFICATION_VERIFIED_NAKER,
@@ -1428,7 +1430,6 @@ class AutoDistributionEngineService
                       ->orWhereNull('site_id');
                 }
             })
-            ->where('site_id', '!=', 2)
             ->where(function($q) use ($earliestAllowedDate, $latestAllowedDate) {
                 $q->whereBetween('transaction_at', [$earliestAllowedDate, $latestAllowedDate])
                   ->orWhere(function($sub) use ($earliestAllowedDate, $latestAllowedDate) {
@@ -1663,25 +1664,17 @@ class AutoDistributionEngineService
             'INFORMASI'  => ['BACK OFFICE', 'EMAIL', 'DIGI DM', 'OUTBOND', 'SOSMED', 'INBOUND', 'MYICON'],
         ];
 
-        // Resolusi canonical channel & service_id standar
-        $resolveCanonicalChannelInfo = function($layanan, $candidate) {
-            switch ($layanan) {
-                case 'EMAIL':
-                    return ['Email', 4];
-                case 'DIGI DM':
-                    return ['Digilive', 2];
-                case 'SOSMED':
-                    return ['Socmed', 3];
-                case 'MYICON':
-                    return ['Digilive', 2];
-                case 'OUTBOND':
-                    return ['Outbound Call', 6];
-                case 'BACK OFFICE':
-                    return ['Back Office', 7];
-                case 'INBOUND':
-                default:
-                    return ['Inbound', 1];
-            }
+        // Resolusi canonical channel & service_id standar berbasis ID layanan aktual di DB
+        $svcIdsByCode = $nakerCaches['services_by_code'] ?? [];
+        $resolveCanonicalChannelInfo = function($layanan, $candidate) use ($svcIdsByCode) {
+            return match ($layanan) {
+                'EMAIL' => ['Email', $svcIdsByCode['EMAIL_INBOUND'] ?? ($svcIdsByCode['EMAIL'] ?? ($candidate->validated_service_id ?? 4))],
+                'DIGI DM', 'MYICON' => ['Digilive', $svcIdsByCode['DIGILIVE'] ?? ($candidate->validated_service_id ?? 2)],
+                'SOSMED' => ['Socmed', $svcIdsByCode['SOCMED'] ?? ($candidate->validated_service_id ?? 3)],
+                'OUTBOND' => ['Outbound Call', $svcIdsByCode['OUTBOUND_CALL'] ?? ($candidate->validated_service_id ?? 6)],
+                'BACK OFFICE' => ['Back Office', $svcIdsByCode['BACK_OFFICE'] ?? ($candidate->validated_service_id ?? 7)],
+                default => ['Inbound', $svcIdsByCode['INBOUND'] ?? ($candidate->validated_service_id ?? 1)],
+            };
         };
 
         // Helper: Resolve QA Active Cluster for the week
@@ -2457,7 +2450,6 @@ class AutoDistributionEngineService
                     $q->where('site_id', 1)->orWhereNull('site_id');
                 }
             })
-            ->where('site_id', '!=', 2)
             ->where(function($q) {
                 $q->where('agent_name', 'not like', '%.01%')
                   ->where('agent_name', 'not like', '%CSO.01%')
@@ -3753,8 +3745,8 @@ class AutoDistributionEngineService
         $summary = strtoupper(trim((string)($asm->summary ?? '')));
         $tid = strtoupper(trim((string)($asm->ticket_id ?? ($asm->idca ?? ''))));
 
-        // 0. Eliminasi Tiket Berasal dari Site Jakarta & Banten (site_id: 2)
-        if ((int)($asm->site_id ?? 0) === 2) {
+        // 0. Eliminasi Tiket Berasal dari Site non-Semarang (Jakarta & Banten / SBU lain)
+        if (NakerVerificationService::isNonSemarangSiteId((int)($asm->site_id ?? 0))) {
             return false;
         }
 
@@ -3774,16 +3766,6 @@ class AutoDistributionEngineService
             return false;
         }
 
-        // 1b. Validasi Khusus Agen BO 02 Semarang untuk Back Office
-        $resolvedChannel = self::resolveChannel($asm->validated_channel ?? ($asm->source_layanan ?? ($asm->channel ?? '')));
-        $isBackOffice = ($resolvedChannel === 'Back Office' || str_contains($sourceLay, 'BACK OFFICE') || str_contains($sourceLay, 'INTERNAL'));
-        if ($isBackOffice) {
-            $hasBo02 = preg_match('/(\bBO[\s._\-]*0?2\b|\bSMG\b)/i', $agentName) || (!empty($asm->employee?->name) && preg_match('/(\bBO[\s._\-]*0?2\b|\bSMG\b)/i', $asm->employee->name));
-            if (!$hasBo02) {
-                return false;
-            }
-        }
-
         // 2. Cek Kata Kunci Otomasi pada Saluran / Sumber Layanan
         $invalidSourceKeywords = ['NGAOSS', 'BOTIKA', 'PLN MOBILE', 'NOC SBU', 'RSBS-INT'];
         foreach ($invalidSourceKeywords as $skw) {
@@ -3792,14 +3774,23 @@ class AutoDistributionEngineService
             }
         }
 
-        // 3. Cek Summary Alarm Perangkat / Sistem Unmonitor (Non-Interaksi Pelanggan)
-        $alarmKeywords = [
-            '[OLT]', 'UNMONITOR', '[ALARM]', 'ONT TERDETEKSI OFFLINE', 'PERANGKAT OLT',
-            'FO CUT', 'KABEL PUTUS', 'DEVICE DOWN'
-        ];
-        foreach ($alarmKeywords as $akw) {
-            if (str_contains($summary, $akw)) {
-                return false;
+        // 3. Cek Summary Alarm Perangkat / Sistem Unmonitor (hanya untuk tiket standalone iCRM, bukan interaksi CSO iChat/Omni)
+        $hashtagUpper = strtoupper((string)($asm->hashtag ?? ''));
+        $isInteractiveChatOrOmni = !empty($asm->ichat_ticket_id)
+            || !empty($asm->omni_ticket_id)
+            || str_contains($hashtagUpper, '#ICHAT')
+            || str_contains($hashtagUpper, '#OMNI')
+            || str_contains($sourceFile, 'CONVERSATION')
+            || str_contains($sourceFile, 'SUMMARY');
+        if (!$isInteractiveChatOrOmni) {
+            $alarmKeywords = [
+                '[OLT]', 'UNMONITOR', '[ALARM]', 'ONT TERDETEKSI OFFLINE', 'PERANGKAT OLT',
+                'FO CUT', 'KABEL PUTUS', 'DEVICE DOWN'
+            ];
+            foreach ($alarmKeywords as $akw) {
+                if (str_contains($summary, $akw)) {
+                    return false;
+                }
             }
         }
 

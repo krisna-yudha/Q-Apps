@@ -170,12 +170,14 @@ class QsfImportService
             'interaction_date', 'interaction_at', 'Interaction Date', 'Date', 'date', 'tgl_omni', 'tanggal_omni', 'omni_date', 'Omni Date',
             'Tgl Transaksi', 'Tanggal Transaksi', 'Transaction Date', 'tgl_transaksi', 'tanggal_transaksi',
             'waktulapor', 'waktu_lapor', 'waktugangguan', 'waktu_gangguan', 'tanggalinsiden', 'tanggal_insiden',
+            'tanggalMasuk', 'tanggalmasuk', 'tanggal_masuk', 'Tanggal Masuk', 'tanggalPickup', 'tanggalpickup',
             'tgl_tx', 'tx_date', 'waktu_mulai', 'waktumulai', 'transaction_at', 'Tanggal', 'Tgl', 'Waktu', 'waktu'
         ];
         $msKeys = [
             'Tgl Ukur', 'Tanggal Ukur', 'Measurement Date', 'tgl_ukur', 'tanggal_ukur',
             'waktulaporanselesai', 'waktu_laporan_selesai', 'waktugangguanselesai', 'waktu_gangguan_selesai',
-            'tgl_selesai', 'waktu_selesai', 'measurement_at', 'Tanggal Selesai', 'Tgl Selesai'
+            'tanggalSelesai', 'tanggalselesai', 'tanggal_selesai', 'Tanggal Selesai', 'Tgl Selesai',
+            'tgl_selesai', 'waktu_selesai', 'measurement_at'
         ];
 
         $rawTx = self::extractValue($row, $txKeys);
@@ -325,7 +327,8 @@ class QsfImportService
      */
     public function preview(array $rows, string $channelName = 'Auto', string $fileName = 'Import.xlsx', string $importType = 'QSF')
     {
-        $isCrmRaw = ($importType === 'CRM_RAW') || str_contains(strtolower($fileName), 'listticketing') || str_contains(strtolower($fileName), 'ticketingretail') || str_contains(strtolower($fileName), 'ticket_summary') || str_contains(strtolower($fileName), 'omni') || (str_contains(strtolower($fileName), 'retail') && !str_contains(strtolower($fileName), 'qsf'));
+        $lowerFile = strtolower($fileName);
+        $isCrmRaw = ($importType === 'CRM_RAW') || str_contains($lowerFile, 'listticketing') || str_contains($lowerFile, 'ticketingretail') || str_contains($lowerFile, 'ticket_summary') || str_contains($lowerFile, 'tickets_summary') || str_contains($lowerFile, 'report-conversation') || str_contains($lowerFile, 'ichat') || str_contains($lowerFile, 'omni') || (str_contains($lowerFile, 'retail') && !str_contains($lowerFile, 'qsf'));
         $isAuto = ($channelName === 'Auto' || $channelName === 'AUTO' || empty($channelName) || $channelName === 'ALL' || $channelName === 'Otomatis');
         $service = self::detectService($channelName ?: $fileName);
         $site = Site::firstOrCreate(['code' => 'SMG'], ['name' => 'SEMARANG', 'status' => true]);
@@ -359,17 +362,17 @@ class QsfImportService
             // ── Skip baris tidak valid dari format QSF Excel ─────────────────
             // 1. Skip baris header duplikat (row yang berisi 'Agent', 'No', 'Site' sebagai nilai)
             $firstVal = trim((string)(reset($row) ?? ''));
-            $agentVal = trim((string)(self::extractValue($row, ['Agent', 'agent']) ?? ''));
+            $agentVal = trim((string)(self::extractValue($row, ['Agent', 'agent', 'namaAgen', 'agent_name', 'Handling', 'penerimalaporan']) ?? ''));
             if (strtolower($agentVal) === 'agent' || strtolower($firstVal) === 'no') continue;
             // 2. Skip baris rata-rata / summary
             if (str_contains(strtolower($firstVal), 'rata') || str_contains(strtolower($firstVal), 'average') || str_contains(strtolower($firstVal), 'total')) continue;
             // 3. Skip baris yang hanya berisi nomor urut (No berisi angka, semua field kunci kosong)
-            $rawAgent = self::extractValue($row, ['Agent', 'Nama Agent', 'Nama Lengkap', 'Nama']);
-            $rawIdcaCheck = self::extractValue($row, ['IDCA', 'ID CA', 'ID_CA', 'idca']);
+            $rawAgent = self::extractValue($row, ['Agent', 'Nama Agent', 'Nama Lengkap', 'Nama', 'namaAgen', 'agent_name', 'Handling', 'penerimalaporan']);
+            $rawIdcaCheck = self::extractValue($row, ['IDCA', 'ID CA', 'ID_CA', 'idca', 'idTiket', 'idtiket', 'Ticket']);
             if (!$rawAgent && !$rawIdcaCheck && is_numeric($firstVal)) continue;
             // ────────────────────────────────────────────────────────────────
 
-            $rawName    = self::extractValue($row, ['Agent', 'Nama Agent', 'Nama Lengkap', 'Nama', 'Agent Name', 'nama_agent', 'agent_name', 'Nama Petugas', 'User', 'Petugas', 'Karyawan', 'Pegawai', 'penerimalaporan', 'penerima_laporan', 'Penerima Laporan', 'Penerima']);
+            $rawName    = self::extractValue($row, ['agent_name', 'Agent', 'Nama Agent', 'Nama Lengkap', 'Nama', 'Agent Name', 'nama_agent', 'namaAgen', 'nama_agen', 'Handling', 'handling', 'Nama Petugas', 'User', 'Petugas', 'Karyawan', 'Pegawai', 'penerimalaporan', 'penerima_laporan', 'Penerima Laporan', 'Penerima']);
             $rawIdca    = self::extractValue($row, ['IDCA', 'ID CA', 'ID_CA', 'idca', 'No CA', 'No. CA', 'Kode CA', 'Assessment ID', 'ID_Assessment']);
             $rawTicket  = self::extractValue($row, ['ID Tiket', 'ID_Tiket', 'No Tiket', 'No. Tiket', 'Ticket ID', 'ticket_id', 'Ticket', 'Tiket', 'idtiket', 'id_tiket']);
             $rawNik     = self::extractValue($row, ['NIK', 'nik', 'employee_code', 'NIK Agent', 'ID Agent', 'NIP', 'idpelanggan', 'sidbaru']);
@@ -383,8 +386,8 @@ class QsfImportService
             $rawHashtag       = self::extractValue($row, ['Hashtag', 'hashtag', 'Tag', '#']);
             $rawEverChanged   = self::extractValue($row, ['Pernah Diubah', 'pernah_diubah', 'Ever Changed', 'Changed']);
             $rawSite          = self::extractValue($row, ['Site', 'site', 'Lokasi', 'SITE', 'namasbu', 'nama_sbu', 'namakp']);
-            $rawCustomer      = self::extractValue($row, ['Pelanggan', 'pelanggan', 'namapelanggan', 'nama_pelanggan', 'Customer', 'Customer Name', 'namapelapor', 'nama_pelapor', 'Nama Pelapor', 'pelapor']);
-            $rawCategory      = self::extractValue($row, ['namakelompok', 'namaKelompok', 'nama_kelompok', 'Kelompok', 'Kategori', 'category', 'Category', 'Jenis', 'Topic', 'Kelompok Gangguan'], null);
+            $rawCustomer      = self::extractValue($row, ['customer_name', 'Pelanggan', 'pelanggan', 'namapelanggan', 'nama_pelanggan', 'Customer', 'Customer Name', 'namapelapor', 'nama_pelapor', 'Nama Pelapor', 'pelapor', 'namaPengguna', 'namapengguna', 'User', 'user', 'Name', 'name']);
+            $rawCategory      = self::extractExplicitCategory($row);
             $rawSubCategory   = self::extractValue($row, ['namakondisi', 'namaKondisi', 'nama_kondisi', 'Nama Kondisi', 'Kondisi', 'kondisi', 'sub_category', 'Type of Complaint', 'typeOfComplaint', 'type_of_complaint', 'Complaint Type', 'Jenis Keluhan', 'Sub Kategori', 'Subkategori', 'Sub Jenis', 'Sub Kategori Gangguan', 'Klasifikasi', 'klasifikasi']);
 
             // Selaraskan kategori baku pada preview agar sama persis dengan import (patokan namaKelompok -> prefix/subkategori)
@@ -405,6 +408,13 @@ class QsfImportService
             } else {
                 $rawCategory = $isCrmRaw ? 'INFORMASI' : 'GANGGUAN';
             }
+            $rawOmniPreview = self::extractValue($row, ['omni_ticket_id', 'omni_id']);
+            $rawHashtagPreview = (string)(self::extractValue($row, ['Hashtag', 'hashtag', 'Tag', '#'], '') ?? '');
+            $stripPrefixPreview = !empty($rawOmniPreview)
+                || str_contains(strtolower((string)$fileName), 'summary')
+                || str_contains(strtolower((string)$fileName), 'omni')
+                || str_contains(strtoupper($rawHashtagPreview), '#OMNI');
+            $rawSubCategory = self::cleanSubCategoryLabel($rawSubCategory, $stripPrefixPreview);
 
             // Channel resolution from namasumber (Retail Ticketing)
             if ($rawSourceLayanan) {
@@ -448,14 +458,14 @@ class QsfImportService
             }
 
             // Duration
-            $transDuration = self::parseDurationToSeconds(self::extractValue($row, ['Durasi Transaksi', 'durasi_transaksi', 'Transaction Duration', 'Durasi', 'AHT']));
+            $transDuration = self::extractTransactionDurationSeconds($row);
             $sampDuration = self::parseDurationToSeconds(self::extractValue($row, ['Durasi Sampling', 'durasi_sampling', 'Sampling Duration', 'Durasi Observasi']));
 
             // Audit Validity
             $isValid = true;
             $errMsg = null;
 
-            if ($isCrmRaw && self::isNoResponseCondition($rawSubCategory)) {
+            if ($isCrmRaw && (self::isNoResponseCondition($rawSubCategory) || self::isNoResponseCondition($rawCategory))) {
                 $isValid = false;
                 $errMsg = 'Kondisi: TIDAK ADA RESPON (Disaring, tidak perlu disampling).';
             } elseif ($isCrmRaw && \App\Services\Sampling\AutoDistributionEngineService::isNonCsoAlarmTicket((string)$rawTicket, (string)$rawSourceCa)) {
@@ -632,8 +642,9 @@ class QsfImportService
 
         $service = self::detectService($channelName ?: $fileName);
         $isAutoChannel = ($channelName === 'Auto' || $channelName === 'AUTO' || empty($channelName) || $channelName === 'ALL' || $channelName === 'Otomatis');
+        $lowerFileImport = strtolower($fileName);
         $importType = $batchOptions['import_type'] ?? (
-            ($isAutoChannel || str_contains(strtolower($fileName), 'listticketing') || str_contains(strtolower($fileName), 'ticketingretail') || (str_contains(strtolower($fileName), 'retail') && !str_contains(strtolower($fileName), 'qsf')))
+            ($isAutoChannel || str_contains($lowerFileImport, 'listticketing') || str_contains($lowerFileImport, 'ticketingretail') || str_contains($lowerFileImport, 'ticket_summary') || str_contains($lowerFileImport, 'tickets_summary') || str_contains($lowerFileImport, 'report-conversation') || str_contains($lowerFileImport, 'ichat') || str_contains($lowerFileImport, 'omni') || (str_contains($lowerFileImport, 'retail') && !str_contains($lowerFileImport, 'qsf')))
                 ? 'CRM_RAW'
                 : 'QSF'
         );
@@ -743,8 +754,8 @@ class QsfImportService
             $refsToFetchFromDb = [];
             if ($isCrmRaw) {
                 foreach ($rows as $preRow) {
-                    $preCat = trim((string)(self::extractValue($preRow, ['namakelompok', 'namaKelompok', 'nama_kelompok', 'Kelompok', 'Kategori', 'category', 'Category', 'Jenis', 'Topic', 'Kelompok Gangguan']) ?? ''));
-                    $preSub = trim((string)(self::extractValue($preRow, ['namakondisi', 'namaKondisi', 'nama_kondisi', 'Nama Kondisi', 'Kondisi', 'kondisi', 'sub_category', 'Sub Kategori', 'Subkategori', 'Sub Jenis', 'Sub Kategori Gangguan', 'Klasifikasi', 'klasifikasi']) ?? ''));
+                    $preCat = trim((string)(self::extractExplicitCategory($preRow) ?? ''));
+                    $preSub = self::cleanSubCategoryLabel(self::extractValue($preRow, ['namakondisi', 'namaKondisi', 'nama_kondisi', 'Nama Kondisi', 'Kondisi', 'kondisi', 'sub_category', 'Sub Kategori', 'Subkategori', 'Sub Jenis', 'Sub Kategori Gangguan', 'Klasifikasi', 'klasifikasi'])) ?? '';
                     $preSubUpper = strtoupper(preg_replace('/\s+/', ' ', $preSub));
                     $preTicket = strtoupper(trim((string)(self::extractValue($preRow, ['ticket_id', 'idtiket', 'id_tiket', 'ID Tiket', 'ID_Tiket', 'Ticket']) ?? '')));
                     $preIcrmRef = strtoupper(trim((string)(self::extractValue($preRow, ['icrm_ticket_id', 'icrm_ticket', 'idTiketCrm', 'id_tiket_crm', 'ID Tiket CRM', 'No Tiket CRM', 'Ref iCRM', 'ref_icrm']) ?? '')));
@@ -797,19 +808,19 @@ class QsfImportService
 
                 // ── Skip baris tidak valid dari format QSF Excel ─────────────────
                 $firstVal = trim((string)(reset($row) ?? ''));
-                $agentVal = trim((string)(self::extractValue($row, ['Agent', 'agent', 'agent_name', 'Handling', 'handling', 'penerimalaporan']) ?? ''));
+                $agentVal = trim((string)(self::extractValue($row, ['Agent', 'agent', 'agent_name', 'namaAgen', 'nama_agen', 'Handling', 'handling', 'penerimalaporan']) ?? ''));
                 if (strtolower($agentVal) === 'agent' || strtolower($firstVal) === 'no') continue;
                 if (str_contains(strtolower($firstVal), 'rata') || str_contains(strtolower($firstVal), 'average') || str_contains(strtolower($firstVal), 'total')) continue;
                 
                 // Hanya periksa summary rows pada berkas QSF evaluasi (jangan skip pada raw CRM/Omni)
                 if (!$isCrmRaw) {
-                    $rawAgentChk = self::extractValue($row, ['Agent', 'Nama Agent', 'Nama Lengkap', 'Nama', 'agent_name', 'Handling', 'handling', 'penerimalaporan']);
+                    $rawAgentChk = self::extractValue($row, ['Agent', 'Nama Agent', 'Nama Lengkap', 'Nama', 'agent_name', 'namaAgen', 'Handling', 'handling', 'penerimalaporan']);
                     $rawIdcaChk  = self::extractValue($row, ['IDCA', 'ID CA', 'ID_CA', 'idca', 'ticket_id', 'ticket', 'source_ca']);
                     if (!$rawAgentChk && !$rawIdcaChk && is_numeric($firstVal)) continue;
                 }
                 // ────────────────────────────────────────────────────────────────
 
-                $rawName    = self::extractValue($row, ['agent_name', 'Agent', 'Nama Agent', 'Nama Lengkap', 'Nama', 'Agent Name', 'nama_agent', 'Handling', 'handling', 'raw_handling', 'Nama Petugas', 'User', 'Petugas', 'Karyawan', 'Pegawai', 'penerimalaporan', 'penerima_laporan', 'Penerima Laporan', 'Penerima']);
+                $rawName    = self::extractValue($row, ['agent_name', 'Agent', 'Nama Agent', 'Nama Lengkap', 'Nama', 'Agent Name', 'nama_agent', 'namaAgen', 'namaagen', 'Handling', 'handling', 'raw_handling', 'Nama Petugas', 'User', 'Petugas', 'Karyawan', 'Pegawai', 'penerimalaporan', 'penerima_laporan', 'Penerima Laporan', 'Penerima']);
                 $rawIdca    = self::extractValue($row, ['idca', 'IDCA', 'ID CA', 'ID_CA', 'No CA', 'No. CA', 'Kode CA', 'Assessment ID', 'ID_Assessment']);
                 $rawTicket  = self::extractValue($row, ['ticket_id', 'Ticket', 'ticket', 'Ticket ID', 'ID Tiket', 'ID_Tiket', 'No Tiket', 'No. Tiket', 'Tiket', 'idtiket', 'id_tiket', 'idTiketCrm', 'id_tiket_crm', 'ID Tiket CRM']);
 
@@ -824,14 +835,14 @@ class QsfImportService
                 $rawHashtag       = self::extractValue($row, ['hashtag', 'Hashtag', 'Tag', '#', 'Tags', 'tags']);
                 $rawEverChanged   = self::extractValue($row, ['Pernah Diubah', 'pernah_diubah', 'Ever Changed', 'Changed']);
                 $rawSiteCode      = self::extractValue($row, ['site_code', 'Site', 'site', 'Lokasi', 'SITE', 'namasbu', 'nama_sbu', 'namakp']);
-                $rawCustomer      = self::extractValue($row, ['customer_name', 'Pelanggan', 'pelanggan', 'namapelanggan', 'nama_pelanggan', 'Customer', 'Customer Name', 'namapelapor', 'nama_pelapor', 'Nama Pelapor', 'pelapor', 'User', 'user', 'Name', 'name']);
+                $rawCustomer      = self::extractValue($row, ['customer_name', 'Pelanggan', 'pelanggan', 'namapelanggan', 'nama_pelanggan', 'Customer', 'Customer Name', 'namapelapor', 'nama_pelapor', 'Nama Pelapor', 'pelapor', 'namaPengguna', 'namapengguna', 'User', 'user', 'Name', 'name']);
                 $rawPhone         = self::extractValue($row, ['customer_phone', 'Phone', 'phone', 'telppelanggan', 'telepon', 'Telepon', 'No Telepon', 'no_telepon', 'No. Telepon', 'No HP', 'no_hp', 'noTelp']);
                 $rawIdpel         = self::extractValue($row, ['idPelanggan', 'idpelanggan', 'id_pelanggan', 'ID Pelanggan', 'idpel', 'id_pel', 'no_pelanggan', 'noPelanggan', 'customer_idpel', 'id_pengguna', 'idPengguna']);
                 $rawCustType      = self::extractValue($row, ['customer_type']);
                 $rawIcrmRef       = self::extractValue($row, ['icrm_ticket_id', 'icrm_id', 'id_tiket_crm', 'idTiketCrm']);
                 $rawIchatRef      = self::extractValue($row, ['ichat_ticket_id', 'ichat_id']);
                 $rawOmniRef       = self::extractValue($row, ['omni_ticket_id', 'omni_id']);
-                $rawCategory      = self::extractValue($row, ['namakelompok', 'namaKelompok', 'nama_kelompok', 'Kelompok', 'Kategori', 'category', 'Category', 'Jenis', 'Topic', 'Kelompok Gangguan'], null);
+                $rawCategory      = self::extractExplicitCategory($row);
                 $rawSubCategory   = self::extractValue($row, ['namakondisi', 'namaKondisi', 'nama_kondisi', 'Nama Kondisi', 'Kondisi', 'kondisi', 'sub_category', 'Type of Complaint', 'typeOfComplaint', 'type_of_complaint', 'Complaint Type', 'Jenis Keluhan', 'Sub Kategori', 'Subkategori', 'Sub Jenis', 'Sub Kategori Gangguan', 'Klasifikasi', 'klasifikasi']);
                 $rawSummary       = self::extractValue($row, ['summary', 'Ket Summary', 'issue_description', 'isiLaporan', 'isilaporan', 'isi_laporan', 'keluhan', 'keterangan', 'Kesimpulan', 'Catatan', 'notes', 'Note', 'note', 'Subject', 'subject']);
 
@@ -916,7 +927,7 @@ class QsfImportService
                     $rowService = $serviceCache[$normLayanan];
                 }
 
-                if ($isCrmRaw && self::isNoResponseCondition($rawSubCategory)) {
+                if ($isCrmRaw && (self::isNoResponseCondition($rawSubCategory) || self::isNoResponseCondition($rawCategory))) {
                     $failedRows++;
                     continue;
                 }
@@ -1147,7 +1158,7 @@ class QsfImportService
                 }
 
                 // Find or create Category & Sub Category (Cached)
-                $catName = $rawCategory ?: self::extractValue($row, ['namakelompok', 'namaKelompok', 'nama_kelompok', 'Kelompok', 'Kategori', 'category', 'Category', 'Jenis', 'Topic', 'Kelompok Gangguan'], ($isCrmRaw ? 'INFORMASI' : 'GANGGUAN'));
+                $catName = $rawCategory ?: self::extractExplicitCategory($row) ?: ($isCrmRaw ? 'INFORMASI' : 'GANGGUAN');
                 $trimCat = mb_substr(trim((string)$catName), 0, 95);
                 if ($trimCat === '') $trimCat = 'GANGGUAN';
                 if (!isset($categoryCache[$trimCat])) {
@@ -1160,13 +1171,16 @@ class QsfImportService
 
                 $subCatId = null;
                 $rawSubCat = $rawSubCategory ?: self::extractValue($row, ['namakondisi', 'namaKondisi', 'nama_kondisi', 'Kondisi', 'Sub Kategori', 'sub_category', 'Subkategori', 'Sub Jenis', 'Sub Kategori Gangguan', 'Klasifikasi', 'klasifikasi']);
-                if ($rawSubCat) {
-                    $trimSubCat = trim((string)$rawSubCat);
-                    // Sanitasi: bersihkan newline dan rapikan spasi berlebih, potong maksimal 100 karakter
-                    if (mb_strlen($trimSubCat) > 100 || str_contains($trimSubCat, "\n") || str_contains($trimSubCat, "\r")) {
-                        $trimSubCat = mb_substr(preg_replace('/[\r\n\t]+/', ' ', $trimSubCat), 0, 100);
-                    }
-                    $trimSubCat = mb_substr(trim($trimSubCat), 0, 140);
+                $rawSourceFileRow = (string)(self::extractValue($row, ['source_file']) ?? $fileName);
+                $isOmniRowContext = !empty($rawOmniRef)
+                    || str_contains(strtolower($rawSourceFileRow), 'summary')
+                    || str_contains(strtolower($rawSourceFileRow), 'omni')
+                    || str_contains(strtoupper((string)$rawHashtag), '#OMNI');
+                if ($rawSubCat === null && $isOmniRowContext) {
+                    $rawSubCat = self::extractValue($row, ['Category', 'category']);
+                }
+                $trimSubCat = self::cleanSubCategoryLabel($rawSubCat, $isOmniRowContext);
+                if ($trimSubCat !== null) {
                     if ($trimSubCat !== '') {
                         $subKey = $category->id . '_' . $trimSubCat;
                         if (!isset($subCatCache[$subKey])) {
@@ -1259,7 +1273,7 @@ class QsfImportService
                     $cleanFcr = ($cleanCa >= 85) ? 'YA' : 'TIDAK';
                 }
 
-                $transDuration = self::parseDurationToSeconds(self::extractValue($row, ['transaction_duration_seconds', 'Durasi Transaksi', 'durasi_transaksi', 'Transaction Duration', 'handlingTime', 'handlingtime', 'duration', 'Duration', 'Durasi', 'durasi', 'AHT']));
+                $transDuration = self::extractTransactionDurationSeconds($row);
                 $sampDuration = self::parseDurationToSeconds(self::extractValue($row, ['sampling_duration_seconds', 'Durasi Sampling', 'durasi_sampling', 'Sampling Duration', 'Durasi Observasi']));
 
                 // Ekstrak ID referensi terstruktur & identifikasi pelanggan yang konsisten
@@ -1468,12 +1482,12 @@ class QsfImportService
                           ->orWhereNotNull('transaction_at');
                     })
                     ->selectRaw("
-                        LEFT(COALESCE(measurement_at, transaction_at), 7) as period,
+                        SUBSTR(COALESCE(measurement_at, transaction_at), 1, 7) as period,
                         COUNT(id) as total_calls,
                         ROUND(AVG(score_ca), 1) as avg_ca,
                         ROUND(SUM(CASE WHEN UPPER(fcr) = 'YA' THEN 100 ELSE 0 END) / NULLIF(SUM(CASE WHEN UPPER(fcr) IN ('YA', 'TIDAK') THEN 1 ELSE 0 END), 0), 1) as avg_fcr
                     ")
-                    ->groupBy(DB::raw("LEFT(COALESCE(measurement_at, transaction_at), 7)"))
+                    ->groupBy(DB::raw("SUBSTR(COALESCE(measurement_at, transaction_at), 1, 7)"))
                     ->get();
 
                 $monthNamesMap = [
@@ -1554,6 +1568,81 @@ class QsfImportService
     public static function syncAllAgentsFromNaker(): int
     {
         return \App\Services\Sampling\NakerVerificationService::syncAllAgentsFromNaker();
+    }
+
+    /**
+     * Ekstrak kategori eksplisit (mendukung kolom `keluhan` dari report-conversation iChat tanpa tertukar dengan kolom teks bebas)
+     */
+    private static function extractExplicitCategory(array $row): ?string
+    {
+        $primary = self::extractValue($row, [
+            'namakelompok', 'namaKelompok', 'nama_kelompok', 'Kelompok',
+            'Kategori', 'category', 'Category', 'Jenis', 'Topic', 'Kelompok Gangguan',
+        ], null);
+        if ($primary !== null && trim((string)$primary) !== '') {
+            return trim((string)$primary);
+        }
+
+        $keluhanVal = self::extractValue($row, ['keluhan', 'Keluhan'], null);
+        if ($keluhanVal !== null && trim((string)$keluhanVal) !== '') {
+            $u = strtoupper(trim((string)$keluhanVal));
+            $isCanonicalKeluhan = in_array($u, ['INFORMASI', 'GANGGUAN', 'KELUHAN', 'PERMOHONAN', 'INFO', 'GGN', 'KLH'], true);
+            $hasIchatCols = self::extractValue($row, ['namakondisi', 'namaKondisi', 'nama_kondisi']) !== null
+                && self::extractValue($row, ['idTiketCrm', 'id_tiket_crm', 'idTiket', 'handlingTime']) !== null;
+            if ($isCanonicalKeluhan || $hasIchatCols) {
+                return trim((string)$keluhanVal);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Bersihkan label sub-kategori (rapikan newline/spasi ganda, normalisasi LAIN LAIN, dan opsional hapus prefix Omni)
+     */
+    private static function cleanSubCategoryLabel(?string $rawSubCat, bool $stripCategoryPrefix = false): ?string
+    {
+        if ($rawSubCat === null) {
+            return null;
+        }
+        $cleaned = trim((string)$rawSubCat);
+        if ($cleaned === '') {
+            return null;
+        }
+        $cleaned = preg_replace('/[\r\n\t]+/', ' ', $cleaned);
+        $cleaned = preg_replace('/\s+/', ' ', (string)$cleaned);
+        if ($stripCategoryPrefix && preg_match('/^(INFORMASI|KELUHAN|GANGGUAN|PERMOHONAN)\s*[-:]\s*(.+)$/i', $cleaned, $m)) {
+            $cleaned = trim($m[2]);
+        }
+        if (preg_match('/^LAIN[\s\-_]+LAIN$/i', $cleaned)) {
+            $cleaned = 'LAIN-LAIN';
+        }
+        $cleaned = mb_substr(trim($cleaned), 0, 140);
+        return $cleaned !== '' ? $cleaned : null;
+    }
+
+    /**
+     * Ekstrak durasi transaksi dalam detik (termasuk Handling/Resolution Time Omni dan durasiLaporanMenit iCRM)
+     */
+    private static function extractTransactionDurationSeconds(array $row): ?int
+    {
+        $dur = self::parseDurationToSeconds(self::extractValue($row, [
+            'transaction_duration_seconds', 'Durasi Transaksi', 'durasi_transaksi', 'Transaction Duration',
+            'Handling/Resolution Time', 'handling/resolution time', 'Handling / Resolution Time',
+            'Resolution Time', 'Handling Time', 'handlingTime', 'handlingtime',
+            'duration', 'Duration', 'Durasi', 'durasi', 'AHT',
+        ]));
+        if ($dur !== null) {
+            return $dur;
+        }
+        $rawDurMenit = self::extractValue($row, ['durasiLaporanMenit', 'durasilaporanmenit', 'durasi_laporan_menit']);
+        if ($rawDurMenit !== null && $rawDurMenit !== '' && $rawDurMenit !== '-') {
+            $normMenit = str_replace(',', '.', trim((string)$rawDurMenit));
+            if (is_numeric($normMenit) && (float)$normMenit >= 0) {
+                return (int)round(((float)$normMenit) * 60);
+            }
+        }
+        return null;
     }
 
     /**

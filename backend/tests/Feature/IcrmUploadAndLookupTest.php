@@ -110,6 +110,7 @@ class IcrmUploadAndLookupTest extends TestCase
             $table->foreignId('site_id')->nullable();
             $table->string('period_month')->nullable();
             $table->boolean('is_active')->default(true);
+            $table->boolean('status')->default(true);
             $table->timestamps();
         });
 
@@ -298,6 +299,27 @@ class IcrmUploadAndLookupTest extends TestCase
             $table->timestamps();
         });
 
+        Schema::create('sampling_target_cso', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('sampling_target_id');
+            $table->foreignId('agent_id');
+            $table->unsignedInteger('target_sampling')->default(2);
+            $table->unsignedInteger('actual_sampling')->default(0);
+            $table->timestamps();
+        });
+
+        Schema::create('evaluator_samplings', function (Blueprint $table) {
+            $table->id();
+            $table->string('evaluator_name');
+            $table->string('type')->default('QA');
+            $table->integer('quota')->default(197);
+            $table->integer('actual')->default(0);
+            $table->decimal('avg_score', 5, 2)->default(90.00);
+            $table->string('status')->default('Aktif');
+            $table->string('period_month')->default('2026-12');
+            $table->timestamps();
+        });
+
         Schema::create('sampling_qa_attendances', function (Blueprint $table) {
             $table->id();
             $table->foreignId('sampling_period_id');
@@ -367,7 +389,42 @@ class IcrmUploadAndLookupTest extends TestCase
             $table->text('message')->nullable();
             $table->string('type')->nullable();
             $table->string('action_url')->nullable();
+            $table->string('target_role')->nullable();
+            $table->foreignId('target_user_id')->nullable();
+            $table->text('data')->nullable();
             $table->boolean('is_read')->default(false);
+            $table->timestamps();
+        });
+
+        Schema::create('bad_rating_tickets', function (Blueprint $table) {
+            $table->id();
+            $table->string('ticket_id', 100)->index();
+            $table->string('no_transaksi', 100)->nullable()->index();
+            $table->string('source_channel', 50)->index();
+            $table->string('customer_name', 150)->nullable();
+            $table->string('customer_phone', 50)->nullable();
+            $table->string('agent_name', 150)->nullable()->index();
+            $table->tinyInteger('csat_rating')->nullable();
+            $table->text('bad_rating_reason')->nullable();
+            $table->datetime('transaction_date')->nullable();
+            $table->foreignId('sampling_assignment_id')->nullable();
+            $table->boolean('is_matched_sampling')->default(false)->index();
+            $table->string('matched_qa_name', 150)->nullable()->index();
+            $table->string('file_name', 255)->nullable();
+            $table->string('period_month', 20)->nullable()->index();
+            $table->timestamps();
+        });
+
+        Schema::create('monthly_trends', function (Blueprint $table) {
+            $table->id();
+            $table->string('month_name');
+            $table->integer('month_num');
+            $table->integer('year')->default(2026);
+            $table->decimal('ca_score', 5, 2)->default(0);
+            $table->decimal('fcr_score', 5, 2)->default(0);
+            $table->decimal('target_ca', 5, 2)->default(85.00);
+            $table->decimal('target_fcr', 5, 2)->default(100.00);
+            $table->integer('total_calls')->default(0);
             $table->timestamps();
         });
     }
@@ -572,5 +629,331 @@ class IcrmUploadAndLookupTest extends TestCase
         $qaRow = $report['qa_matrix'][0];
         $this->assertSame(1, $qaRow['sub_categories']['INFO_PEMASANGAN']['actual_total']);
         $this->assertSame(0, $qaRow['sub_categories']['KEL_PEMASANGAN']['actual_total']);
+    }
+
+    public function test_ichat_keluhan_nama_kondisi_and_omni_split_and_bad_rating_sync(): void
+    {
+        Site::firstOrCreate(['code' => 'SMG'], ['name' => 'SEMARANG', 'status' => true]);
+        $digilive = Service::firstOrCreate(['code' => 'DIGILIVE'], ['name' => 'Digilive', 'status' => true]);
+        $socmed = Service::firstOrCreate(['code' => 'SOCMED'], ['name' => 'Socmed', 'status' => true]);
+
+        $svc = new QsfImportService();
+
+        // 1. iChat report-conversation format: explicit keluhan=INFORMASI + namaKondisi=ONT OFFLINE must be preserved,
+        // and TIDAK ADA RESPON must be filtered out.
+        $ichatRes = $svc->import([
+            [
+                'idTiket' => '306779',
+                'ichat_ticket_id' => '306779',
+                'icrm_ticket_id' => 'RPHKJYFA',
+                'keluhan' => 'INFORMASI',
+                'namaKondisi' => 'ONT OFFLINE',
+                'namaAgen' => 'Smg Ayu Anggi Pratiwi',
+                'namaPengguna' => 'BUDI SANTOSO',
+                'idPengguna' => '231100012345',
+                'handlingTime' => '00:08:30',
+                'tanggalSelesai' => '2026-12-09 14:20:00',
+                'hashtag' => '#ICHAT:306779 #ICRM:RPHKJYFA #PELANGGAN:231100012345',
+                'channel' => 'Digilive',
+            ],
+            [
+                'idTiket' => '306780',
+                'ichat_ticket_id' => '306780',
+                'icrm_ticket_id' => 'RPHKZZZ1',
+                'keluhan' => 'GANGGUAN',
+                'namaKondisi' => 'TIDAK ADA RESPON',
+                'namaAgen' => 'Smg Ayu Anggi Pratiwi',
+                'namaPengguna' => 'NO RESPON USER',
+                'handlingTime' => '00:02:00',
+                'tanggalSelesai' => '2026-12-09 14:25:00',
+                'channel' => 'Digilive',
+            ],
+        ], 'Auto', 'report-conversation-2026-12-10.xlsx', 'upsert', null, [
+            'import_type' => 'CRM_RAW',
+            'is_first_batch' => true,
+            'is_last_batch' => false,
+        ]);
+
+        $this->assertTrue($ichatRes['success']);
+        $this->assertSame(1, $ichatRes['batch_success_rows']);
+        $this->assertSame(1, $ichatRes['batch_failed_rows']);
+
+        $ichatCa = CaAssessment::with(['category', 'subCategory'])->where('ticket_id', '306779')->first();
+        $this->assertNotNull($ichatCa);
+        $this->assertSame('INFORMASI', $ichatCa->category->name);
+        $this->assertSame('ONT OFFLINE', $ichatCa->subCategory->name);
+        $this->assertSame(510, (int)$ichatCa->transaction_duration_seconds);
+        $this->assertNull(CaAssessment::where('ticket_id', '306780')->first());
+
+        // 2. Omni Tickets_Summary format: Category "GANGGUAN - INTERNET  DOWN / NO INTERNET" + Handling/Resolution Time "00:12:07"
+        $omniRes = $svc->import([
+            [
+                'Ticket' => 'TN6253520',
+                'omni_ticket_id' => 'TN6253520',
+                'Channel' => 'Instagram Direct Message',
+                'Category' => 'GANGGUAN - INTERNET  DOWN / NO INTERNET',
+                'sub_category' => 'GANGGUAN - INTERNET  DOWN / NO INTERNET',
+                'Handling' => 'SMG IMAM OETOMO',
+                'Handling/Resolution Time' => '00:12:07',
+                'Name' => 'Sabihin /121100286578',
+                'Date' => '2026-12-09 15:10:00',
+                'hashtag' => '#OMNI:TN6253520 #PELANGGAN:121100286578',
+            ],
+            [
+                'Ticket' => 'TN6253521',
+                'omni_ticket_id' => 'TN6253521',
+                'Channel' => 'Instagram Direct Message',
+                'Category' => 'INFORMASI - TIDAK ADA RESPON',
+                'sub_category' => 'INFORMASI - TIDAK ADA RESPON',
+                'Handling' => 'SMG IMAM OETOMO',
+                'Handling/Resolution Time' => '00:01:00',
+                'Date' => '2026-12-09 15:15:00',
+            ],
+        ], 'Auto', 'Tickets_Summary_20261209_20261209.xlsx', 'upsert', null, [
+            'import_type' => 'CRM_RAW',
+            'is_first_batch' => false,
+            'is_last_batch' => true,
+        ]);
+
+        $this->assertTrue($omniRes['success']);
+        $omniCa = CaAssessment::with(['category', 'subCategory'])->where('ticket_id', 'TN6253520')->first();
+        $this->assertNotNull($omniCa);
+        $this->assertSame('GANGGUAN', $omniCa->category->name);
+        $this->assertSame('INTERNET DOWN / NO INTERNET', $omniCa->subCategory->name);
+        $this->assertSame(727, (int)$omniCa->transaction_duration_seconds);
+        $this->assertNull(CaAssessment::where('ticket_id', 'TN6253521')->first());
+
+        // 3. bucketTickets hides placeholder sub-category when underlying CaAssessment has ONT OFFLINE
+        $period = SamplingTargetEngineService::getOrCreatePeriod('2026-12');
+        $ichatAssign = SamplingAssignment::create([
+            'sampling_period_id' => $period->id,
+            'ticket_id' => '306779',
+            'icrm_ticket_id' => 'RPHKJYFA',
+            'ichat_ticket_id' => '306779',
+            'assessment_id' => $ichatCa->id,
+            'agent_id' => $ichatCa->agent_id ?: 1,
+            'service_id' => $digilive->id,
+            'channel' => 'Digilive',
+            'category_name' => 'INFORMASI',
+            'sub_category_name' => 'MyIcon+ LiveChat',
+            'evaluator_name' => 'AULIA AYU FERNANDA',
+            'status' => 'ASSIGNED',
+            'assigned_at' => now(),
+        ]);
+
+        $omniAssign = SamplingAssignment::create([
+            'sampling_period_id' => $period->id,
+            'ticket_id' => 'TN6253520',
+            'omni_ticket_id' => 'TN6253520',
+            'assessment_id' => $omniCa->id,
+            'agent_id' => $omniCa->agent_id ?: 1,
+            'service_id' => $socmed->id,
+            'channel' => 'Socmed',
+            'category_name' => 'GANGGUAN',
+            'sub_category_name' => 'INTERNET DOWN / NO INTERNET',
+            'evaluator_name' => 'AULIA AYU FERNANDA',
+            'status' => 'ASSIGNED',
+            'assigned_at' => now(),
+        ]);
+
+        $ctrl = app(SamplingDistributionController::class);
+        $bucket = json_decode($ctrl->bucketTickets(new Request(['period' => '2026-12', 'search' => '306779']))->getContent(), true);
+        $this->assertCount(1, $bucket['data']);
+        $this->assertSame('ONT OFFLINE', $bucket['data'][0]['sub_category_name']);
+
+        // 4. syncBadRatingElimination accurately stores report-satisfaction as iChat & User_Satisfaction_Report_Table as Omni
+        $syncRes = json_decode($ctrl->syncBadRatingElimination(new Request([
+            'period' => '2026-12',
+            'file_name_ichat' => 'report-satisfaction-2026-12-10.xlsx',
+            'file_name_omni' => 'User_Satisfaction_Report_Table_20261209_20261209.xlsx',
+            'ichat_bad_ratings' => [
+                [
+                    'idRating' => '999001',
+                    'ID Chat' => '306779',
+                    'ID Tiket CRM' => 'RPHKJYFA',
+                    'keluhan' => 'INFORMASI',
+                    'namaKondisi' => 'ONT OFFLINE',
+                    'namaAgen' => 'Smg Ayu Anggi Pratiwi',
+                    'Rating' => '1',
+                    'comment' => 'Masih putus nyambung',
+                ],
+            ],
+            'omni_bad_ratings' => [
+                [
+                    'Ticket Number' => 'TN6253520',
+                    'Rating' => '2',
+                    'User' => 'Sabihin',
+                    'Agent' => 'SMG IMAM OETOMO',
+                    'Channel' => 'Instagram Direct Message',
+                    'Advice' => 'Respon lambat',
+                ],
+            ],
+        ]))->getContent(), true);
+
+        $this->assertTrue($syncRes['success']);
+        $this->assertSame(1, $syncRes['summary']['total_ichat']);
+        $this->assertSame(1, $syncRes['summary']['total_omni']);
+        $this->assertSame(2, $syncRes['summary']['matched_sampling_count']);
+
+        $ichatAssign->refresh();
+        $omniAssign->refresh();
+        $this->assertTrue((bool)$ichatAssign->is_bad_rating);
+        $this->assertSame('Masih putus nyambung', $ichatAssign->bad_rating_reason);
+        $this->assertTrue((bool)$omniAssign->is_bad_rating);
+        $this->assertSame('Respon lambat', $omniAssign->bad_rating_reason);
+
+        $this->assertDatabaseHas('bad_rating_tickets', [
+            'ticket_id' => '306779',
+            'source_channel' => 'iChat',
+            'is_matched_sampling' => 1,
+        ]);
+        $this->assertDatabaseHas('bad_rating_tickets', [
+            'ticket_id' => 'TN6253520',
+            'source_channel' => 'Omni',
+            'is_matched_sampling' => 1,
+        ]);
+    }
+
+    public function test_daily_distribution_supports_non_sequential_site_and_service_ids_and_clean_back_office_names(): void
+    {
+        // Create JKT first (id=1), placeholder (id=2), then SMG (id=3) to mirror shifted auto-increment IDs
+        Site::create(['code' => 'JKT', 'name' => 'JAKARTA & BANTEN', 'status' => true]);
+        Site::create(['code' => 'OTHER', 'name' => 'OTHER REGION', 'status' => true]);
+        $smg = Site::create(['code' => 'SMG', 'name' => 'SEMARANG', 'status' => true]);
+        $this->assertSame(3, (int)$smg->id);
+
+        // Shift service IDs beyond legacy 1..7 range
+        for ($i = 1; $i <= 6; $i++) {
+            Service::create(['code' => "LEGACY_{$i}", 'name' => "Legacy {$i}", 'status' => false]);
+        }
+        $inbound = Service::create(['code' => 'INBOUND', 'name' => 'Inbound', 'status' => true]);
+        $digilive = Service::create(['code' => 'DIGILIVE', 'name' => 'Digilive', 'status' => true]);
+        $backOffice = Service::create(['code' => 'BACK_OFFICE', 'name' => 'Back Office', 'status' => true]);
+        $this->assertGreaterThan(7, (int)$backOffice->id);
+
+        \App\Models\User::create([
+            'name' => 'QA NONSEQ',
+            'username' => 'qa_nonseq',
+            'email' => 'qa_nonseq@digiqa.id',
+            'role' => 'quality_assurance',
+            'status' => 'active',
+        ]);
+
+        $catInfo = \App\Models\Category::firstOrCreate(['service_id' => $inbound->id, 'name' => 'INFORMASI'], ['code' => 'INF', 'status' => true]);
+        $catGangguan = \App\Models\Category::firstOrCreate(['service_id' => $digilive->id, 'name' => 'GANGGUAN'], ['code' => 'GGN', 'status' => true]);
+        $catKeluhan = \App\Models\Category::firstOrCreate(['service_id' => $backOffice->id, 'name' => 'KELUHAN'], ['code' => 'KLH', 'status' => true]);
+
+        $empInb = \App\Models\Employee::create(['name' => 'ARIFAH FAJRIN', 'sip_id' => 'arifah.fajrin', 'status' => true]);
+        $empIchat = \App\Models\Employee::create(['name' => 'NOVAN AKBAR FERIANTYO', 'sip_id' => 'novan.akbar', 'status' => true]);
+        $empBo = \App\Models\Employee::create(['name' => 'ENDAH TRI UTAMI SETIANINGSIH', 'sip_id' => 'endah.tri', 'status' => true]);
+
+        \App\Models\EmployeeAssignment::create([
+            'employee_id' => $empInb->id,
+            'service_id' => $inbound->id,
+            'sub_service' => 'CSO INBOUND',
+            'site_id' => $smg->id,
+            'status' => true,
+        ]);
+        \App\Models\EmployeeAssignment::create([
+            'employee_id' => $empIchat->id,
+            'service_id' => $digilive->id,
+            'sub_service' => 'CSO DIGILIVE CHAT - MY ICON',
+            'site_id' => $smg->id,
+            'status' => true,
+        ]);
+        \App\Models\EmployeeAssignment::create([
+            'employee_id' => $empBo->id,
+            'service_id' => $backOffice->id,
+            'sub_service' => 'CSO BACK OFFICE',
+            'site_id' => $smg->id,
+            'status' => true,
+        ]);
+
+        \App\Services\Sampling\NakerVerificationService::syncAllAgentsFromNaker();
+
+        $boCandidate = CaAssessment::create([
+            'idca' => 'CA-RPHKH4PZ',
+            'ticket_id' => 'RPHKH4PZ',
+            'icrm_ticket_id' => 'RPHKH4PZ',
+            'agent_name' => 'ENDAH TRI UTAMI SETIANINGSIH',
+            'employee_id' => $empBo->id,
+            'site_id' => $smg->id,
+            'service_id' => $backOffice->id,
+            'category_id' => $catKeluhan->id,
+            'source' => 'CRM_RAW',
+            'source_layanan' => 'Back Office',
+            'source_ca' => 'RPHKH4PZ',
+            'source_file' => 'ListTicketingRetail.xls',
+            'cso_classification' => 'VERIFIED_NAKER',
+            'is_naker_verified' => true,
+            'summary' => 'Penanganan eskalasi keluhan pelanggan.',
+            'transaction_at' => '2026-12-09 10:00:00',
+            'measurement_at' => '2026-12-09 10:00:00',
+        ]);
+
+        CaAssessment::create([
+            'idca' => 'CA-282334',
+            'ticket_id' => '282334',
+            'icrm_ticket_id' => 'A3438748',
+            'ichat_ticket_id' => '282334',
+            'agent_name' => 'NOVAN AKBAR FERIANTYO',
+            'employee_id' => $empIchat->id,
+            'site_id' => $smg->id,
+            'service_id' => $digilive->id,
+            'category_id' => $catGangguan->id,
+            'source' => 'CRM_RAW',
+            'source_layanan' => 'Digilive',
+            'source_ca' => '282334',
+            'hashtag' => '#ICHAT:282334 #ICRM:A3438748 #PELANGGAN:111000222333',
+            'source_file' => 'report-conversation-2026-12-10.xlsx',
+            'cso_classification' => 'VERIFIED_NAKER',
+            'is_naker_verified' => true,
+            'summary' => 'Ref iCRM: A3438748 • LINK LOSS • [ALARM] ONT 48575443250ACFA8 : ONT TERDETEKSI OFFLINE.',
+            'transaction_at' => '2026-12-09 11:00:00',
+            'measurement_at' => '2026-12-09 11:00:00',
+        ]);
+
+        CaAssessment::create([
+            'idca' => 'CA-RPHINB01',
+            'ticket_id' => 'RPHINB01',
+            'icrm_ticket_id' => 'RPHINB01',
+            'agent_name' => 'ARIFAH FAJRIN',
+            'employee_id' => $empInb->id,
+            'site_id' => $smg->id,
+            'service_id' => $inbound->id,
+            'category_id' => $catInfo->id,
+            'source' => 'CRM_RAW',
+            'source_layanan' => 'Inbound',
+            'source_ca' => 'RPHINB01',
+            'source_file' => 'ListTicketingRetail.xls',
+            'cso_classification' => 'VERIFIED_NAKER',
+            'is_naker_verified' => true,
+            'summary' => 'Informasi tagihan pelanggan.',
+            'transaction_at' => '2026-12-09 12:00:00',
+            'measurement_at' => '2026-12-09 12:00:00',
+        ]);
+
+        $this->assertTrue(\App\Services\Sampling\AutoDistributionEngineService::isValidHumanAgentTicket($boCandidate));
+
+        $result = \App\Services\Sampling\AutoDistributionEngineService::runDailyDistribution(
+            '2026-12',
+            '2026-12-10',
+            ['QA NONSEQ'],
+            false,
+            ['INFORMASI' => 1, 'GANGGUAN' => 1, 'KELUHAN' => 1, 'PERMOHONAN' => 0],
+            ['INBOUND' => 1, 'MYICON' => 1, 'BACK OFFICE' => 1]
+        );
+
+        $this->assertSame(3, $result['total_inserted']);
+        $this->assertDatabaseHas('sampling_assignments', [
+            'ticket_id' => 'RPHKH4PZ',
+            'service_id' => $backOffice->id,
+            'site_id' => $smg->id,
+        ]);
+        $this->assertDatabaseHas('sampling_assignments', [
+            'ticket_id' => '282334',
+            'service_id' => $digilive->id,
+            'site_id' => $smg->id,
+        ]);
     }
 }

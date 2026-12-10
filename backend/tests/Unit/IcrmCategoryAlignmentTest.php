@@ -124,4 +124,14 @@ class IcrmCategoryAlignmentTest extends TestCase
         $this->assertSame('PELANGGAN', $baku['customer_type']);
         $this->assertSame('141300079974', $baku['customer_idpel']);
     }
+
+    public function test_cso_o2_prefix_is_stripped_cleanly_in_identity_keys_and_site_detection(): void
+    {
+        $keys = AutoDistributionEngineService::getCsoIdentityKeys(null, 'CSO.O2 IQBAL THORIQ IBRAHIM');
+        $this->assertContains('NAME:IQBALTHORIQIBRAHIM', $keys);
+
+        $siteInfo = \App\Services\Sampling\NakerVerificationService::detectSite('CSO.O2 IQBAL THORIQ IBRAHIM');
+        $this->assertTrue($siteInfo['is_semarang']);
+        $this->assertSame('SMG', $siteInfo['site_code']);
+    }
 }

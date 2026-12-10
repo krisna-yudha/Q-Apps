@@ -179,15 +179,19 @@ class NakerVerificationService
         ];
         $allServices = \App\Models\Service::all();
         $svcMap = $allServices->keyBy(fn($s) => strtoupper(trim((string)$s->name)));
+        $serviceByCode = $allServices->keyBy(fn($s) => strtoupper(trim((string)$s->code)));
+        $serviceIdsByCode = $allServices->mapWithKeys(fn($s) => [strtoupper(trim((string)$s->code)) => (int)$s->id])->all();
+        $smgSiteId = self::getSemarangSiteId();
 
         // Suplementasi dari Master Agent (App\Models\Agent) hanya untuk kanal non-Back Office:
-        // Khusus Site Semarang (kode CSO.02 / site_id = 1). Agen Jakarta (kode CSO.01 / site_id = 2)
-        // secara mutlak TIDAK BOLEH dimuat ke dalam cache NAKER.
-        $masterAgents = \App\Models\Agent::where(function($q) {
-                $q->where('site_id', 1)
-                  ->orWhereNull('site_id');
+        // Khusus Site Semarang. Agen Jakarta / non-Semarang secara mutlak TIDAK BOLEH dimuat ke dalam cache NAKER.
+        $masterAgents = \App\Models\Agent::where(function($q) use ($smgSiteId) {
+                if ($smgSiteId) {
+                    $q->where('site_id', $smgSiteId)->orWhereNull('site_id');
+                } else {
+                    $q->where('site_id', 1)->orWhereNull('site_id');
+                }
             })
-            ->where('site_id', '!=', 2)
             ->where('name', 'not like', '%KP MALANG%')
             ->where('name', 'not like', '%BOT%')
             ->where('name', 'not like', '%SYSTEM%')
@@ -241,15 +245,24 @@ class NakerVerificationService
                 }
 
                 $chUpper = strtoupper(trim((string)$ag->channel));
-                $svcId = $channelToSvcId[$chUpper] ?? 1;
-                $svcObj = $svcMap->get($chUpper) ?? ($allServices->firstWhere('id', $svcId));
+                $codeKey = match ($chUpper) {
+                    'DIGILIVE' => 'DIGILIVE',
+                    'SOCMED', 'SOSMED' => 'SOCMED',
+                    'EMAIL' => 'EMAIL_INBOUND',
+                    'EMAIL OUTBOUND', 'EMAIL OUTBOND' => 'EMAIL_OUTBOUND',
+                    'OUTBOUND CALL', 'OUTBOUND' => 'OUTBOUND_CALL',
+                    'BACK OFFICE' => 'BACK_OFFICE',
+                    default => 'INBOUND',
+                };
+                $svcObj = $svcMap->get($chUpper) ?? $serviceByCode->get($codeKey) ?? $allServices->first();
+                $svcId = $svcObj?->id ?? ($channelToSvcId[$chUpper] ?? 1);
 
                 $fakeAsn = new EmployeeAssignment();
                 $fakeAsn->employee_id = $fakeEmp->id;
                 $fakeAsn->service_id = $svcId;
                 $fakeAsn->sub_service = $fakeEmp->sub_service;
                 $fakeAsn->status = true;
-                $fakeAsn->site_id = 1;
+                $fakeAsn->site_id = $smgSiteId ?: 1;
                 $fakeAsn->setRelation('service', $svcObj);
 
                 $assignments->put($fakeEmp->id, $fakeAsn);
@@ -257,15 +270,40 @@ class NakerVerificationService
         }
 
         return [
-            'by_name'         => $byName,
-            'by_norm_name'    => $byNormName,
-            'by_sip'          => $bySip,
-            'by_sip_norm'     => $bySipNorm,
-            'by_first_last'   => $byFirstLast,
-            'by_first_second' => $byFirstSecond,
-            'by_id'           => $byId,
-            'assignments'     => $assignments,
+            'by_name'          => $byName,
+            'by_norm_name'     => $byNormName,
+            'by_sip'           => $bySip,
+            'by_sip_norm'      => $bySipNorm,
+            'by_first_last'    => $byFirstLast,
+            'by_first_second'  => $byFirstSecond,
+            'by_id'            => $byId,
+            'assignments'      => $assignments,
+            'services_by_code' => $serviceIdsByCode,
+            'smg_site_id'      => $smgSiteId,
         ];
+    }
+
+    /**
+     * Resolve ID site Semarang (SMG) dari tabel sites secara dinamis
+     */
+    public static function getSemarangSiteId(): ?int
+    {
+        return self::getSiteByCode('SMG', 'SEMARANG')?->id;
+    }
+
+    /**
+     * Periksa apakah site_id termasuk non-Semarang (Jakarta / SBU lain)
+     */
+    public static function isNonSemarangSiteId(?int $siteId): bool
+    {
+        if (!$siteId || $siteId <= 0) {
+            return false;
+        }
+        $smgId = self::getSemarangSiteId();
+        if ($smgId) {
+            return $siteId !== $smgId;
+        }
+        return $siteId === 2;
     }
 
     /**
@@ -275,10 +313,15 @@ class NakerVerificationService
     {
         static $sites = [];
         $code = strtoupper(trim($code));
+        try {
+            $connKey = spl_object_id(\Illuminate\Support\Facades\DB::connection()->getPdo()) . ':' . $code;
+        } catch (\Throwable $e) {
+            $connKey = $code;
+        }
 
-        if (!isset($sites[$code])) {
+        if (!isset($sites[$connKey])) {
             try {
-                $sites[$code] = Site::firstOrCreate(
+                $sites[$connKey] = Site::firstOrCreate(
                     ['code' => $code],
                     ['name' => $name ?? $code, 'status' => true]
                 );
@@ -287,7 +330,7 @@ class NakerVerificationService
             }
         }
 
-        return $sites[$code];
+        return $sites[$connKey];
     }
 
     /**
@@ -298,8 +341,8 @@ class NakerVerificationService
         $raw = strtoupper(trim((string)$rawName));
         $smgSite = self::getSiteByCode('SMG', 'SEMARANG');
 
-        // 1. Cek kode prefix eksplisit: .02, CSO.02, OB.02, KOOPS.02, AS.02, IB.02, BO.02 -> SEMARANG
-        if (preg_match('/(\.0?2\b|\b(CSO|OB|AS|BO|IB|KOOPS|QA|TL)[\s._]*0?2\b)/i', $raw) || str_contains($raw, '.02')) {
+        // 1. Cek kode prefix eksplisit: .02, .O2, CSO.02, CSO.O2, OB.02, KOOPS.02, AS.02, IB.02, BO.02 -> SEMARANG
+        if (preg_match('/(\.[0O]?2\b|\b(CSO|OB|AS|BO|IB|KOOPS|QA|TL)[\s._]*[0O]?2\b)/i', $raw) || str_contains($raw, '.02') || str_contains($raw, '.O2')) {
             return [
                 'site_id'     => $smgSite?->id,
                 'site_code'   => 'SMG',
@@ -583,11 +626,12 @@ class NakerVerificationService
                     }
                 }
 
+                $defaultSmgSiteId = self::getSemarangSiteId() ?: 1;
                 $agentPayload = [
                     'name'               => $emp->name,
                     'nik'                => $emp->sip_id ?: ('AGT-' . str_pad($emp->id, 4, '0', STR_PAD_LEFT)),
                     'channel'            => $channelName,
-                    'site_id'            => $asn->site_id ?: 1,
+                    'site_id'            => $asn->site_id ?: $defaultSmgSiteId,
                     'team_leader_id'     => $tlId,
                     'trainer_id'         => $trnId,
                     'status'             => 'Aktif',
@@ -615,7 +659,7 @@ class NakerVerificationService
                         'agent_id'           => $agent->id,
                         'agent_name'         => $emp->name,
                         'employee_id'        => $emp->id,
-                        'site_id'            => $asn->site_id ?: 1,
+                        'site_id'            => $asn->site_id ?: $defaultSmgSiteId,
                         'is_naker_verified'  => true,
                         'cso_classification' => self::CLASSIFICATION_VERIFIED_NAKER,
                     ]);
