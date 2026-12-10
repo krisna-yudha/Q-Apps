@@ -65,8 +65,14 @@ class SamplingDistributionController extends Controller
         if ($request->has('qa_exceptions')) {
             $options['qa_exceptions'] = (array)$request->input('qa_exceptions', []);
         }
-        if ($request->has('weekly_cso_mode')) {
+        if ($request->has('weekly_cso_mode') && $request->input('weekly_cso_mode') !== null && $request->input('weekly_cso_mode') !== '') {
             $options['weekly_cso_mode'] = (int)$request->input('weekly_cso_mode');
+        }
+        if ($request->has('respect_service_targets') && $request->input('respect_service_targets') !== null) {
+            $options['respect_service_targets'] = (bool)$request->input('respect_service_targets');
+        }
+        if ($request->has('strict_cluster') && $request->input('strict_cluster') !== null) {
+            $options['strict_cluster'] = (bool)$request->input('strict_cluster');
         }
 
         try {
@@ -164,6 +170,23 @@ class SamplingDistributionController extends Controller
                 );
             }
 
+            $policy = is_array($periodModel->cso_sampling_policy) ? $periodModel->cso_sampling_policy : [
+                'target_per_qa' => 197,
+                'mandatory_per_cso' => 1,
+                'optional_max_per_cso' => 2,
+                'forbid_third' => true,
+            ];
+            if ($request->has('strict_sub_category')) {
+                $policy['strict_sub_category'] = (bool)$request->input('strict_sub_category', false);
+            }
+            if ($request->has('respect_service_targets_in_kategori')) {
+                $policy['respect_service_targets_in_kategori'] = (bool)$request->input('respect_service_targets_in_kategori', false);
+            }
+            if ($request->has('strict_cluster')) {
+                $policy['strict_cluster'] = (bool)$request->input('strict_cluster', false);
+            }
+            $periodModel->cso_sampling_policy = $policy;
+
             $periodModel->save();
 
             $activeComp = $cleanedCat ?: ($periodModel->daily_category_composition ?: AutoDistributionEngineService::DAILY_CATEGORY_TARGETS_BAKU);
@@ -175,6 +198,12 @@ class SamplingDistributionController extends Controller
                 'daily_composition' => $activeComp,
                 'daily_service_composition' => $activeSvc,
                 'selected_sub_categories' => AutoDistributionEngineService::normalizeSubCategorySelections($periodModel->selected_sub_categories ?: []),
+                'strict_sub_category' => (bool)($policy['strict_sub_category'] ?? false),
+                'filter_settings' => [
+                    'strict_sub_category' => (bool)($policy['strict_sub_category'] ?? false),
+                    'respect_service_targets_in_kategori' => (bool)($policy['respect_service_targets_in_kategori'] ?? false),
+                    'strict_cluster' => (bool)($policy['strict_cluster'] ?? false),
+                ],
                 'daily_total_per_qa' => $cleanedSvc ? array_sum($cleanedSvc) : array_sum($activeComp),
             ]);
         } catch (\Exception $e) {
@@ -636,7 +665,7 @@ class SamplingDistributionController extends Controller
                     ->whereNotNull('ticket_id')
                     ->where('ticket_id', 'not like', 'CA-%')
                     ->where('ticket_id', 'not like', 'TCK-%')
-                    ->where('ticket_id', 'not like', 'A14%')
+                    ->tap(fn ($q) => AutoDistributionEngineService::applyExcludeNgaossTicketFilter($q, 'ticket_id'))
                     ->first(['ticket_id']);
 
                     if ($match && \App\Services\Sampling\AutoDistributionEngineService::isValidIcrmTicketId($match->ticket_id)) {
@@ -660,6 +689,7 @@ class SamplingDistributionController extends Controller
                         ->whereNotNull('ticket_id')
                         ->where('ticket_id', 'not like', 'CA-%')
                         ->where('ticket_id', 'not like', 'TCK-%')
+                        ->tap(fn ($q) => AutoDistributionEngineService::applyExcludeNgaossTicketFilter($q, 'ticket_id'))
                         ->when($txDate, fn($q) => $q->whereDate('transaction_at', $txDate))
                         ->first(['ticket_id']);
 
@@ -3865,16 +3895,41 @@ class SamplingDistributionController extends Controller
         $syncedOmniCount = 0;
         $syncedIchatCount = 0;
 
+        $smgKnownAgentNames = [];
+        try {
+            $smgSiteId = \App\Models\Site::where('code', 'SMG')->value('id');
+            $empQuery = \App\Models\Employee::query();
+            if ($smgSiteId) {
+                $empQuery->where('site_id', $smgSiteId)->orWhereNull('site_id');
+            }
+            foreach ($empQuery->pluck('name') as $nm) {
+                $cleanedNm = strtoupper(preg_replace('/[^A-Z0-9]/', '', \App\Services\Sampling\NakerVerificationService::cleanCsoName((string)$nm)));
+                if (strlen($cleanedNm) >= 4) $smgKnownAgentNames[$cleanedNm] = true;
+            }
+            $agtQuery = \App\Models\Agent::query();
+            if ($smgSiteId) {
+                $agtQuery->where('site_id', $smgSiteId);
+            }
+            foreach ($agtQuery->pluck('name') as $nm) {
+                $cleanedNm = strtoupper(preg_replace('/[^A-Z0-9]/', '', \App\Services\Sampling\NakerVerificationService::cleanCsoName((string)$nm)));
+                if (strlen($cleanedNm) >= 4) $smgKnownAgentNames[$cleanedNm] = true;
+            }
+        } catch (\Throwable $e) {
+            // Optional fallback lookup; regex check remains active
+        }
+
         DB::beginTransaction();
         try {
             $processBadRatingBatch = function (array $rows, string $sourceChannel, string $fileName) use (
                 $period,
                 $periodCode,
+                $smgKnownAgentNames,
                 &$matchedSamplingCount,
                 &$matchedAssignments
             ): int {
                 $syncedCount = 0;
                 $isIchatSource = strcasecmp($sourceChannel, 'iChat') === 0;
+                $cleanIdVal = fn ($v): string => (($t = trim((string)$v)) === '-' || strcasecmp($t, 'null') === 0) ? '' : $t;
 
                 foreach ($rows as $r) {
                     $csatRating = isset($r['Rating'])
@@ -3886,16 +3941,16 @@ class SamplingDistributionController extends Controller
                         continue;
                     }
 
-                    $crmTicketId = trim((string)($r['ID Tiket CRM'] ?? $r['idTiketCrm'] ?? $r['id_tiket_crm'] ?? $r['ID_Tiket_CRM'] ?? $r['icrm_ticket_id'] ?? ''));
-                    $chatId = trim((string)($r['ID Chat'] ?? $r['idChat'] ?? $r['id_chat'] ?? $r['ichat_ticket_id'] ?? ''));
-                    $omniTicketNumber = trim((string)($r['Ticket Number'] ?? $r['ticket_number'] ?? $r['TicketNumber'] ?? $r['omni_ticket_id'] ?? $r['Ticket'] ?? ''));
-                    $genericTicketId = trim((string)($r['ID Tiket'] ?? $r['idTiket'] ?? $r['id_tiket'] ?? $r['ticket_id'] ?? $r['ticket'] ?? ''));
-                    $txId = trim((string)($r['No Transaksi'] ?? $r['no_transaksi'] ?? $r['noTransaksi'] ?? $r['idTransaksi'] ?? ''));
+                    $crmTicketId = $cleanIdVal($r['ID Tiket CRM'] ?? $r['idTiketCrm'] ?? $r['id_tiket_crm'] ?? $r['ID_Tiket_CRM'] ?? $r['icrm_ticket_id'] ?? '');
+                    $chatId = $cleanIdVal($r['ID Chat'] ?? $r['idChat'] ?? $r['id_chat'] ?? $r['ichat_ticket_id'] ?? '');
+                    $omniTicketNumber = $cleanIdVal($r['Ticket Number'] ?? $r['ticket_number'] ?? $r['TicketNumber'] ?? $r['omni_ticket_id'] ?? $r['Ticket'] ?? '');
+                    $genericTicketId = $cleanIdVal($r['ID Tiket'] ?? $r['idTiket'] ?? $r['id_tiket'] ?? $r['ticket_id'] ?? $r['ticket'] ?? '');
+                    $txId = $cleanIdVal($r['No Transaksi'] ?? $r['no_transaksi'] ?? $r['noTransaksi'] ?? $r['idTransaksi'] ?? '');
 
                     $ticketId = $isIchatSource
                         ? ($chatId ?: ($crmTicketId ?: ($omniTicketNumber ?: $genericTicketId)))
                         : ($omniTicketNumber ?: ($crmTicketId ?: ($chatId ?: $genericTicketId)));
-                    if (!$ticketId || $ticketId === '-') {
+                    if (!$ticketId) {
                         continue;
                     }
 
@@ -3903,10 +3958,12 @@ class SamplingDistributionController extends Controller
                     $custPhone = trim((string)($r['idPelanggan'] ?? $r['idpelanggan'] ?? $r['idPengguna'] ?? $r['No Telepon'] ?? $r['customer_phone'] ?? ''));
                     $agentName = trim((string)($r['namaAgen'] ?? $r['Agent'] ?? $r['agent'] ?? $r['agent_name'] ?? 'Agent CSO'));
 
-                    // Site Rule: Hanya agen SMG yang dimasukkan ke DigiQA (Semarang). Agen JKT / Jakarta / Non-SMG disaring dan diabaikan!
+                    // Site Rule: Tolak eksplisit agen Jakarta/Malang/.01, dan terima agen SMG (.02/SMG) atau agen NAKER Semarang terdaftar
                     $isSmgAgent = preg_match('/^SMG[\s._\-]|[\s._\-]SMG\b|\bSMG\b|\b(CS|CSO|BO|OB|IB|AS)[\s._\-]*[0O]?2\b|\.[0O]?2\b/i', $agentName);
-                    $isJktAgent = preg_match('/\b(JKT|JAKARTA|MALANG)\b|\.0?1\b|\b(CS|CSO|BO|OB|IB|AS)[\s._\-]*0?1\b/i', $agentName);
-                    if (!$isSmgAgent || $isJktAgent) {
+                    $isJktAgent = preg_match('/\b(JKT|JAKARTA|MALANG|BANTEN)\b|\.0?1\b|\b(CS|CSO|BO|OB|IB|AS)[\s._\-]*0?1\b/i', $agentName);
+                    $cleanAgentLookupKey = strtoupper(preg_replace('/[^A-Z0-9]/', '', \App\Services\Sampling\NakerVerificationService::cleanCsoName($agentName)));
+                    $isKnownSmg = $cleanAgentLookupKey && isset($smgKnownAgentNames[$cleanAgentLookupKey]);
+                    if ($isJktAgent || (!$isSmgAgent && !$isKnownSmg)) {
                         continue;
                     }
 
@@ -4044,17 +4101,31 @@ class SamplingDistributionController extends Controller
     }
 
     /**
+     * Filter standar Bad Rating untuk area Semarang (exclude JKT/Jakarta/Malang/.01 dan hanya Low CSAT 1-2).
+     */
+    private function applyBadRatingSmgFilter($query): void
+    {
+        $query->where(function ($q) {
+            $q->whereNull('agent_name')
+              ->orWhere(function ($aq) {
+                  $aq->where('agent_name', 'not like', '%JKT%')
+                     ->where('agent_name', 'not like', '%JAKARTA%')
+                     ->where('agent_name', 'not like', '%MALANG%')
+                     ->where('agent_name', 'not like', '%.01%')
+                     ->where('agent_name', 'not like', '%CSO.01%')
+                     ->where('agent_name', 'not like', '%CSO 01%')
+                     ->where('agent_name', 'not like', '%BO.01%');
+              });
+        })->whereIn('csat_rating', [1, 2]);
+    }
+
+    /**
      * Monitoring Tiket Bad Rating untuk Supervisor
      * GET /api/sampling/badrating-tickets
      */
     public function getBadRatingTickets(Request $request)
     {
-        $smgFilter = function($q) {
-            $q->where('agent_name', 'like', '%SMG%')
-              ->where('agent_name', 'not like', '%JKT%')
-              ->where('agent_name', 'not like', '%JAKARTA%')
-              ->whereIn('csat_rating', [1, 2]);
-        };
+        $smgFilter = fn ($q) => $this->applyBadRatingSmgFilter($q);
 
         $query = \App\Models\BadRatingTicket::with(['samplingAssignment'])
             ->where($smgFilter)
@@ -4115,20 +4186,45 @@ class SamplingDistributionController extends Controller
      */
     public function getBadRatingEliminationKeys(Request $request)
     {
-        $smgFilter = function($q) {
-            $q->where('agent_name', 'like', '%SMG%')
-              ->where('agent_name', 'not like', '%JKT%')
-              ->where('agent_name', 'not like', '%JAKARTA%')
-              ->whereIn('csat_rating', [1, 2]);
-        };
+        $smgFilter = fn ($q) => $this->applyBadRatingSmgFilter($q);
 
-        $ticketIds = \App\Models\BadRatingTicket::where($smgFilter)->pluck('ticket_id')->map(fn($v) => strtoupper(trim($v)))->unique()->values()->all();
-        $txIds = \App\Models\BadRatingTicket::where($smgFilter)->whereNotNull('no_transaksi')->pluck('no_transaksi')->map(fn($v) => strtoupper(trim($v)))->unique()->values()->all();
+        $rows = \App\Models\BadRatingTicket::where($smgFilter)
+            ->select('ticket_id', 'no_transaksi')
+            ->get();
+
+        $ticketIdSet = [];
+        $txIdSet = [];
+        $combinedKeySet = [];
+
+        foreach ($rows as $row) {
+            if (!empty($row->ticket_id)) {
+                $t = strtoupper(trim((string)$row->ticket_id));
+                if ($t !== '' && $t !== '-' && strlen($t) >= 3) {
+                    $ticketIdSet[$t] = true;
+                    $combinedKeySet[$t] = true;
+                    $cleanT = preg_replace('/[^A-Z0-9]/', '', $t);
+                    if ($cleanT && strlen($cleanT) >= 3) $combinedKeySet[$cleanT] = true;
+                }
+            }
+            if (!empty($row->no_transaksi)) {
+                $tx = strtoupper(trim((string)$row->no_transaksi));
+                if ($tx !== '' && $tx !== '-' && strlen($tx) >= 3) {
+                    $txIdSet[$tx] = true;
+                    $combinedKeySet[$tx] = true;
+                    $cleanTx = preg_replace('/[^A-Z0-9]/', '', $tx);
+                    if ($cleanTx && strlen($cleanTx) >= 3) $combinedKeySet[$cleanTx] = true;
+                }
+            }
+        }
+
+        $ticketIds = array_map('strval', array_keys($ticketIdSet));
+        $txIds = array_map('strval', array_keys($txIdSet));
 
         return response()->json([
             'success' => true,
             'ticket_ids' => $ticketIds,
             'transaksi_ids' => $txIds,
+            'bad_rating_keys' => array_map('strval', array_keys($combinedKeySet)),
             'total' => count($ticketIds),
         ]);
     }
@@ -4346,12 +4442,20 @@ class SamplingDistributionController extends Controller
         }
         unset($items);
 
+        $policy = is_array($period->cso_sampling_policy) ? $period->cso_sampling_policy : [];
+
         return response()->json([
             'success' => true,
             'period' => $periodCode,
             'options_by_category' => $grouped,
             'wajib_info' => $wajibInfo,
             'selected_sub_categories' => AutoDistributionEngineService::normalizeSubCategorySelections($period->selected_sub_categories ?: []),
+            'strict_sub_category' => (bool)($policy['strict_sub_category'] ?? false),
+            'filter_settings' => [
+                'strict_sub_category' => (bool)($policy['strict_sub_category'] ?? false),
+                'respect_service_targets_in_kategori' => (bool)($policy['respect_service_targets_in_kategori'] ?? false),
+                'strict_cluster' => (bool)($policy['strict_cluster'] ?? false),
+            ],
             'required_sub_category_targets' => $period->required_sub_category_targets ?: SamplingTargetEngineService::getDefaultRequiredSubCategoryTargets(),
             'qa_custom_category_rules' => $period->qa_custom_category_rules ?: [],
         ]);

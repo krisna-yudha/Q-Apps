@@ -756,7 +756,7 @@ export const api = {
     return res.data;
   },
 
-  async saveSamplingComposition(period = getCurrentPeriod(), composition = {}, serviceTargets = null, selectedSubCategories = null) {
+  async saveSamplingComposition(period = getCurrentPeriod(), composition = {}, serviceTargets = null, selectedSubCategories = null, extraOptions = {}) {
     let payload = {};
     if (typeof composition === 'object' && composition !== null && (composition.composition || composition.service_targets || composition.category_targets)) {
       payload = composition;
@@ -764,6 +764,9 @@ export const api = {
       payload = { composition, service_targets: serviceTargets };
       if (selectedSubCategories !== null && selectedSubCategories !== undefined && (Array.isArray(selectedSubCategories) || typeof selectedSubCategories === 'object')) {
         payload.selected_sub_categories = selectedSubCategories;
+      }
+      if (extraOptions && typeof extraOptions === 'object') {
+        payload = { ...payload, ...extraOptions };
       }
     }
     const res = await apiClient.post(`/sampling/periods/${period}/composition`, payload);

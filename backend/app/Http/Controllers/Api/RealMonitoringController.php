@@ -539,18 +539,23 @@ class RealMonitoringController extends Controller
             }
         }
 
+        $transaksiKeysList = array_map('strval', array_keys($transaksiKeys));
+        $icrmKeysList = array_map('strval', array_keys($icrmKeys));
+        $omniKeysList = array_map('strval', array_keys($omniKeys));
+        $ichatKeysList = array_map('strval', array_keys($ichatKeys));
+
         return response()->json([
             'success' => true,
             'total_real_monit' => $records->count(),
             'keys' => [
-                'transaksi' => array_keys($transaksiKeys),
-                'icrm' => array_keys($icrmKeys),
-                'omni' => array_keys($omniKeys),
-                'ichat' => array_keys($ichatKeys),
-                'transaction_numbers' => array_keys($transaksiKeys),
-                'icrm_ticket_ids' => array_keys($icrmKeys),
-                'omni_ticket_ids' => array_keys($omniKeys),
-                'ichat_ticket_ids' => array_keys($ichatKeys),
+                'transaksi' => $transaksiKeysList,
+                'icrm' => $icrmKeysList,
+                'omni' => $omniKeysList,
+                'ichat' => $ichatKeysList,
+                'transaction_numbers' => $transaksiKeysList,
+                'icrm_ticket_ids' => $icrmKeysList,
+                'omni_ticket_ids' => $omniKeysList,
+                'ichat_ticket_ids' => $ichatKeysList,
             ],
             'records' => $records,
         ]);

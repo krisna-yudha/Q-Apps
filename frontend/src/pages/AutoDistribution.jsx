@@ -191,6 +191,7 @@ export const AutoDistribution = () => {
   const [spvBadRatingChannelFilter, setSpvBadRatingChannelFilter] = useState('ALL');
   const [spvBadRatingSearch, setSpvBadRatingSearch] = useState('');
   const [realMonitEliminationKeys, setRealMonitEliminationKeys] = useState(null);
+  const [dbBadRatingEliminationKeys, setDbBadRatingEliminationKeys] = useState(null);
 
   // Tri-Matching Result & Stats (iCRM + Omni + iChat + Eliminasi Bad Rating & Real Monit)
   const [matchingResult, setMatchingResult] = useState({
@@ -339,11 +340,48 @@ export const AutoDistribution = () => {
     } catch (e) { }
   }, []);
 
-  const [compositionTab, setCompositionTab] = useState('layanan'); // 'layanan' | 'kategori'
+  const [compositionTab, setCompositionTab] = useState('layanan'); // 'layanan' | 'kategori' | 'non_achieve'
   const [compositionSaving, setCompositionSaving] = useState(false);
   const isInitialCompLoad = useRef(true);
 
-  // Sync composition on month change from localStorage if available
+  const [subCategoryOptions, setSubCategoryOptions] = useState({ INFORMASI: [], KELUHAN: [], GANGGUAN: [], PERMOHONAN: [] });
+  const EMPTY_SUB_CAT_MAP_INIT = { INFORMASI: [], GANGGUAN: [], KELUHAN: [], PERMOHONAN: [] };
+  const [selectedSubCategories, setSelectedSubCategories] = useState(() => {
+    try {
+      const saved = localStorage.getItem(`digiqa_selected_subs_${selectedMonth}`);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object') {
+          return { ...EMPTY_SUB_CAT_MAP_INIT, ...parsed };
+        }
+      }
+    } catch (e) { }
+    return EMPTY_SUB_CAT_MAP_INIT;
+  });
+  const [strictSubCategory, setStrictSubCategory] = useState(() => {
+    try {
+      const saved = localStorage.getItem(`digiqa_strict_sub_${selectedMonth}`);
+      if (saved !== null) return saved === '1' || saved === 'true';
+    } catch (e) { }
+    return true;
+  });
+  const [respectServiceInCategory, setRespectServiceInCategory] = useState(() => {
+    try {
+      const saved = localStorage.getItem(`digiqa_respect_svc_in_cat_${selectedMonth}`);
+      if (saved !== null) return saved === '1' || saved === 'true';
+    } catch (e) { }
+    return true;
+  });
+  const [strictCluster, setStrictCluster] = useState(() => {
+    try {
+      const saved = localStorage.getItem(`digiqa_strict_cluster_${selectedMonth}`);
+      if (saved !== null) return saved === '1' || saved === 'true';
+    } catch (e) { }
+    return false;
+  });
+  const [distCsoModeOverride, setDistCsoModeOverride] = useState(''); // '' | '1' | '2'
+
+  // Sync composition & distribution filters on month change from localStorage if available
   useEffect(() => {
     try {
       const savedCat = localStorage.getItem(`digiqa_daily_comp_${selectedMonth}`);
@@ -360,16 +398,44 @@ export const AutoDistribution = () => {
           setDailyServiceComposition(parsed);
         }
       }
+      const savedSubs = localStorage.getItem(`digiqa_selected_subs_${selectedMonth}`);
+      if (savedSubs) {
+        const parsed = JSON.parse(savedSubs);
+        if (parsed && typeof parsed === 'object') {
+          setSelectedSubCategories({ INFORMASI: [], GANGGUAN: [], KELUHAN: [], PERMOHONAN: [], ...parsed });
+        }
+      }
+      const savedStrictSub = localStorage.getItem(`digiqa_strict_sub_${selectedMonth}`);
+      if (savedStrictSub !== null) {
+        setStrictSubCategory(savedStrictSub === '1' || savedStrictSub === 'true');
+      }
+      const savedRespectSvc = localStorage.getItem(`digiqa_respect_svc_in_cat_${selectedMonth}`);
+      if (savedRespectSvc !== null) {
+        setRespectServiceInCategory(savedRespectSvc === '1' || savedRespectSvc === 'true');
+      }
+      const savedStrictCls = localStorage.getItem(`digiqa_strict_cluster_${selectedMonth}`);
+      if (savedStrictCls !== null) {
+        setStrictCluster(savedStrictCls === '1' || savedStrictCls === 'true');
+      }
     } catch (e) { }
   }, [selectedMonth]);
 
+  const getCompExtraOptions = () => ({
+    strict_sub_category: Boolean(strictSubCategory),
+    respect_service_targets_in_kategori: Boolean(respectServiceInCategory),
+    strict_cluster: Boolean(strictCluster),
+  });
 
-  // Auto-save composition whenever dailyComposition, dailyServiceComposition or selectedMonth changes
+  // Auto-save composition & distribution filters whenever settings change
   useEffect(() => {
     // Immediate local persistence (never resets on modal close or navigation)
     try {
       localStorage.setItem(`digiqa_daily_comp_${selectedMonth}`, JSON.stringify(dailyComposition));
       localStorage.setItem(`digiqa_daily_svc_comp_${selectedMonth}`, JSON.stringify(dailyServiceComposition));
+      localStorage.setItem(`digiqa_selected_subs_${selectedMonth}`, JSON.stringify(selectedSubCategories));
+      localStorage.setItem(`digiqa_strict_sub_${selectedMonth}`, strictSubCategory ? '1' : '0');
+      localStorage.setItem(`digiqa_respect_svc_in_cat_${selectedMonth}`, respectServiceInCategory ? '1' : '0');
+      localStorage.setItem(`digiqa_strict_cluster_${selectedMonth}`, strictCluster ? '1' : '0');
     } catch (e) { }
 
     // Avoid remote API call on initial mount
@@ -381,7 +447,13 @@ export const AutoDistribution = () => {
     setCompositionSaving(true);
     const timer = setTimeout(async () => {
       try {
-        await api.saveSamplingComposition(selectedMonth, dailyComposition, dailyServiceComposition);
+        await api.saveSamplingComposition(
+          selectedMonth,
+          dailyComposition,
+          dailyServiceComposition,
+          selectedSubCategories,
+          getCompExtraOptions()
+        );
       } catch (err) {
         console.warn('Auto-save composition error:', err);
       } finally {
@@ -390,7 +462,7 @@ export const AutoDistribution = () => {
     }, 450);
 
     return () => clearTimeout(timer);
-  }, [dailyComposition, dailyServiceComposition, selectedMonth]);
+  }, [dailyComposition, dailyServiceComposition, selectedSubCategories, strictSubCategory, respectServiceInCategory, strictCluster, selectedMonth]);
   const [dailyTargetDate, setDailyTargetDate] = useState(() => {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -478,9 +550,6 @@ export const AutoDistribution = () => {
     }
     return out;
   };
-  const [subCategoryOptions, setSubCategoryOptions] = useState({ INFORMASI: [], KELUHAN: [], GANGGUAN: [], PERMOHONAN: [] });
-  const [selectedSubCategories, setSelectedSubCategories] = useState({ INFORMASI: [], GANGGUAN: [], KELUHAN: [], PERMOHONAN: [] });
-  const [strictSubCategory, setStrictSubCategory] = useState(false);
   const [subCatChecklistFilter, setSubCatChecklistFilter] = useState('');
   const [subCategoryPopupCat, setSubCategoryPopupCat] = useState(null); // null | 'INFORMASI' | 'GANGGUAN' | 'KELUHAN' | 'PERMOHONAN'
   const [lastDistSummary, setLastDistSummary] = useState(null);
@@ -925,7 +994,22 @@ export const AutoDistribution = () => {
       if (res?.success) {
         setSubCategoryOptions(res.options_by_category || { INFORMASI: [], KELUHAN: [], GANGGUAN: [], PERMOHONAN: [] });
         if (res.selected_sub_categories) {
-          setSelectedSubCategories(normalizeSubCatMap(res.selected_sub_categories));
+          const normalizedRemote = normalizeSubCatMap(res.selected_sub_categories);
+          setSelectedSubCategories(normalizedRemote);
+          try {
+            localStorage.setItem(`digiqa_selected_subs_${selectedMonth}`, JSON.stringify(normalizedRemote));
+          } catch (e) { }
+        }
+        if (typeof res.strict_sub_category === 'boolean' && localStorage.getItem(`digiqa_strict_sub_${selectedMonth}`) === null) {
+          setStrictSubCategory(res.strict_sub_category);
+        }
+        if (res.filter_settings) {
+          if (typeof res.filter_settings.respect_service_targets_in_kategori === 'boolean' && localStorage.getItem(`digiqa_respect_svc_in_cat_${selectedMonth}`) === null) {
+            setRespectServiceInCategory(res.filter_settings.respect_service_targets_in_kategori);
+          }
+          if (typeof res.filter_settings.strict_cluster === 'boolean' && localStorage.getItem(`digiqa_strict_cluster_${selectedMonth}`) === null) {
+            setStrictCluster(res.filter_settings.strict_cluster);
+          }
         }
         if (Array.isArray(res.required_sub_category_targets)) {
           setRequiredSubCategoryTargets(res.required_sub_category_targets);
@@ -1444,7 +1528,7 @@ export const AutoDistribution = () => {
     try {
       localStorage.setItem(`digiqa_daily_comp_${selectedMonth}`, JSON.stringify(newComp));
       localStorage.setItem(`digiqa_daily_svc_comp_${selectedMonth}`, JSON.stringify(newSvc));
-      await api.saveSamplingComposition(selectedMonth, newComp, newSvc, selectedSubCategories);
+      await api.saveSamplingComposition(selectedMonth, newComp, newSvc, selectedSubCategories, getCompExtraOptions());
       showToast(presetTotal === 11
         ? 'Skema Baru 197 (11 Tiket/Hari: 7 Myicon + 3 Inbound + 1 Email [Max 2/mgg] • 5 Info + 5 Kel + 1 Ggn) diterapkan.'
         : `Preset kuota ${presetTotal} tiket/QA diterapkan & tersimpan.`);
@@ -1474,7 +1558,7 @@ export const AutoDistribution = () => {
     try {
       localStorage.setItem(`digiqa_daily_comp_${selectedMonth}`, JSON.stringify(standardComp));
       localStorage.setItem(`digiqa_daily_svc_comp_${selectedMonth}`, JSON.stringify(standardSvc));
-      await api.saveSamplingComposition(selectedMonth, standardComp, standardSvc, selectedSubCategories);
+      await api.saveSamplingComposition(selectedMonth, standardComp, standardSvc, selectedSubCategories, getCompExtraOptions());
     } catch (e) { }
     showToast('Komposisi harian disetel ke Skema 197 (11 Tiket/QA: 7 Myicon + 3 Inbound + 1 Email [Max 2/mgg] • 5 Keluhan + 5 Informasi + 1 Gangguan).');
   };
@@ -1488,23 +1572,31 @@ export const AutoDistribution = () => {
 
     setDistributingDaily(true);
     try {
-      // 1. Explicitly persist chosen composition & checked sub-categories to database first
+      // 1. Explicitly persist chosen composition & filter settings to database first
       try {
-        await api.saveSamplingComposition(selectedMonth, dailyComposition, dailyServiceComposition, selectedSubCategories);
+        await api.saveSamplingComposition(selectedMonth, dailyComposition, dailyServiceComposition, selectedSubCategories, getCompExtraOptions());
         localStorage.setItem(`digiqa_daily_comp_${selectedMonth}`, JSON.stringify(dailyComposition));
         localStorage.setItem(`digiqa_daily_svc_comp_${selectedMonth}`, JSON.stringify(dailyServiceComposition));
+        localStorage.setItem(`digiqa_selected_subs_${selectedMonth}`, JSON.stringify(selectedSubCategories));
+        localStorage.setItem(`digiqa_strict_sub_${selectedMonth}`, strictSubCategory ? '1' : '0');
+        localStorage.setItem(`digiqa_respect_svc_in_cat_${selectedMonth}`, respectServiceInCategory ? '1' : '0');
+        localStorage.setItem(`digiqa_strict_cluster_${selectedMonth}`, strictCluster ? '1' : '0');
       } catch (saveErr) {
         console.warn('Pre-distribution save composition warning:', saveErr);
       }
 
+      const activeDistMode = compositionTab === 'non_achieve' ? 'kategori' : compositionTab;
       const res = await api.distributeDailySampling(selectedMonth, {
         target_date: dailyTargetDate,
         clear_existing: dailyClearExisting,
         category_targets: dailyComposition,
         service_targets: dailyServiceComposition,
-        active_mode: compositionTab === 'non_achieve' ? 'kategori' : compositionTab,
+        active_mode: activeDistMode,
         selected_sub_categories: selectedSubCategories,
         strict_sub_category: strictSubCategory,
+        respect_service_targets: activeDistMode === 'layanan' ? true : respectServiceInCategory,
+        strict_cluster: strictCluster,
+        weekly_cso_mode: distCsoModeOverride ? Number(distCsoModeOverride) : null,
         qa_exceptions: qaExceptionsInDist,
       });
       if (res?.success) {
@@ -2966,7 +3058,7 @@ export const AutoDistribution = () => {
   };
 
   // Core Tri-Matching Engine: iCRM (Master 62 Kolom) + Omni (Ticket Summary) + iChat (Report Conversation MyIcon+)
-  // Ditambah Eliminasi Bad Rating (Omni & iChat), Eliminasi Real Monitoring, Eliminasi Non-CSO Alarm (A14...),
+  // Ditambah Eliminasi Bad Rating (Omni & iChat + DB), Eliminasi Real Monitoring, Eliminasi Non-CSO Alarm / NGAOSS (A...),
   // dan Eliminasi Tiket Bertanggal Sama atau Lebih dari Hari Sampling (Wajib H-1 atau Sebelumnya)
   const executeTriMatching = (
     icrmData = icrmRows,
@@ -2975,7 +3067,8 @@ export const AutoDistribution = () => {
     badRatingOmniData = omniBadRatingRows,
     badRatingIchatData = ichatBadRatingRows,
     eliminationKeys = realMonitEliminationKeys,
-    targetDistributionDate = dailyTargetDate
+    targetDistributionDate = dailyTargetDate,
+    dbBadKeys = dbBadRatingEliminationKeys
   ) => {
     // Helper standardisasi string tanggal transaksi menjadi YYYY-MM-DD
     const parseItemDateString = (rawDate) => {
@@ -3132,6 +3225,30 @@ export const AutoDistribution = () => {
     if (badRatingIchatData && badRatingIchatData.length > 0) {
       badRatingIchatData.forEach(r => addBadRatingRow(r, 'ICHAT'));
     }
+    if (dbBadKeys) {
+      const dbBadKeyList = [
+        ...(dbBadKeys.ticket_ids || []),
+        ...(dbBadKeys.transaksi_ids || []),
+        ...(dbBadKeys.bad_rating_keys || [])
+      ];
+      dbBadKeyList.forEach(kRaw => {
+        if (!kRaw || String(kRaw).trim() === '-' || String(kRaw).trim().length < 3) return;
+        const u = String(kRaw).trim().toUpperCase();
+        const meta = badRatingLookup.get(u) || {
+          source: 'DB_BAD_RATING',
+          rating: '1-2',
+          reason: 'Terdaftar pada database Bad Rating (Low CSAT 1 - 2)',
+          raw: null
+        };
+        if (!badRatingLookup.has(u)) badRatingLookup.set(u, meta);
+        badRatingKeysSet.add(u);
+        const clean = u.replace(/[^A-Za-z0-9]/g, '');
+        if (clean && clean.length >= 3) {
+          if (!badRatingLookup.has(clean)) badRatingLookup.set(clean, meta);
+          badRatingKeysSet.add(clean);
+        }
+      });
+    }
 
     // Bangun lookup set untuk Real Monitoring Hari Kemarin / Riwayat
     const realMonitTrxSet = new Set([
@@ -3163,9 +3280,28 @@ export const AutoDistribution = () => {
       const trxId = (item.no_transaksi || item.transaksi_id || item.transaction_id || '') ? String(item.no_transaksi || item.transaksi_id || item.transaction_id).trim().toUpperCase() : '';
       const idPel = item.customer_idpel ? String(item.customer_idpel).trim().toUpperCase() : '';
 
-      // Check 1: Bad Rating Match (Omni / iChat) - Bad Rating TIDAK BOLEH di-sampling rutin
+      const rawIcrmRefField = (item.idTiketCrm || item.id_tiket_crm || item.note || item.Note || '')
+        ? String(item.idTiketCrm || item.id_tiket_crm || item.note || item.Note).trim().toUpperCase()
+        : '';
+      const hashtagRefTokens = [];
+      if (item.hashtag) {
+        const tagMatches = String(item.hashtag).matchAll(/#([A-Z_]+):([A-Z0-9_\-]+)/gi);
+        for (const tm of tagMatches) {
+          if (tm[1]?.toUpperCase() !== 'PELANGGAN' && tm[2]) {
+            hashtagRefTokens.push(String(tm[2]).trim().toUpperCase());
+          }
+        }
+      }
+      if (item.summary) {
+        const sumRefMatches = String(item.summary).matchAll(/\bRef\s*iCRM[:\s#]*([A-Z0-9_\-]+)/gi);
+        for (const sm of sumRefMatches) {
+          if (sm[1]) hashtagRefTokens.push(String(sm[1]).trim().toUpperCase());
+        }
+      }
+
+      // Check 1: Bad Rating Match (Omni / iChat / DB Bad Rating) - Bad Rating TIDAK BOLEH di-sampling rutin
       let matchedBad = null;
-      for (const k of [tId, icrmId, omniId, ichatId, trxId, idPel]) {
+      for (const k of [tId, icrmId, omniId, ichatId, trxId, rawIcrmRefField, ...hashtagRefTokens, idPel]) {
         if (k && k !== '-' && k.length >= 3) {
           if (badRatingLookup.has(k)) {
             matchedBad = badRatingLookup.get(k);
@@ -3210,12 +3346,20 @@ export const AutoDistribution = () => {
       }
 
       // Check 3: Validasi Ketat Tiket Human CSO Agent vs Alarm/Perangkat/Bot/NOC/NGAOSS
-      // Tiket alarm/perangkat NOC/NGAOSS/Botika tidak di-handle oleh CSO dan wajib dieliminasi dari antrean sampling
+      // Tiket alarm/perangkat NOC/NGAOSS (awalan A...) & Botika tidak di-handle oleh CSO dan wajib dieliminasi dari antrean sampling
       const isAlarmTicket = (val) => {
         if (!val || val === '-') return false;
         const clean = String(val).trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-        return clean.startsWith('A1480306') || clean.startsWith('A14');
+        return /^A\d{2,}/.test(clean);
       };
+      const hasNgaossId = (
+        isAlarmTicket(tId) ||
+        isAlarmTicket(icrmId) ||
+        isAlarmTicket(item.source_ca) ||
+        isAlarmTicket(trxId) ||
+        isAlarmTicket(rawIcrmRefField) ||
+        hashtagRefTokens.some(tok => isAlarmTicket(tok))
+      );
 
       const rawAgentUpper = String(item.agent_name || item.raw_handling || item.penerimaLaporan || item.Agent || '').toUpperCase().trim();
       const summaryUpper = String(item.summary || item.notes || item.issue_description || item.isiLaporan || item.keluhan || '').toUpperCase();
@@ -3260,11 +3404,11 @@ export const AutoDistribution = () => {
         channelUpper.includes('PLN MOBILE BOT')
       );
 
-      if (isAlarmTicket(tId) || isAlarmTicket(icrmId) || isAlarmTicket(item.source_ca) || isNonHumanAgent || (!isHumanInteractiveChatOrOmni && (isAlarmHardwareSummary || isAutomatedChannel))) {
+      if (hasNgaossId || isNonHumanAgent || (!isHumanInteractiveChatOrOmni && (isAlarmHardwareSummary || isAutomatedChannel))) {
         return {
           type: 'ALARM_NON_CSO',
-          elimination_reason: isAlarmTicket(tId) || isAlarmTicket(icrmId)
-            ? 'Dieliminasi: Tiket Alarm/NOC iCRM (Awalan A14/A1480306) - Tidak Di-handle oleh CSO'
+          elimination_reason: hasNgaossId
+            ? 'Dieliminasi: Tiket NGAOSS/Alarm iCRM (Awalan A...) - Tidak Di-handle oleh CSO'
             : isAlarmHardwareSummary
               ? 'Dieliminasi: Gangguan Alarm Perangkat/Hardware (OLT/FO Cut/Down Link) - Otomatis Sistem'
               : 'Dieliminasi: Tiket Di-handle Sistem Otomatis/Bot/NGAOSS/NOC - Bukan Human CSO Agent'
@@ -3693,7 +3837,7 @@ export const AutoDistribution = () => {
             is_non_cso: true,
             is_eliminated: true,
             elimination_reason: elim.elimination_reason,
-            notes: (item.notes ? item.notes + ' ' : '') + `[NON-CSO ALARM: Tiket sistem NOC/NGAOSS awalan A14/A1480306]`
+            notes: (item.notes ? item.notes + ' ' : '') + `[NON-CSO ALARM: Tiket sistem NOC/NGAOSS awalan A...]`
           });
         } else if (elim.type === 'SAME_OR_FUTURE_DATE' || elim.type === 'LAMPAU_DATE') {
           eliminatedSameDayOrFutureList.push({
@@ -5517,12 +5661,16 @@ export const AutoDistribution = () => {
 
                 if (allBadRatings.length > 0) {
                   const badRes = await api.syncBadRatingElimination({
+                    period: selectedMonth,
+                    file_name_omni: omniBadRatingFileName || 'BadRating_Omni.xlsx',
+                    file_name_ichat: ichatBadRatingFileName || 'BadRating_iChat.xlsx',
                     bad_ratings: allBadRatings,
                     omni_bad_ratings: filteredOmniBad,
                     ichat_bad_ratings: filteredIchatBad
                   });
                   if (badRes?.success) {
                     console.log('Sinkronisasi eliminasi tiket Bad Rating berhasil:', badRes);
+                    fetchRealMonitoringKeys();
                   }
                 }
               } catch (badErr) {
@@ -5637,13 +5785,21 @@ export const AutoDistribution = () => {
 
         const fetchRealMonitoringKeys = async () => {
           try {
-            const res = await api.getRealMonitoringEliminationKeys();
-            if (res?.success) {
-              setRealMonitEliminationKeys(res.keys || null);
-              return res.keys;
+            const [rmRes, brRes] = await Promise.allSettled([
+              api.getRealMonitoringEliminationKeys(),
+              api.getBadRatingEliminationKeys(),
+            ]);
+            let realKeys = null;
+            if (rmRes.status === 'fulfilled' && rmRes.value?.success) {
+              realKeys = rmRes.value.keys || null;
+              setRealMonitEliminationKeys(realKeys);
             }
+            if (brRes.status === 'fulfilled' && brRes.value?.success) {
+              setDbBadRatingEliminationKeys(brRes.value);
+            }
+            return realKeys;
           } catch (err) {
-            console.warn('Gagal memuat kunci eliminasi Real Monitoring:', err);
+            console.warn('Gagal memuat kunci eliminasi Real Monitoring / Bad Rating:', err);
           }
           return null;
         };
@@ -9284,7 +9440,7 @@ export const AutoDistribution = () => {
                                   }`}
                               >
                                 <span className={`w-1.5 h-1.5 rounded-full ${previewFilterTab === 'eliminated_alarm' ? 'bg-rose-300' : 'bg-rose-500'}`} />
-                                <span>Non-CSO / Alarm (A14...)</span>
+                                <span>Non-CSO / NGAOSS (A...)</span>
                                 <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${previewFilterTab === 'eliminated_alarm' ? 'bg-rose-800 text-rose-100' : 'bg-rose-200/80 text-rose-900'
                                   }`}>
                                   {matchingResult.eliminatedAlarmCount.toLocaleString('id-ID')}
@@ -9328,7 +9484,7 @@ export const AutoDistribution = () => {
                               )}
                               {previewFilterTab === 'eliminated_alarm' && (
                                 <span className="text-rose-700 font-semibold">
-                                  🚨 Dieliminasi dari Sampling: Tiket Alarm/NOC iCRM (Awalan A14/A1480306) tidak di-handle oleh CSO
+                                  🚨 Dieliminasi dari Sampling: Tiket NGAOSS/Alarm iCRM (Awalan A...) tidak di-handle oleh CSO
                                 </span>
                               )}
                               {previewFilterTab === 'eliminated_date' && (
@@ -11721,7 +11877,7 @@ export const AutoDistribution = () => {
                         </div>
                       ) : compositionTab === 'kategori' ? (
                         <div className="space-y-2.5">
-                          <div className="flex items-center justify-between px-1 text-[10.5px] text-slate-500">
+                          <div className="flex items-center justify-between px-1 text-[10.5px] text-slate-500 flex-wrap gap-1.5">
                             <span>💡 Klik pada kartu kategori di bawah untuk membuka <strong>pop-up ceklis Sub-Kategori</strong> (terisolasi per kategori).</span>
                             {totalSelectedSubCount > 0 && (
                               <button
@@ -11732,6 +11888,52 @@ export const AutoDistribution = () => {
                                 Reset Semua ({totalSelectedSubCount})
                               </button>
                             )}
+                          </div>
+
+                          {/* Kontrol Mode Filter Sub-Kategori & Cakupan Layanan */}
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <div className="p-2 rounded-xl bg-indigo-50/70 border border-indigo-200 flex items-center justify-between gap-2">
+                              <span className="text-[10.5px] font-bold text-indigo-950 shrink-0">Filter Sub-Kat:</span>
+                              <div className="inline-flex rounded-lg bg-white border border-indigo-200 p-0.5 text-[10px] font-bold">
+                                <button
+                                  type="button"
+                                  onClick={() => setStrictSubCategory(true)}
+                                  className={`px-2 py-0.5 rounded-md transition cursor-pointer ${strictSubCategory ? 'bg-indigo-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'}`}
+                                  title="Hanya ambil tiket yang sub-kategorinya dicentang"
+                                >
+                                  Ketat
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setStrictSubCategory(false)}
+                                  className={`px-2 py-0.5 rounded-md transition cursor-pointer ${!strictSubCategory ? 'bg-indigo-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'}`}
+                                  title="Utamakan ceklis dulu, isi sisa jika sub-kat tercentang habis"
+                                >
+                                  Prioritas
+                                </button>
+                              </div>
+                            </div>
+                            <div className="p-2 rounded-xl bg-blue-50/70 border border-blue-200 flex items-center justify-between gap-2">
+                              <span className="text-[10.5px] font-bold text-blue-950 shrink-0">Cakupan Layanan:</span>
+                              <div className="inline-flex rounded-lg bg-white border border-blue-200 p-0.5 text-[10px] font-bold">
+                                <button
+                                  type="button"
+                                  onClick={() => setRespectServiceInCategory(true)}
+                                  className={`px-2 py-0.5 rounded-md transition cursor-pointer ${respectServiceInCategory ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'}`}
+                                  title="Patuhi batas kuota pada tab 7 Layanan (mis. 3 Inbound, 1 Email, 7 Myicon)"
+                                >
+                                  Ikuti 7 Layanan
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setRespectServiceInCategory(false)}
+                                  className={`px-2 py-0.5 rounded-md transition cursor-pointer ${!respectServiceInCategory ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'}`}
+                                  title="Buka semua layanan (Myicon, Inbound, Email, Sosmed, Digi DM, BO) untuk memenuhi kategori & sub-kategori"
+                                >
+                                  Semua Layanan
+                                </button>
+                              </div>
+                            </div>
                           </div>
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             {[
@@ -11826,6 +12028,11 @@ export const AutoDistribution = () => {
                                     <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-bold ${checkedInCat > 0 ? cat.badge : 'bg-white/80 text-slate-600 border border-slate-200'}`}>
                                       {checkedInCat > 0 ? `✓ ${checkedInCat} Sub-Kat Dipilih` : 'Pilih Sub-Kategori ▾'}
                                     </span>
+                                    {(Number(dailyComposition[cat.key]) || 0) === 0 && checkedInCat > 0 && (
+                                      <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-bold">
+                                        Kuota 0 (Diabaikan)
+                                      </span>
+                                    )}
                                     {checkedList.slice(0, 2).map((subItem) => (
                                       <span key={subItem} className={`px-1.5 py-0.5 rounded border text-[9px] font-semibold truncate max-w-[95px] ${cat.chip}`} title={subItem}>
                                         {subItem}
@@ -11923,6 +12130,60 @@ export const AutoDistribution = () => {
                           </div>
                         </div>
                       )}
+                    </div>
+
+                    {/* Filter Lanjutan Distribusi (CSO Cap, Klaster, Mode Sub-Kategori Aktif) */}
+                    <div className="p-3 bg-slate-50/90 border border-slate-200 rounded-2xl space-y-2.5">
+                      <div className="flex items-center justify-between flex-wrap gap-2">
+                        <span className="text-[11px] font-bold text-slate-800 flex items-center gap-1.5">
+                          <SlidersHorizontal className="w-3.5 h-3.5 text-blue-600" />
+                          Filter Kontrol Distribusi
+                        </span>
+                        {totalSelectedSubCount > 0 && (
+                          <div className="flex items-center gap-1.5 text-[10px]">
+                            <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-bold">
+                              {totalSelectedSubCount} Sub-Kat Aktif
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setStrictSubCategory(prev => !prev)}
+                              className={`px-2 py-0.5 rounded-full font-bold cursor-pointer border transition ${strictSubCategory
+                                ? 'bg-indigo-600 text-white border-indigo-700'
+                                : 'bg-amber-50 text-amber-900 border-amber-300'
+                                }`}
+                              title="Klik untuk ganti antara Mode Ketat (hanya sub-kat tercentang) atau Prioritas"
+                            >
+                              {strictSubCategory ? 'Mode: Ketat (Wajib Ceklis)' : 'Mode: Prioritas (Isi Sisa)'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[10.5px]">
+                        <div className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-2.5 py-1.5">
+                          <span className="font-semibold text-slate-700">Maks CSO/QA:</span>
+                          <select
+                            value={distCsoModeOverride}
+                            onChange={(e) => setDistCsoModeOverride(e.target.value)}
+                            className="bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 text-[10.5px] font-bold text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                          >
+                            <option value="">Otomatis (Ikuti Week)</option>
+                            <option value="1">Ketat 1x / CSO</option>
+                            <option value="2">Izinkan s/d 2x / CSO</option>
+                          </select>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-2.5 py-1.5">
+                          <span className="font-semibold text-slate-700">Klaster QA:</span>
+                          <select
+                            value={strictCluster ? 'strict' : 'priority'}
+                            onChange={(e) => setStrictCluster(e.target.value === 'strict')}
+                            className="bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 text-[10.5px] font-bold text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                          >
+                            <option value="priority">Prioritas Klaster (Fleksibel)</option>
+                            <option value="strict">Ketat Klaster QA Saja</option>
+                          </select>
+                        </div>
+                      </div>
                     </div>
 
                     {/* QA Readiness Switcher Panel (Rule 2: Shift Lifecycle Tracking) */}
@@ -12132,7 +12393,7 @@ export const AutoDistribution = () => {
                           try {
                             localStorage.setItem(`digiqa_daily_comp_${selectedMonth}`, JSON.stringify(dailyComposition));
                             localStorage.setItem(`digiqa_daily_svc_comp_${selectedMonth}`, JSON.stringify(dailyServiceComposition));
-                            await api.saveSamplingComposition(selectedMonth, dailyComposition, dailyServiceComposition, selectedSubCategories);
+                            await api.saveSamplingComposition(selectedMonth, dailyComposition, dailyServiceComposition, selectedSubCategories, getCompExtraOptions());
                             showToast(`Komposisi ${dailyTotalPerQa} tiket/QA (7 Layanan Baku) periode ${selectedMonth} berhasil disimpan.`);
                           } catch (e) {
                             showToast(`Komposisi ${dailyTotalPerQa} tiket/QA tersimpan.`);

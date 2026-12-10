@@ -894,7 +894,7 @@ class IcrmUploadAndLookupTest extends TestCase
         CaAssessment::create([
             'idca' => 'CA-282334',
             'ticket_id' => '282334',
-            'icrm_ticket_id' => 'A3438748',
+            'icrm_ticket_id' => 'RPHK9911',
             'ichat_ticket_id' => '282334',
             'agent_name' => 'NOVAN AKBAR FERIANTYO',
             'employee_id' => $empIchat->id,
@@ -904,11 +904,11 @@ class IcrmUploadAndLookupTest extends TestCase
             'source' => 'CRM_RAW',
             'source_layanan' => 'Digilive',
             'source_ca' => '282334',
-            'hashtag' => '#ICHAT:282334 #ICRM:A3438748 #PELANGGAN:111000222333',
+            'hashtag' => '#ICHAT:282334 #ICRM:RPHK9911 #PELANGGAN:111000222333',
             'source_file' => 'report-conversation-2026-12-10.xlsx',
             'cso_classification' => 'VERIFIED_NAKER',
             'is_naker_verified' => true,
-            'summary' => 'Ref iCRM: A3438748 • LINK LOSS • [ALARM] ONT 48575443250ACFA8 : ONT TERDETEKSI OFFLINE.',
+            'summary' => 'Ref iCRM: RPHK9911 • LINK LOSS • [ALARM] ONT 48575443250ACFA8 : ONT TERDETEKSI OFFLINE.',
             'transaction_at' => '2026-12-09 11:00:00',
             'measurement_at' => '2026-12-09 11:00:00',
         ]);
@@ -955,5 +955,310 @@ class IcrmUploadAndLookupTest extends TestCase
             'service_id' => $digilive->id,
             'site_id' => $smg->id,
         ]);
+    }
+
+    public function test_daily_distribution_strict_sub_category_and_service_scope_filtering(): void
+    {
+        $smg = Site::firstOrCreate(['code' => 'SMG'], ['name' => 'SEMARANG', 'status' => true]);
+        $inbound = Service::firstOrCreate(['code' => 'INBOUND'], ['name' => 'Inbound', 'status' => true]);
+        $socmed = Service::firstOrCreate(['code' => 'SOCMED'], ['name' => 'Socmed', 'status' => true]);
+        $digilive = Service::firstOrCreate(['code' => 'DIGILIVE'], ['name' => 'Digilive', 'status' => true]);
+
+        \App\Models\User::create([
+            'name' => 'QA FILTER TEST',
+            'username' => 'qa_filter',
+            'email' => 'qa_filter@digiqa.id',
+            'role' => 'quality_assurance',
+            'status' => 'active',
+        ]);
+
+        $catInfo = \App\Models\Category::firstOrCreate(['service_id' => $inbound->id, 'name' => 'INFORMASI'], ['code' => 'INF', 'status' => true]);
+        $catKeluhan = \App\Models\Category::firstOrCreate(['service_id' => $digilive->id, 'name' => 'KELUHAN'], ['code' => 'KLH', 'status' => true]);
+
+        $subUbah = \App\Models\SubCategory::firstOrCreate(['category_id' => $catInfo->id, 'name' => 'UBAH DATA'], ['status' => true]);
+        $subDeakt = \App\Models\SubCategory::firstOrCreate(['category_id' => $catInfo->id, 'name' => 'DEAKTIVASI'], ['status' => true]);
+        $subPermDown = \App\Models\SubCategory::firstOrCreate(['category_id' => $catKeluhan->id, 'name' => 'PERMOHONAN DOWNGRADE'], ['status' => true]);
+        $subDownOnly = \App\Models\SubCategory::firstOrCreate(['category_id' => $catKeluhan->id, 'name' => 'DOWNGRADE'], ['status' => true]);
+
+        $empInb = \App\Models\Employee::create(['name' => 'CSO INB SATU', 'sip_id' => 'cso.inb1', 'status' => true]);
+        $empSoc = \App\Models\Employee::create(['name' => 'CSO SOC SATU', 'sip_id' => 'cso.soc1', 'status' => true]);
+        $empDig = \App\Models\Employee::create(['name' => 'CSO DIG SATU', 'sip_id' => 'cso.dig1', 'status' => true]);
+
+        \App\Models\EmployeeAssignment::create(['employee_id' => $empInb->id, 'service_id' => $inbound->id, 'sub_service' => 'CSO INBOUND', 'site_id' => $smg->id, 'status' => true]);
+        \App\Models\EmployeeAssignment::create(['employee_id' => $empSoc->id, 'service_id' => $socmed->id, 'sub_service' => 'CSO SOCMED', 'site_id' => $smg->id, 'status' => true]);
+        \App\Models\EmployeeAssignment::create(['employee_id' => $empDig->id, 'service_id' => $digilive->id, 'sub_service' => 'CSO DIGILIVE', 'site_id' => $smg->id, 'status' => true]);
+        \App\Services\Sampling\NakerVerificationService::syncAllAgentsFromNaker();
+
+        // Explicit sub-category DEAKTIVASI whose summary happens to mention "ubah data" MUST NOT match "UBAH DATA"
+        $deaktAsm = CaAssessment::create([
+            'idca' => 'CA-DEAKT1',
+            'ticket_id' => 'RDEAKT01',
+            'icrm_ticket_id' => 'RDEAKT01',
+            'agent_name' => 'CSO INB SATU',
+            'employee_id' => $empInb->id,
+            'site_id' => $smg->id,
+            'service_id' => $inbound->id,
+            'category_id' => $catInfo->id,
+            'sub_category_id' => $subDeakt->id,
+            'source' => 'CRM_RAW',
+            'source_layanan' => 'Inbound',
+            'cso_classification' => 'VERIFIED_NAKER',
+            'is_naker_verified' => true,
+            'summary' => 'User awalnya mau ubah data lalu minta DEAKTIVASI.',
+            'transaction_at' => '2026-12-09 10:00:00',
+        ]);
+        $this->assertFalse(\App\Services\Sampling\AutoDistributionEngineService::matchesSubCategoryList($deaktAsm, ['UBAH DATA']));
+
+        // Checklist "PERMOHONAN DOWNGRADE" MUST NOT strip "PERMOHONAN " down to "DOWNGRADE"
+        $downOnlyAsm = CaAssessment::create([
+            'idca' => 'CA-DOWN1',
+            'ticket_id' => 'RDOWN01',
+            'icrm_ticket_id' => 'RDOWN01',
+            'agent_name' => 'CSO DIG SATU',
+            'employee_id' => $empDig->id,
+            'site_id' => $smg->id,
+            'service_id' => $digilive->id,
+            'category_id' => $catKeluhan->id,
+            'sub_category_id' => $subDownOnly->id,
+            'source' => 'CRM_RAW',
+            'source_layanan' => 'Digilive',
+            'hashtag' => '#ICHAT:400001 #ICRM:RDOWN01',
+            'cso_classification' => 'VERIFIED_NAKER',
+            'is_naker_verified' => true,
+            'summary' => 'Down speed biasa.',
+            'transaction_at' => '2026-12-09 10:05:00',
+        ]);
+        $this->assertFalse(\App\Services\Sampling\AutoDistributionEngineService::matchesSubCategoryList($downOnlyAsm, ['PERMOHONAN DOWNGRADE']));
+
+        // Valid matching INFORMASI / UBAH DATA in Socmed (when service targets have SOSMED = 0)
+        CaAssessment::create([
+            'idca' => 'CA-SOCUBAH',
+            'ticket_id' => 'RSOCUBAH1',
+            'icrm_ticket_id' => 'RSOCUBAH1',
+            'agent_name' => 'CSO SOC SATU',
+            'employee_id' => $empSoc->id,
+            'site_id' => $smg->id,
+            'service_id' => $socmed->id,
+            'category_id' => $catInfo->id,
+            'sub_category_id' => $subUbah->id,
+            'source' => 'CRM_RAW',
+            'source_layanan' => 'Socmed',
+            'cso_classification' => 'VERIFIED_NAKER',
+            'is_naker_verified' => true,
+            'summary' => 'Permintaan UBAH DATA email.',
+            'transaction_at' => '2026-12-09 10:15:00',
+        ]);
+
+        CaAssessment::create([
+            'idca' => 'CA-PDOWN',
+            'ticket_id' => '400002',
+            'icrm_ticket_id' => 'RPDOWN1',
+            'ichat_ticket_id' => '400002',
+            'agent_name' => 'CSO DIG SATU',
+            'employee_id' => $empDig->id,
+            'site_id' => $smg->id,
+            'service_id' => $digilive->id,
+            'category_id' => $catKeluhan->id,
+            'sub_category_id' => $subPermDown->id,
+            'source' => 'CRM_RAW',
+            'source_layanan' => 'Digilive',
+            'hashtag' => '#ICHAT:400002 #ICRM:RPDOWN1',
+            'source_file' => 'report-conversation-2026-12-10.xlsx',
+            'cso_classification' => 'VERIFIED_NAKER',
+            'is_naker_verified' => true,
+            'summary' => 'PERMOHONAN DOWNGRADE layanan.',
+            'transaction_at' => '2026-12-09 10:20:00',
+        ]);
+
+        // Strict mode + kategori + respect_service_targets = false unlocks SOSMED, ignores DEAKTIVASI & plain DOWNGRADE
+        $resStrictAllSvc = \App\Services\Sampling\AutoDistributionEngineService::runDailyDistribution(
+            '2026-12',
+            '2026-12-10',
+            ['QA FILTER TEST'],
+            true,
+            ['INFORMASI' => 1, 'GANGGUAN' => 0, 'KELUHAN' => 1, 'PERMOHONAN' => 0],
+            ['INBOUND' => 1, 'MYICON' => 1, 'SOSMED' => 0],
+            'kategori',
+            [
+                'selected_sub_categories' => [
+                    'INFORMASI' => ['UBAH DATA'],
+                    'KELUHAN' => ['PERMOHONAN DOWNGRADE'],
+                ],
+                'strict_sub_category' => true,
+                'respect_service_targets' => false,
+            ]
+        );
+
+        $this->assertSame(2, $resStrictAllSvc['total_inserted']);
+        $this->assertDatabaseHas('sampling_assignments', ['ticket_id' => 'RSOCUBAH1', 'sub_category_name' => 'UBAH DATA']);
+        $this->assertDatabaseHas('sampling_assignments', ['ticket_id' => '400002', 'sub_category_name' => 'PERMOHONAN DOWNGRADE']);
+        $this->assertDatabaseMissing('sampling_assignments', ['ticket_id' => 'RDEAKT01']);
+        $this->assertDatabaseMissing('sampling_assignments', ['ticket_id' => 'RDOWN01']);
+    }
+
+    public function test_eliminate_all_ngaoss_a_prefix_and_bad_rating_across_import_keys_and_distribution(): void
+    {
+        $smg = Site::firstOrCreate(['code' => 'SMG'], ['name' => 'SEMARANG', 'status' => true]);
+        $inbound = Service::firstOrCreate(['code' => 'INBOUND'], ['name' => 'Inbound', 'status' => true]);
+        $digilive = Service::firstOrCreate(['code' => 'DIGILIVE'], ['name' => 'Digilive', 'status' => true]);
+        $socmed = Service::firstOrCreate(['code' => 'SOCMED'], ['name' => 'Socmed', 'status' => true]);
+
+        \App\Models\User::create([
+            'name' => 'QA NGAOSS ELIM',
+            'username' => 'qa_elim',
+            'email' => 'qa_elim@digiqa.id',
+            'role' => 'quality_assurance',
+            'status' => 'active',
+        ]);
+
+        $catGgn = \App\Models\Category::firstOrCreate(['service_id' => $digilive->id, 'name' => 'GANGGUAN'], ['code' => 'GGN', 'status' => true]);
+        \App\Models\Category::firstOrCreate(['service_id' => $inbound->id, 'name' => 'GANGGUAN'], ['code' => 'GGN_INB', 'status' => true]);
+        \App\Models\Category::firstOrCreate(['service_id' => $socmed->id, 'name' => 'GANGGUAN'], ['code' => 'GGN_SOC', 'status' => true]);
+
+        $empInb = \App\Models\Employee::create(['name' => 'IMAM OETOMO', 'sip_id' => 'CSO.02 IMAM', 'status' => true, 'site_id' => $smg->id]);
+        $empDig = \App\Models\Employee::create(['name' => 'ANOM WIDODO', 'sip_id' => 'CSO.02 ANOM', 'status' => true, 'site_id' => $smg->id]);
+        $empSoc = \App\Models\Employee::create(['name' => 'BERDIKA MADU', 'sip_id' => 'CSO.02 BERDIKA', 'status' => true, 'site_id' => $smg->id]);
+
+        \App\Models\EmployeeAssignment::create(['employee_id' => $empInb->id, 'service_id' => $inbound->id, 'sub_service' => 'CSO INBOUND', 'site_id' => $smg->id, 'status' => true]);
+        \App\Models\EmployeeAssignment::create(['employee_id' => $empDig->id, 'service_id' => $digilive->id, 'sub_service' => 'CSO DIGILIVE', 'site_id' => $smg->id, 'status' => true]);
+        \App\Models\EmployeeAssignment::create(['employee_id' => $empSoc->id, 'service_id' => $socmed->id, 'sub_service' => 'CSO SOCMED', 'site_id' => $smg->id, 'status' => true]);
+        \App\Services\Sampling\NakerVerificationService::syncAllAgentsFromNaker();
+
+        $ctrl = app(SamplingDistributionController::class);
+
+        // 1. Sync Bad Rating for clean-named Semarang Omni agent (no literal SMG prefix) & JKT row (must ignore JKT)
+        $syncRes = json_decode($ctrl->syncBadRatingElimination(new Request([
+            'period' => '2026-12',
+            'omni_bad_ratings' => [
+                ['Ticket Number' => '8356999', 'Rating' => '1', 'User' => 'Cust Bad', 'Agent' => 'BERDIKA MADU', 'Advice' => 'Lambat respon'],
+                ['Ticket Number' => '8356001', 'Rating' => '1', 'User' => 'Cust Jkt', 'Agent' => 'JKT ABI GALIH', 'Advice' => 'Jkt skip'],
+            ],
+            'ichat_bad_ratings' => [
+                ['ID Chat' => '282901', 'ID Tiket CRM' => 'RPHBAD01', 'Rating' => '2', 'namaAgen' => 'CSO.02 ANOM', 'comment' => 'Kurang jelas'],
+            ],
+        ]))->getContent(), true);
+
+        $this->assertTrue($syncRes['success']);
+        $this->assertSame(1, $syncRes['summary']['total_omni']);
+        $this->assertSame(1, $syncRes['summary']['total_ichat']);
+
+        // 2. getBadRatingEliminationKeys must include CS.02 & clean NAKER SMG agent (not just literal %SMG%)
+        $keysRes = json_decode($ctrl->getBadRatingEliminationKeys(new Request())->getContent(), true);
+        $this->assertTrue($keysRes['success']);
+        $this->assertContains('8356999', $keysRes['bad_rating_keys']);
+        $this->assertContains('282901', $keysRes['bad_rating_keys']);
+        $this->assertContains('RPHBAD01', $keysRes['bad_rating_keys']);
+        $this->assertNotContains('8356001', $keysRes['bad_rating_keys']);
+
+        // 3. Import CRM_RAW via QsfImportService: NGAOSS (A34..., A14..., #ICRM:A34...) must be blocked, DB Bad Rating flagged
+        $qsf = app(QsfImportService::class);
+        $prevRows = [
+            ['ticket_id' => 'A3435381', 'agent_name' => 'IMAM OETOMO', 'channel' => 'Inbound', 'category' => 'GANGGUAN', 'sub_category' => 'LINK LOSS', 'transaction_at' => '2026-12-09 10:00:00'],
+            ['ticket_id' => '282505', 'icrm_ticket_id' => 'A3431578', 'hashtag' => '#ICHAT:282505 #ICRM:A3431578', 'agent_name' => 'ANOM WIDODO', 'channel' => 'Digilive', 'category' => 'GANGGUAN', 'sub_category' => 'LINK LOSS', 'transaction_at' => '2026-12-09 10:05:00'],
+            ['ticket_id' => '282901', 'icrm_ticket_id' => 'RPHBAD01', 'hashtag' => '#ICHAT:282901 #ICRM:RPHBAD01', 'agent_name' => 'ANOM WIDODO', 'channel' => 'Digilive', 'category' => 'GANGGUAN', 'sub_category' => 'LINK LOSS', 'transaction_at' => '2026-12-09 10:10:00'],
+            ['ticket_id' => 'RPHVALID1', 'icrm_ticket_id' => 'RPHVALID1', 'agent_name' => 'IMAM OETOMO', 'channel' => 'Inbound', 'category' => 'GANGGUAN', 'sub_category' => 'LINK LOSS', 'transaction_at' => '2026-12-09 10:15:00'],
+        ];
+        $preview = $qsf->preview($prevRows, 'Auto', 'Matched.xlsx', 'CRM_RAW');
+        $this->assertFalse($preview['items'][0]['is_valid']);
+        $this->assertFalse($preview['items'][1]['is_valid']);
+        $this->assertTrue($preview['items'][3]['is_valid']);
+
+        $impRes = $qsf->import($prevRows, 'Auto', 'Matched.xlsx', 'upsert', null, [
+            'import_type' => 'CRM_RAW',
+        ]);
+        $this->assertTrue($impRes['success']);
+        $this->assertDatabaseMissing('ca_assessments', ['ticket_id' => 'A3435381']);
+        $this->assertDatabaseMissing('ca_assessments', ['ticket_id' => '282505']);
+        $this->assertDatabaseHas('ca_assessments', ['ticket_id' => '282901', 'is_bad_rating' => 1]);
+        $this->assertDatabaseHas('ca_assessments', ['ticket_id' => 'RPHVALID1', 'is_bad_rating' => 0]);
+
+        // 4. Directly seed already-leaked NGAOSS (A34..., A09..., #ICRM:A...) & DB-matched Bad Rating into ca_assessments
+        // AND an already-leaked untouched ASSIGNED NGAOSS assignment ("on monitoring")
+        $leakedNgaoss = CaAssessment::create([
+            'idca' => 'CA-LEAK-A',
+            'ticket_id' => '8356550',
+            'icrm_ticket_id' => 'A3433746',
+            'omni_ticket_id' => '8356550',
+            'agent_name' => 'BERDIKA MADU',
+            'employee_id' => $empSoc->id,
+            'site_id' => $smg->id,
+            'service_id' => $socmed->id,
+            'category_id' => $catGgn->id,
+            'source' => 'CRM_RAW',
+            'source_layanan' => 'Socmed',
+            'hashtag' => '#OMNI:8356550 #ICRM:A3433746',
+            'cso_classification' => 'VERIFIED_NAKER',
+            'is_naker_verified' => true,
+            'summary' => 'Ref iCRM: A3433746',
+            'transaction_at' => '2026-12-09 11:00:00',
+        ]);
+        CaAssessment::create([
+            'idca' => 'CA-LEAK-A09',
+            'ticket_id' => 'A0999888',
+            'icrm_ticket_id' => 'A0999888',
+            'agent_name' => 'IMAM OETOMO',
+            'employee_id' => $empInb->id,
+            'site_id' => $smg->id,
+            'service_id' => $inbound->id,
+            'category_id' => $catGgn->id,
+            'source' => 'CRM_RAW',
+            'source_layanan' => 'Inbound',
+            'cso_classification' => 'VERIFIED_NAKER',
+            'is_naker_verified' => true,
+            'summary' => 'Tiket awalan A09...',
+            'transaction_at' => '2026-12-09 11:05:00',
+        ]);
+        CaAssessment::create([
+            'idca' => 'CA-BR-OMNI',
+            'ticket_id' => '8356999',
+            'omni_ticket_id' => '8356999',
+            'agent_name' => 'BERDIKA MADU',
+            'employee_id' => $empSoc->id,
+            'site_id' => $smg->id,
+            'service_id' => $socmed->id,
+            'category_id' => $catGgn->id,
+            'source' => 'CRM_RAW',
+            'source_layanan' => 'Socmed',
+            'is_bad_rating' => false,
+            'cso_classification' => 'VERIFIED_NAKER',
+            'is_naker_verified' => true,
+            'summary' => 'Bad rating omni stored without flag',
+            'transaction_at' => '2026-12-09 11:10:00',
+        ]);
+
+        // Pre-existing untouched ASSIGNED NGAOSS ticket already in Monitoring queue
+        $period = \App\Services\Sampling\SamplingTargetEngineService::getOrCreatePeriod('2026-12');
+        $staleNgaossSa = \App\Models\SamplingAssignment::create([
+            'sampling_period_id' => $period->id,
+            'assessment_id' => $leakedNgaoss->id,
+            'ticket_id' => '8356550',
+            'icrm_ticket_id' => 'A3433746',
+            'omni_ticket_id' => '8356550',
+            'evaluator_name' => 'QA NGAOSS ELIM',
+            'service_id' => $socmed->id,
+            'site_id' => $smg->id,
+            'channel' => 'Socmed',
+            'assignment_type' => 'MANDATORY',
+            'status' => 'ASSIGNED',
+            'assigned_at' => '2026-12-10 09:00:00',
+        ]);
+
+        $distRes = \App\Services\Sampling\AutoDistributionEngineService::runDailyDistribution(
+            '2026-12',
+            '2026-12-10',
+            ['QA NGAOSS ELIM'],
+            false,
+            ['INFORMASI' => 0, 'GANGGUAN' => 5, 'KELUHAN' => 0, 'PERMOHONAN' => 0],
+            ['INBOUND' => 2, 'MYICON' => 2, 'SOSMED' => 2]
+        );
+
+        // Leaked NGAOSS assignment was cancelled and NEVER sampled again; only RPHVALID1 enters Monitoring
+        $this->assertDatabaseHas('sampling_assignments', ['id' => $staleNgaossSa->id, 'status' => 'CANCELLED']);
+        $this->assertDatabaseMissing('sampling_assignments', ['ticket_id' => '8356550', 'status' => 'ASSIGNED']);
+        $this->assertDatabaseMissing('sampling_assignments', ['ticket_id' => 'A0999888']);
+        $this->assertDatabaseMissing('sampling_assignments', ['ticket_id' => '282901']);
+        $this->assertDatabaseMissing('sampling_assignments', ['ticket_id' => '8356999']);
+        $this->assertDatabaseHas('sampling_assignments', ['ticket_id' => 'RPHVALID1', 'status' => 'ASSIGNED']);
+        $this->assertSame(1, $distRes['total_inserted']);
     }
 }

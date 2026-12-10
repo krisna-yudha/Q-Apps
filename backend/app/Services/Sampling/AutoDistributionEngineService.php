@@ -195,9 +195,16 @@ class AutoDistributionEngineService
         $subName = self::resolveSubCategoryName($asm);
         $strippedSub = trim((string)preg_replace('/^(INFORMASI|KELUHAN|GANGGUAN|PERMOHONAN)\s*[-:]\s*/i', '', $subName));
         $compactSub = preg_replace('/[\s\-_]+/', '', $strippedSub);
+        $placeholderSubs = [
+            '', '-', 'N/A', 'UMUM', 'OTHER', 'LAINNYA',
+            'MYICON+ LIVECHAT', 'MYICON+ LIVE CHAT', 'MYICON+ (LIVE CHAT)',
+            'LIVECHAT', 'LIVE CHAT', 'SOCMED INTERACTION', 'BELUM TERKLASIFIKASI (ICRM)',
+        ];
+        $normSubCheck = strtoupper(preg_replace('/\s+/', ' ', $subName));
+        $isPlaceholderSub = in_array($normSubCheck, $placeholderSubs, true);
         $summary = strtoupper(trim((string)($asm->summary ?? ($asm->notes ?? ''))));
         $hashtag = strtoupper(trim((string)($asm->hashtag ?? '')));
-        $haystack = "{$subName} {$summary} {$hashtag}";
+        $haystack = $isPlaceholderSub ? "{$subName} {$summary} {$hashtag}" : $subName;
 
         foreach ($subCategoryChecklist as $item) {
             $needle = strtoupper(trim((string)$item));
@@ -208,8 +215,9 @@ class AutoDistributionEngineService
                 $needle = trim($needle);
             }
 
-            // Strip common category prefixes like "INFORMASI - " or "KELUHAN " for flexible matching
-            $stripped = preg_replace('/^(INFORMASI|KELUHAN|GANGGUAN|PERMOHONAN)\s*[-:]?\s*/i', '', $needle);
+            // Hanya kupas prefix kategori jika memakai pemisah eksplisit ("KELUHAN - ..." / "INFORMASI: ..."),
+            // jangan memotong nama sub-kategori resmi seperti "PERMOHONAN DOWNGRADE" / "PERMOHONAN UBAH DATA".
+            $stripped = preg_replace('/^(INFORMASI|KELUHAN|GANGGUAN|PERMOHONAN)\s*[-:]\s*/i', '', $needle);
             $stripped = trim((string)$stripped);
             if ($stripped === '') $stripped = $needle;
             $compactNeedle = preg_replace('/[\s\-_]+/', '', $stripped);
@@ -223,7 +231,7 @@ class AutoDistributionEngineService
             if (str_contains($subName, $needle) || ($stripped !== '' && str_contains($subName, $stripped))) {
                 return true;
             }
-            if ($stripped !== '' && strlen($stripped) >= 4 && str_contains($haystack, $stripped)) {
+            if ($isPlaceholderSub && $stripped !== '' && strlen($stripped) >= 4 && str_contains($haystack, $stripped)) {
                 return true;
             }
         }
@@ -1144,14 +1152,26 @@ class AutoDistributionEngineService
 
         $weeklyTargets = $period->weekly_quota_targets ?: [];
         $csoPolicy = $period->cso_sampling_policy ?: [];
-        $weeklyCsoMode = (int)($options['weekly_cso_mode'] ?? ($weeklyTargets['cso_modes'][$activeWeekKey] ?? ($csoPolicy['mandatory_per_cso'] ?? 1)));
+        $explicitCsoMode = (isset($options['weekly_cso_mode']) && (int)$options['weekly_cso_mode'] > 0)
+            ? max(1, min(self::MAX_PER_AGENT_PER_QA_MONTHLY, (int)$options['weekly_cso_mode']))
+            : null;
+        $weeklyCsoMode = $explicitCsoMode ?? (int)($weeklyTargets['cso_modes'][$activeWeekKey] ?? ($csoPolicy['mandatory_per_cso'] ?? 1));
         $weeklyCsoMode = max(1, min(self::MAX_PER_AGENT_PER_QA_MONTHLY, $weeklyCsoMode));
 
         $rawSubCategories = array_key_exists('selected_sub_categories', $options)
             ? (array)$options['selected_sub_categories']
             : ($period->selected_sub_categories ?: []);
         $selectedSubCategories = self::normalizeSubCategorySelections($rawSubCategories);
-        $strictSubCategory = (bool)($options['strict_sub_category'] ?? false);
+        $strictSubCategory = array_key_exists('strict_sub_category', $options)
+            ? (bool)$options['strict_sub_category']
+            : (bool)($csoPolicy['strict_sub_category'] ?? false);
+        $respectServiceTargets = array_key_exists('respect_service_targets', $options)
+            ? (bool)$options['respect_service_targets']
+            : ($activeMode === 'layanan' || (bool)($csoPolicy['respect_service_targets_in_kategori'] ?? false));
+        $enforceServiceCaps = ($activeMode === 'layanan') || $respectServiceTargets;
+        $strictCluster = array_key_exists('strict_cluster', $options)
+            ? (bool)$options['strict_cluster']
+            : (bool)($csoPolicy['strict_cluster'] ?? false);
         $qaCustomRules = $period->qa_custom_category_rules ?: [];
         $qaExceptionsInput = array_map(fn($n) => strtoupper(trim((string)$n)), (array)($options['qa_exceptions'] ?? []));
 
@@ -1278,6 +1298,7 @@ class AutoDistributionEngineService
             ->orderBy('id', 'asc')
             ->get();
 
+        $eliminationLookup = self::getEliminationLookup();
         $mismatchedAssignedIds = [];
         $seenTodayCsoKeys = [];
         foreach ($activeTodayRows as $saRow) {
@@ -1291,14 +1312,23 @@ class AutoDistributionEngineService
                 $candCheck = $saRow->assessment ?: $saRow;
                 $saTid = (string)($saRow->ticket_id ?? ($candCheck->ticket_id ?? ''));
                 $saSourceCa = (string)($candCheck->source_ca ?? '');
-                if (self::isNonCsoAlarmTicket($saTid, $saSourceCa, $candCheck)) {
-                    $mismatchedAssignedIds[] = $saRow->id;
-                    continue;
-                }
                 if (!$saRow->assessment) {
                     $candCheck->source_layanan = $saRow->channel;
                     $candCheck->agent_name = $saRow->agent?->name;
                     $candCheck->employee_id = $saRow->agent?->nik;
+                    if (!isset($candCheck->icrm_ticket_id) && $saRow->icrm_ticket_id) {
+                        $candCheck->icrm_ticket_id = $saRow->icrm_ticket_id;
+                    }
+                }
+                if (self::isNonCsoAlarmTicket($saTid, $saSourceCa, $candCheck)) {
+                    $mismatchedAssignedIds[] = $saRow->id;
+                    continue;
+                }
+                if (!in_array(strtoupper((string)$saRow->assignment_type), ['BAD_RATING', 'ADDITIONAL'], true)) {
+                    if (!empty($saRow->is_bad_rating) || self::isEliminatedTicket($candCheck, $eliminationLookup)) {
+                        $mismatchedAssignedIds[] = $saRow->id;
+                        continue;
+                    }
                 }
                 [$isValidNaker] = self::validateCandidateAgainstMasterNaker($candCheck, $nakerCaches);
                 if (!$isValidNaker || $alreadyHasToday) {
@@ -1452,9 +1482,19 @@ class AutoDistributionEngineService
                   ->where('agent_name', 'not like', '%NGAOSS%')
                   ->where('agent_name', 'not like', '%RSBS-INT%');
             })
-            ->where(function($q) {
-                $q->where('ticket_id', 'not like', 'A14%')
-                  ->where('ticket_id', 'not like', 'A1480306%');
+            ->where(function ($q) {
+                $q->where('is_bad_rating', false)->orWhereNull('is_bad_rating');
+            })
+            ->where(function ($q) {
+                self::applyExcludeNgaossTicketFilter($q, 'ticket_id', true);
+                self::applyExcludeNgaossTicketFilter($q, 'icrm_ticket_id', true);
+            })
+            ->where(function ($q) {
+                $q->where('is_bad_rating', false)->orWhereNull('is_bad_rating');
+            })
+            ->where(function ($q) {
+                self::applyExcludeNgaossTicketFilter($q, 'ticket_id', true);
+                self::applyExcludeNgaossTicketFilter($q, 'icrm_ticket_id', true);
             })
             ->where(function($q) {
                 $q->whereNull('summary')
@@ -1503,7 +1543,6 @@ class AutoDistributionEngineService
         ];
 
         $seenCandidateTicketIds = [];
-        $eliminationLookup = self::getEliminationLookup();
 
         foreach ($allAssessments as $asm) {
             // Validasi interaksi Human Agent vs Bot/NOC/Otomasi & Ambigu (SOP Rule)
@@ -1755,9 +1794,12 @@ class AutoDistributionEngineService
             return array_values(array_unique($missing));
         };
 
-        // Helper: Per-Service Bucket Capacity (Harian, Mingguan Email max 2/mgg, Bulanan 133/8/56) & Multiplier CSO (Myicon 1x, Email & Inbound 2x)
-        $getMaxCsoForService = function (string $svc) use ($isScheme197): int {
-            if ($isScheme197 && isset(self::SERVICE_QUOTA_SCHEMA_197[$svc])) {
+        // Helper: Per-Service Bucket Capacity (Harian, Mingguan Email max 2/mgg, Bulanan 133/8/56) & Multiplier CSO
+        $getMaxCsoForService = function (string $svc) use ($isScheme197, $explicitCsoMode, $enforceServiceCaps): int {
+            if ($explicitCsoMode !== null) {
+                return $explicitCsoMode;
+            }
+            if ($isScheme197 && $enforceServiceCaps && isset(self::SERVICE_QUOTA_SCHEMA_197[$svc])) {
                 return (int)self::SERVICE_QUOTA_SCHEMA_197[$svc]['max_per_cso'];
             }
             return self::MAX_PER_AGENT_PER_QA_MONTHLY;
@@ -1768,14 +1810,17 @@ class AutoDistributionEngineService
             &$weeklyServiceCountPerQa,
             &$monthlyServiceCountPerQa,
             $serviceTargets,
-            $isScheme197
+            $isScheme197,
+            $enforceServiceCaps
         ): bool {
-            $dailyCap = (int)($serviceTargets[$svc] ?? 0);
-            if ($dailyCap <= 0) {
-                return false;
-            }
-            if (!$allowDailyFlex && ($serviceCountPerQa[$qaName][$svc] ?? 0) >= $dailyCap) {
-                return false;
+            if ($enforceServiceCaps) {
+                $dailyCap = (int)($serviceTargets[$svc] ?? 0);
+                if ($dailyCap <= 0) {
+                    return false;
+                }
+                if (!$allowDailyFlex && ($serviceCountPerQa[$qaName][$svc] ?? 0) >= $dailyCap) {
+                    return false;
+                }
             }
             if ($isScheme197 && isset(self::SERVICE_QUOTA_SCHEMA_197[$svc])) {
                 $rule = self::SERVICE_QUOTA_SCHEMA_197[$svc];
@@ -1877,23 +1922,39 @@ class AutoDistributionEngineService
                             'LIVECHAT', 'LIVE CHAT', 'BELUM TERKLASIFIKASI (ICRM)',
                         ], true);
 
-                        // Compute priority rank (1 = best; placeholder sub-category selalu diprioritaskan paling akhir)
-                        if ($currentQaAgentCount === 0 && $inActiveCluster && $matchesSub) {
-                            $rank = 1;
-                        } elseif ($currentQaAgentCount === 0 && $inActiveCluster) {
-                            $rank = 2;
-                        } elseif ($currentQaAgentCount === 0 && $matchesSub) {
-                            $rank = 3;
-                        } elseif ($currentQaAgentCount === 0) {
-                            $rank = 4;
-                        } elseif ($inActiveCluster && $matchesSub) {
-                            $rank = 5;
-                        } elseif ($inActiveCluster) {
-                            $rank = 6;
-                        } elseif ($matchesSub) {
-                            $rank = 7;
+                        // Prioritaskan sub-kategori terpilih (#1) sebelum klaster/fallback jika kategori punya ceklis
+                        if (!empty($catSubChecklist)) {
+                            if ($matchesSub) {
+                                if ($currentQaAgentCount === 0 && $inActiveCluster) {
+                                    $rank = 1;
+                                } elseif ($currentQaAgentCount === 0) {
+                                    $rank = 2;
+                                } elseif ($inActiveCluster) {
+                                    $rank = 3;
+                                } else {
+                                    $rank = 4;
+                                }
+                            } else {
+                                if ($currentQaAgentCount === 0 && $inActiveCluster) {
+                                    $rank = 5;
+                                } elseif ($currentQaAgentCount === 0) {
+                                    $rank = 6;
+                                } elseif ($inActiveCluster) {
+                                    $rank = 7;
+                                } else {
+                                    $rank = 8;
+                                }
+                            }
                         } else {
-                            $rank = 8;
+                            if ($currentQaAgentCount === 0 && $inActiveCluster) {
+                                $rank = 1;
+                            } elseif ($currentQaAgentCount === 0) {
+                                $rank = 2;
+                            } elseif ($inActiveCluster) {
+                                $rank = 3;
+                            } else {
+                                $rank = 4;
+                            }
                         }
 
                         if ($isPlaceholderSub) {
@@ -2019,7 +2080,9 @@ class AutoDistributionEngineService
         // FASE 0: Pengecualian Distribusi per QA (Prioritas Kejar Kategori / Sub-Kategori Belum Achieve)
         $exceptionQaNames = [];
         $allLayananList = ['MYICON', 'DIGI DM', 'INBOUND', 'EMAIL', 'SOSMED', 'OUTBOND', 'BACK OFFICE'];
-        $activeFase0Services = array_values(array_filter($allLayananList, fn($s) => (int)($serviceTargets[$s] ?? 0) > 0));
+        $activeFase0Services = $enforceServiceCaps
+            ? array_values(array_filter($allLayananList, fn($s) => (int)($serviceTargets[$s] ?? 0) > 0))
+            : $allLayananList;
         if (empty($activeFase0Services)) {
             $activeFase0Services = $allLayananList;
         }
@@ -2040,12 +2103,19 @@ class AutoDistributionEngineService
                     $allowedExCats = ['INFORMASI', 'KELUHAN', 'GANGGUAN', 'PERMOHONAN'];
                 }
 
+                $allow2xEx = $explicitCsoMode !== null ? ($explicitCsoMode >= 2) : ($weeklyCsoMode >= 2);
                 // Loop up to daily quota prioritizing unachieved sub-categories, 1x CSO first, then 2x optional (NEVER 3x)
                 while (($allocatedPerQa[$qaName]['TOTAL'] ?? 0) < $dailyTotalPerQa) {
-                    $picked = $findBestCandidate($qaName, $allowedExCats, $activeFase0Services, $customSubCats, true, false, false, 1)
-                        ?? $findBestCandidate($qaName, $allowedExCats, $activeFase0Services, $customSubCats, true, false, true, 1)
-                        ?? $findBestCandidate($qaName, $allowedExCats, $activeFase0Services, $customSubCats, true, true, true, 1)
-                        ?? $findBestCandidate($qaName, $allowedExCats, $activeFase0Services, $customSubCats, false, ($weeklyCsoMode >= 2), true, 1);
+                    $picked = $findBestCandidate($qaName, $allowedExCats, $activeFase0Services, $customSubCats, true, false, false, 1);
+                    if (!$picked && !$strictCluster) {
+                        $picked = $findBestCandidate($qaName, $allowedExCats, $activeFase0Services, $customSubCats, true, false, true, 1);
+                    }
+                    if (!$picked && $allow2xEx) {
+                        $picked = $findBestCandidate($qaName, $allowedExCats, $activeFase0Services, $customSubCats, true, true, !$strictCluster, 1);
+                    }
+                    if (!$picked) {
+                        $picked = $findBestCandidate($qaName, $allowedExCats, $activeFase0Services, $customSubCats, false, $allow2xEx, !$strictCluster, 1);
+                    }
 
                     if (!$picked) break;
                     [$cand, $cat, $svc, $idx] = $picked;
@@ -2076,7 +2146,7 @@ class AutoDistributionEngineService
                         if (($serviceCountPerQa[$qaName][$svc] ?? 0) >= $svcTarget) continue;
                         if ($allocatedPerQa[$qaName]['TOTAL'] >= $dailyTotalPerQa) continue;
 
-                        // Hanya ambil kategori yang kuotanya > 0 (e.g. Informasi & Keluhan) dan masih defisit
+                        // Hanya ambil kategori yang kuotanya > 0 dan masih memiliki defisit kuota QA ini
                         $candidateCats = [];
                         foreach ($activeAllowedCategories as $c) {
                             $cTarget = $categoryTargets[$c] ?? 0;
@@ -2086,18 +2156,26 @@ class AutoDistributionEngineService
                             }
                         }
                         usort($candidateCats, fn($a, $b) => $b['deficit'] <=> $a['deficit']);
-                        $orderedCats = !empty($candidateCats) ? array_map(fn($item) => $item['cat'], $candidateCats) : $activeAllowedCategories;
+                        $orderedCats = array_map(fn($item) => $item['cat'], $candidateCats);
+                        if (empty($orderedCats)) {
+                            if ($svcSum > $catSum && ($allocatedPerQa[$qaName]['TOTAL'] ?? 0) >= $catSum) {
+                                $orderedCats = $activeAllowedCategories;
+                            } else {
+                                continue;
+                            }
+                        }
 
-                        // Prioritas bertingkat:
-                        // 1. Kluster Aktif + 1x Wajib + Sub-Kategori Tercentang
-                        // 2. Cross-Kluster + 1x Wajib
-                        // 3. Opsional 2x (Pada Skema 197: EMAIL & INBOUND boleh 2x; MYICON tetap terkunci 1x)
-                        $allow2xForSvc = $isScheme197 ? ($getMaxCsoForService($svc) >= 2) : ($weeklyCsoMode >= 2);
-                        $picked = $findBestCandidate($qaName, $orderedCats, [$svc], $selectedSubCategories, $strictSubCategory, false, false, 1)
-                            ?? $findBestCandidate($qaName, $orderedCats, [$svc], $selectedSubCategories, $strictSubCategory, false, true, 1);
+                        // Prioritas bertingkat sesuai pengaturan CSO & Klaster
+                        $allow2xForSvc = $explicitCsoMode !== null
+                            ? ($explicitCsoMode >= 2)
+                            : ($isScheme197 ? ($getMaxCsoForService($svc) >= 2) : ($weeklyCsoMode >= 2));
 
+                        $picked = $findBestCandidate($qaName, $orderedCats, [$svc], $selectedSubCategories, $strictSubCategory, false, false, 1);
+                        if (!$picked && !$strictCluster) {
+                            $picked = $findBestCandidate($qaName, $orderedCats, [$svc], $selectedSubCategories, $strictSubCategory, false, true, 1);
+                        }
                         if (!$picked && $allow2xForSvc) {
-                            $picked = $findBestCandidate($qaName, $orderedCats, [$svc], $selectedSubCategories, $strictSubCategory, true, true, 1);
+                            $picked = $findBestCandidate($qaName, $orderedCats, [$svc], $selectedSubCategories, $strictSubCategory, true, !$strictCluster, 1);
                         }
 
                         if ($picked) {
@@ -2108,19 +2186,23 @@ class AutoDistributionEngineService
                 }
             }
         } else {
-            // Mode Kategori: Hanya kategori dengan target > 0 (e.g. INFORMASI: 5, KELUHAN: 5; GANGGUAN: 0, PERMOHONAN: 0)
+            // Mode Kategori: Hanya kategori dengan target > 0 (layanan mengikuti batas 7 Layanan jika diaktifkan, atau bebas semua layanan)
             foreach ($activeAllowedCategories as $cat) {
                 $catTarget = $categoryTargets[$cat] ?? 0;
                 if ($catTarget <= 0) continue;
 
                 $prefServices = $serviceDiversityPref[$cat] ?? ['INBOUND', 'MYICON', 'SOSMED', 'EMAIL', 'DIGI DM', 'OUTBOND', 'BACK OFFICE'];
+                $allowedSvcList = $enforceServiceCaps
+                    ? array_values(array_filter($prefServices, fn($s) => (int)($serviceTargets[$s] ?? 0) > 0))
+                    : $prefServices;
+                if (empty($allowedSvcList)) continue;
 
                 for ($slot = 1; $slot <= $catTarget; $slot++) {
                     foreach ($normalQaNames as $qaName) {
                         if (($allocatedPerQa[$qaName][$cat] ?? 0) >= $catTarget) continue;
                         if ($allocatedPerQa[$qaName]['TOTAL'] >= $dailyTotalPerQa) continue;
 
-                        $orderedServices = $prefServices;
+                        $orderedServices = $allowedSvcList;
                         usort($orderedServices, function ($s1, $s2) use ($serviceCountPerQa, $serviceTargets, $qaName) {
                             $def1 = ($serviceTargets[$s1] ?? 0) - ($serviceCountPerQa[$qaName][$s1] ?? 0);
                             $def2 = ($serviceTargets[$s2] ?? 0) - ($serviceCountPerQa[$qaName][$s2] ?? 0);
@@ -2128,12 +2210,16 @@ class AutoDistributionEngineService
                             return ($serviceCountPerQa[$qaName][$s1] ?? 0) <=> ($serviceCountPerQa[$qaName][$s2] ?? 0);
                         });
 
-                        $allow2xCat = $isScheme197 || ($weeklyCsoMode >= 2);
-                        $picked = $findBestCandidate($qaName, [$cat], $orderedServices, $selectedSubCategories, $strictSubCategory, false, false, 1)
-                            ?? $findBestCandidate($qaName, [$cat], $orderedServices, $selectedSubCategories, $strictSubCategory, false, true, 1);
+                        $allow2xCat = $explicitCsoMode !== null
+                            ? ($explicitCsoMode >= 2)
+                            : ($isScheme197 || ($weeklyCsoMode >= 2));
 
+                        $picked = $findBestCandidate($qaName, [$cat], $orderedServices, $selectedSubCategories, $strictSubCategory, false, false, 1);
+                        if (!$picked && !$strictCluster) {
+                            $picked = $findBestCandidate($qaName, [$cat], $orderedServices, $selectedSubCategories, $strictSubCategory, false, true, 1);
+                        }
                         if (!$picked && $allow2xCat) {
-                            $picked = $findBestCandidate($qaName, [$cat], $orderedServices, $selectedSubCategories, $strictSubCategory, true, true, 1);
+                            $picked = $findBestCandidate($qaName, [$cat], $orderedServices, $selectedSubCategories, $strictSubCategory, true, !$strictCluster, 1);
                         }
 
                         if ($picked) {
@@ -2145,25 +2231,28 @@ class AutoDistributionEngineService
             }
         }
 
-        // FASE 2: Safety Backfill (Ketat: Hanya layanan dengan target > 0 & cap mingguan/bulanan tersedia, max 1x CSO/hari)
-        $activeServiceList = array_values(array_filter($allLayananList, fn($s) => (int)($serviceTargets[$s] ?? 0) > 0));
+        // FASE 2: Safety Backfill (Menjaga ketat batas kuota Layanan, Kategori, & Ceklis Sub-Kategori; hanya melonggarkan klaster/2x jika diizinkan)
+        $activeServiceList = $enforceServiceCaps
+            ? array_values(array_filter($allLayananList, fn($s) => (int)($serviceTargets[$s] ?? 0) > 0))
+            : $allLayananList;
         if (empty($activeServiceList)) {
-            $activeServiceList = $allLayananList;
+            $activeServiceList = $enforceServiceCaps ? [] : $allLayananList;
         }
         for ($safetyPass = 1; $safetyPass <= 3; $safetyPass++) {
-            $allowCross = ($safetyPass >= 2);
-            $allowDailyFlex = ($safetyPass >= 2);
-            $allowOpt2x = ($safetyPass >= 3) && ($isScheme197 || $weeklyCsoMode >= 2);
+            $allowCross = !$strictCluster && ($safetyPass >= 2);
+            $allowDailyFlex = false; // Patuhi kuota 7 Layanan secara ketat jika diaktifkan
+            $allowOpt2x = ($safetyPass >= 3) && ($explicitCsoMode !== null ? ($explicitCsoMode >= 2) : ($weeklyCsoMode >= 2 || ($isScheme197 && $enforceServiceCaps)));
             $maxToday = 1; // Ketat: max 1 tiket per CSO per hari
             $anyAssigned = false;
 
             foreach ($normalQaNames as $qaName) {
                 while ($allocatedPerQa[$qaName]['TOTAL'] < $dailyTotalPerQa) {
                     $deficitCats = array_values(array_filter($activeAllowedCategories, fn($c) => ($allocatedPerQa[$qaName][$c] ?? 0) < ($categoryTargets[$c] ?? 0)));
-                    $catsToTry = !empty($deficitCats) ? $deficitCats : ($activeMode === 'layanan' ? $activeAllowedCategories : []);
+                    $catsToTry = !empty($deficitCats)
+                        ? $deficitCats
+                        : (($enforceServiceCaps && $svcSum > $catSum && ($allocatedPerQa[$qaName]['TOTAL'] ?? 0) >= $catSum) ? $activeAllowedCategories : []);
                     if (empty($catsToTry)) break;
 
-                    // Hanya coba layanan aktif yang masih di bawah batas mingguan (Email max 2/mgg) & bulanan (flex +1 bila layanan lain terbentur cap)
                     $eligibleSvcs = array_values(array_filter($activeServiceList, fn($s) => $canAssignServiceForQa($qaName, $s, $allowDailyFlex)));
                     if (empty($eligibleSvcs)) break;
 
@@ -2175,10 +2264,6 @@ class AutoDistributionEngineService
                     });
 
                     $picked = $findBestCandidate($qaName, $catsToTry, $eligibleSvcs, $selectedSubCategories, $strictSubCategory, $allowOpt2x, $allowCross, $maxToday, $allowDailyFlex);
-                    $hasAnySubSelected = array_sum(array_map('count', $selectedSubCategories)) > 0;
-                    if (!$picked && !$strictSubCategory && $hasAnySubSelected) {
-                        $picked = $findBestCandidate($qaName, $catsToTry, $eligibleSvcs, [], false, $allowOpt2x, $allowCross, $maxToday, $allowDailyFlex);
-                    }
                     if (!$picked) break;
 
                     [$cand, $cat, $lay, $idx] = $picked;
@@ -2300,12 +2385,16 @@ class AutoDistributionEngineService
         }
 
         return [
-            'period'                => $periodCode,
-            'distribution_mode'     => 'CUSTOM_DAILY_SERVICE_AND_CATEGORY_QUOTA',
-            'target_date'           => $targetDateString,
-            'active_week'           => $activeWeekKey,
-            'weekly_cso_mode'       => $weeklyCsoMode,
-            'exception_qas'         => array_keys($exceptionQaNames),
+            'period'                  => $periodCode,
+            'distribution_mode'       => 'CUSTOM_DAILY_SERVICE_AND_CATEGORY_QUOTA',
+            'active_mode'             => $activeMode,
+            'target_date'             => $targetDateString,
+            'active_week'             => $activeWeekKey,
+            'weekly_cso_mode'         => $weeklyCsoMode,
+            'strict_sub_category'     => $strictSubCategory,
+            'respect_service_targets' => $respectServiceTargets,
+            'strict_cluster'          => $strictCluster,
+            'exception_qas'           => array_keys($exceptionQaNames),
             'selected_sub_categories' => $selectedSubCategories,
             'allocated_sub_categories'=> $allocatedSubCategories,
             'service_targets'         => $serviceTargets,
@@ -2464,6 +2553,13 @@ class AutoDistributionEngineService
                   ->where('agent_name', 'not like', '%NOC%')
                   ->where('agent_name', 'not like', '%NGAOSS%')
                   ->where('agent_name', 'not like', '%RSBS-INT%');
+            })
+            ->where(function ($q) {
+                $q->where('is_bad_rating', false)->orWhereNull('is_bad_rating');
+            })
+            ->where(function ($q) {
+                self::applyExcludeNgaossTicketFilter($q, 'ticket_id', true);
+                self::applyExcludeNgaossTicketFilter($q, 'icrm_ticket_id', true);
             })
             ->where(function($q) use ($earliestAllowedDate, $latestAllowedDate) {
                 $q->whereBetween('transaction_at', [$earliestAllowedDate, $latestAllowedDate])
@@ -3004,9 +3100,19 @@ class AutoDistributionEngineService
                   ->where('agent_name', 'not like', '%NGAOSS%')
                   ->where('agent_name', 'not like', '%RSBS-INT%');
             })
-            ->where(function($q) {
-                $q->where('ticket_id', 'not like', 'A14%')
-                  ->where('ticket_id', 'not like', 'A1480306%');
+            ->where(function ($q) {
+                $q->where('is_bad_rating', false)->orWhereNull('is_bad_rating');
+            })
+            ->where(function ($q) {
+                self::applyExcludeNgaossTicketFilter($q, 'ticket_id', true);
+                self::applyExcludeNgaossTicketFilter($q, 'icrm_ticket_id', true);
+            })
+            ->where(function ($q) {
+                $q->where('is_bad_rating', false)->orWhereNull('is_bad_rating');
+            })
+            ->where(function ($q) {
+                self::applyExcludeNgaossTicketFilter($q, 'ticket_id', true);
+                self::applyExcludeNgaossTicketFilter($q, 'icrm_ticket_id', true);
             })
             ->get();
 
@@ -3394,7 +3500,9 @@ class AutoDistributionEngineService
             }
 
             if (\Illuminate\Support\Facades\Schema::hasTable('bad_rating_tickets')) {
-                $brRecords = \App\Models\BadRatingTicket::select('ticket_id', 'no_transaksi')->get();
+                $brRecords = \App\Models\BadRatingTicket::where(function ($q) {
+                    $q->whereIn('csat_rating', [1, 2])->orWhereNull('csat_rating');
+                })->select('ticket_id', 'no_transaksi')->get();
                 foreach ($brRecords as $b) {
                     if ($b->ticket_id) {
                         $tid = strtoupper(trim($b->ticket_id));
@@ -3425,20 +3533,63 @@ class AutoDistributionEngineService
     }
 
     /**
-     * Cek apakah tiket merupakan tiket iCRM alarm / non-CSO (awalan A1480306, A14..., atau alarm perangkat/NOC/NGAOSS).
-     * Rule: Tiket berawalan "A1480306" atau "A14" (contoh: A1466627, A1480306) adalah alarm perangkat
-     * atau tiket otomatis (PROAKTIF/NGAOSS/NOC) yang tidak di-handle oleh CSO sehingga wajib dieliminasi dari sampling.
+     * Cek apakah ID tiket memiliki awalan NGAOSS (awalan huruf "A" diikuti angka, mis. A1480306, A3433746).
+     */
+    public static function isNgaossTicketPrefix(?string $val): bool
+    {
+        if (!$val) return false;
+        $u = strtoupper(trim((string)$val));
+        $clean = preg_replace('/[^A-Z0-9]/', '', $u);
+        if (!$clean || $clean === '-') return false;
+
+        return preg_match('/^A[0-9]{2,}/', $clean) === 1;
+    }
+
+    /**
+     * Kecualikan seluruh tiket NGAOSS berawalan A0..A9 pada query SQL (kompatibel MySQL & SQLite).
+     */
+    public static function applyExcludeNgaossTicketFilter($query, string $column = 'ticket_id', bool $nullable = false): void
+    {
+        $query->where(function ($sub) use ($column, $nullable) {
+            if ($nullable) {
+                $sub->whereNull($column)->orWhere(function ($nonNull) use ($column) {
+                    for ($d = 0; $d <= 9; $d++) {
+                        $nonNull->where($column, 'not like', "A{$d}%");
+                    }
+                });
+            } else {
+                for ($d = 0; $d <= 9; $d++) {
+                    $sub->where($column, 'not like', "A{$d}%");
+                }
+            }
+        });
+    }
+
+    /**
+     * Cek apakah tiket merupakan tiket iCRM alarm / non-CSO / NGAOSS (awalan A... seperti A14..., A34..., atau sistem NOC/NGAOSS).
      */
     public static function isNonCsoAlarmTicket(?string $tid, ?string $sourceCa = '', $asm = null): bool
     {
-        $checkList = array_filter([(string)$tid, (string)$sourceCa]);
-        foreach ($checkList as $raw) {
-            $u = strtoupper(trim((string)$raw));
-            $clean = preg_replace('/[^A-Z0-9]/', '', $u);
-            if (!$clean) continue;
+        $checkList = array_filter([
+            (string)$tid,
+            (string)$sourceCa,
+            $asm ? (string)($asm->icrm_ticket_id ?? '') : '',
+            $asm ? (string)($asm->source_ca ?? '') : '',
+        ]);
 
-            // Eliminasi utama: Awalan A1480306 atau awalan A14 (seperti A1480306, A1466627, dll)
-            if (str_starts_with($clean, 'A1480306') || str_starts_with($clean, 'A14')) {
+        if ($asm) {
+            foreach ([(string)($asm->hashtag ?? ''), (string)($asm->summary ?? ''), (string)($asm->notes ?? '')] as $textBlob) {
+                if (!$textBlob) continue;
+                if (preg_match_all('/#ICRM:([A-Z0-9_\-]+)|\bRef\s*iCRM[:\s#]*([A-Z0-9_\-]+)/i', $textBlob, $mRefs)) {
+                    foreach (array_merge($mRefs[1] ?? [], $mRefs[2] ?? []) as $refTok) {
+                        if ($refTok) $checkList[] = $refTok;
+                    }
+                }
+            }
+        }
+
+        foreach ($checkList as $raw) {
+            if (self::isNgaossTicketPrefix((string)$raw)) {
                 return true;
             }
         }
@@ -3446,23 +3597,11 @@ class AutoDistributionEngineService
         // Jika objek assessment disertakan, lakukan audit tambahan dari agent/penerima/sumber
         if ($asm) {
             $agentName = strtoupper((string)($asm->agent_name ?? ($asm->agent?->name ?? '')));
-            $sourceFile = strtoupper((string)($asm->source_file ?? ''));
             $sourceLay = strtoupper((string)($asm->source_layanan ?? ($asm->source_ca ?? '')));
 
             // Indikasi sistem NOC / NGAOSS non-CSO
-            if (str_contains($agentName, 'NOC') || str_contains($agentName, 'NGAOSS') || str_contains($agentName, 'RSBS-INT')) {
+            if (str_contains($agentName, 'NOC') || str_contains($agentName, 'NGAOSS') || str_contains($agentName, 'RSBS-INT') || str_contains($sourceLay, 'VIA NGAOSS')) {
                 return true;
-            }
-
-            // Catatan: Hanya eliminasi tiket A14... / A1480306 (jangan eliminasi A09... karena banyak tiket keluhan sah CSO)
-            $isNotDigilive = !str_contains($sourceLay, 'DIGILIVE') && !str_contains($sourceFile, 'CONVERSATION');
-            if ($isNotDigilive) {
-                foreach ($checkList as $raw) {
-                    $clean = preg_replace('/[^A-Z0-9]/', '', strtoupper(trim((string)$raw)));
-                    if (str_starts_with($clean, 'A14')) {
-                        return true;
-                    }
-                }
             }
         }
 
@@ -3470,7 +3609,7 @@ class AutoDistributionEngineService
     }
 
     /**
-     * Check if a candidate assessment is eliminated due to Real Monitoring, Bad Rating, or Non-CSO iCRM Alarm Tickets
+     * Check if a candidate assessment is eliminated due to Real Monitoring, Bad Rating, or Non-CSO iCRM/NGAOSS Alarm Tickets
      */
     public static function isEliminatedTicket($asm, array $lookup): bool
     {
@@ -3479,11 +3618,12 @@ class AutoDistributionEngineService
         }
 
         $tid = strtoupper(trim((string)($asm->ticket_id ?: $asm->idca ?: '')));
-        $cleanTid = preg_replace('/[^A-Z0-9]/', '', $tid);
         $sourceCa = strtoupper(trim((string)($asm->source_ca ?: '')));
-        $cleanSourceCa = preg_replace('/[^A-Z0-9]/', '', $sourceCa);
+        $icrmTid = strtoupper(trim((string)($asm->icrm_ticket_id ?? '')));
+        $ichatTid = strtoupper(trim((string)($asm->ichat_ticket_id ?? '')));
+        $omniTid = strtoupper(trim((string)($asm->omni_ticket_id ?? '')));
 
-        // Rule Eliminasi: Tiket iCRM Non-CSO / Alarm (Awalan A1480306 / A14... atau sistem NOC/NGAOSS)
+        // Rule Eliminasi: Tiket NGAOSS / iCRM Non-CSO / Alarm (Awalan A... atau sistem NOC/NGAOSS)
         if (self::isNonCsoAlarmTicket($tid, $sourceCa, $asm)) {
             return true;
         }
@@ -3493,27 +3633,27 @@ class AutoDistributionEngineService
             return true;
         }
 
-        // Check Bad Rating
-        if ($tid && (isset($lookup['bad_rating'][$tid]) || ($cleanTid && isset($lookup['bad_rating'][$cleanTid])))) {
-            return true;
-        }
-        if ($sourceCa && (isset($lookup['bad_rating'][$sourceCa]) || ($cleanSourceCa && isset($lookup['bad_rating'][$cleanSourceCa])))) {
-            return true;
-        }
-
-        // Check Real Monitoring
-        if ($tid && (isset($lookup['real_monitoring'][$tid]) || ($cleanTid && isset($lookup['real_monitoring'][$cleanTid])))) {
-            return true;
-        }
-        if ($sourceCa && (isset($lookup['real_monitoring'][$sourceCa]) || ($cleanSourceCa && isset($lookup['real_monitoring'][$cleanSourceCa])))) {
-            return true;
+        // Check all structured ticket IDs against Bad Rating & Real Monitoring lookups
+        $candidateIds = array_unique(array_filter(
+            [$tid, $sourceCa, $icrmTid, $ichatTid, $omniTid],
+            fn ($v) => $v !== '' && $v !== '-'
+        ));
+        foreach ($candidateIds as $cid) {
+            $cleanCid = preg_replace('/[^A-Z0-9]/', '', $cid);
+            if (isset($lookup['bad_rating'][$cid]) || ($cleanCid && isset($lookup['bad_rating'][$cleanCid]))) {
+                return true;
+            }
+            if (isset($lookup['real_monitoring'][$cid]) || ($cleanCid && isset($lookup['real_monitoring'][$cleanCid]))) {
+                return true;
+            }
         }
 
         // Check tokens inside hashtag (e.g. #ICRM:XYZ #ICHAT:123 #OMNI:ABC)
         if (!empty($asm->hashtag)) {
-            preg_match_all('/#([A-Z]+):([A-Z0-9_\-]+)/i', $asm->hashtag, $matches);
+            preg_match_all('/#([A-Z_]+):([A-Z0-9_\-]+)/i', $asm->hashtag, $matches);
             if (!empty($matches[2])) {
-                foreach ($matches[2] as $token) {
+                foreach ($matches[2] as $idx => $token) {
+                    $tagType = strtoupper(trim((string)($matches[1][$idx] ?? '')));
                     $uToken = strtoupper(trim($token));
                     $cleanToken = preg_replace('/[^A-Z0-9]/', '', $uToken);
                     if ($uToken && (isset($lookup['real_monitoring'][$uToken]) || ($cleanToken && isset($lookup['real_monitoring'][$cleanToken])))) {
@@ -3522,7 +3662,7 @@ class AutoDistributionEngineService
                     if ($uToken && (isset($lookup['bad_rating'][$uToken]) || ($cleanToken && isset($lookup['bad_rating'][$cleanToken])))) {
                         return true;
                     }
-                    if (self::isNonCsoAlarmTicket($uToken)) {
+                    if ($tagType !== 'PELANGGAN' && self::isNonCsoAlarmTicket($uToken)) {
                         return true;
                     }
                 }

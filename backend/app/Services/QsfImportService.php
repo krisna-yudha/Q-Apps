@@ -384,6 +384,8 @@ class QsfImportService
             $rawSourceCa      = self::extractValue($row, ['CA', 'ca', 'IDCA', 'ID CA']);
             $rawSourceLayanan = self::extractValue($row, ['Layanan', 'layanan', 'Service', 'Saluran', 'namasumber', 'nama_sumber', 'sumber', 'Channel', 'channel']);
             $rawHashtag       = self::extractValue($row, ['Hashtag', 'hashtag', 'Tag', '#']);
+            $rawIcrmPrev      = self::extractValue($row, ['icrm_ticket_id', 'icrm_id', 'id_tiket_crm', 'idTiketCrm', 'ID Tiket CRM', 'No Tiket CRM', 'Ref iCRM', 'ref_icrm']);
+            $rawSummaryPrev   = self::extractValue($row, ['summary', 'Ket Summary', 'issue_description', 'isiLaporan', 'keluhan', 'keterangan', 'Catatan', 'notes', 'Note', 'note']);
             $rawEverChanged   = self::extractValue($row, ['Pernah Diubah', 'pernah_diubah', 'Ever Changed', 'Changed']);
             $rawSite          = self::extractValue($row, ['Site', 'site', 'Lokasi', 'SITE', 'namasbu', 'nama_sbu', 'namakp']);
             $rawCustomer      = self::extractValue($row, ['customer_name', 'Pelanggan', 'pelanggan', 'namapelanggan', 'nama_pelanggan', 'Customer', 'Customer Name', 'namapelapor', 'nama_pelapor', 'Nama Pelapor', 'pelapor', 'namaPengguna', 'namapengguna', 'User', 'user', 'Name', 'name']);
@@ -465,12 +467,21 @@ class QsfImportService
             $isValid = true;
             $errMsg = null;
 
+            $prevAlarmCtx = (object)[
+                'icrm_ticket_id' => $rawIcrmPrev,
+                'hashtag'        => $rawHashtag,
+                'summary'        => $rawSummaryPrev,
+                'source_ca'      => $rawSourceCa,
+                'agent_name'     => $rawName,
+                'source_layanan' => $rawSourceLayanan,
+            ];
+
             if ($isCrmRaw && (self::isNoResponseCondition($rawSubCategory) || self::isNoResponseCondition($rawCategory))) {
                 $isValid = false;
                 $errMsg = 'Kondisi: TIDAK ADA RESPON (Disaring, tidak perlu disampling).';
-            } elseif ($isCrmRaw && \App\Services\Sampling\AutoDistributionEngineService::isNonCsoAlarmTicket((string)$rawTicket, (string)$rawSourceCa)) {
+            } elseif ($isCrmRaw && \App\Services\Sampling\AutoDistributionEngineService::isNonCsoAlarmTicket((string)$rawTicket, (string)$rawSourceCa, $prevAlarmCtx)) {
                 $isValid = false;
-                $errMsg = 'Tiket Alarm/NOC iCRM (Awalan A14/A1480306) tidak di-handle oleh CSO (Dieliminasi).';
+                $errMsg = 'Tiket NGAOSS/Alarm iCRM (Awalan A...) tidak di-handle oleh CSO (Dieliminasi).';
             } elseif (!$cleanName) {
                 $isValid = false;
                 $errMsg = 'Kolom Nama Agent kosong.';
@@ -752,6 +763,28 @@ class QsfImportService
             ];
             $inBatchIcrmRefMap = [];
             $refsToFetchFromDb = [];
+            $badRatingLookupMap = [];
+            if ($isCrmRaw && \Illuminate\Support\Facades\Schema::hasTable('bad_rating_tickets')) {
+                $brRows = \App\Models\BadRatingTicket::where(function ($q) {
+                    $q->whereIn('csat_rating', [1, 2])->orWhereNull('csat_rating');
+                })->get(['ticket_id', 'no_transaksi', 'csat_rating', 'bad_rating_reason']);
+                foreach ($brRows as $br) {
+                    $brMeta = [
+                        'csat_rating' => $br->csat_rating ?? 1,
+                        'bad_rating_reason' => $br->bad_rating_reason ?: 'Low CSAT (Bad Rating)',
+                    ];
+                    foreach ([$br->ticket_id, $br->no_transaksi] as $kRaw) {
+                        $ku = strtoupper(trim((string)$kRaw));
+                        if ($ku && $ku !== '-' && strlen($ku) >= 3) {
+                            $badRatingLookupMap[$ku] = $brMeta;
+                            $kClean = preg_replace('/[^A-Z0-9]/', '', $ku);
+                            if ($kClean && strlen($kClean) >= 3) {
+                                $badRatingLookupMap[$kClean] = $brMeta;
+                            }
+                        }
+                    }
+                }
+            }
             if ($isCrmRaw) {
                 foreach ($rows as $preRow) {
                     $preCat = trim((string)(self::extractExplicitCategory($preRow) ?? ''));
@@ -932,7 +965,15 @@ class QsfImportService
                     continue;
                 }
 
-                if ($isCrmRaw && \App\Services\Sampling\AutoDistributionEngineService::isNonCsoAlarmTicket((string)$rawTicket, (string)$rawSourceCa)) {
+                $importAlarmCtx = (object)[
+                    'icrm_ticket_id' => $rawIcrmRef,
+                    'hashtag'        => $rawHashtag,
+                    'summary'        => $rawSummary,
+                    'source_ca'      => $rawSourceCa,
+                    'agent_name'     => $rawName,
+                    'source_layanan' => $rawSourceLayanan,
+                ];
+                if ($isCrmRaw && \App\Services\Sampling\AutoDistributionEngineService::isNonCsoAlarmTicket((string)$rawTicket, (string)$rawSourceCa, $importAlarmCtx)) {
                     $failedRows++;
                     continue;
                 }
@@ -1353,51 +1394,85 @@ class QsfImportService
                     $safeEmployeeId = null;
                 }
 
-                $assessment = CaAssessment::updateOrCreate(
-                    $matchKey,
-                    [
-                        'idca'                         => $cleanIdca,
-                        'ticket_id'                    => $rawTicket,
-                        'icrm_ticket_id'               => $icrmTicketId,
-                        'ichat_ticket_id'              => $ichatTicketId,
-                        'omni_ticket_id'               => $omniTicketId,
-                        'site_id'                      => $finalSiteId,
-                        'service_id'                   => $rowService->id,
-                        'category_id'                  => $category->id,
-                        'sub_category_id'              => $subCatId,
-                        'platform_id'                  => $platId,
-                        'agent_id'                     => $agent->id,
-                        'employee_id'                  => $safeEmployeeId,
-                        'cso_classification'           => $csoClassification,
-                        'is_naker_verified'            => $isNakerVerified,
-                        'qa_id'                        => $qaUser->id,
-                        'agent_name'                   => $agent->name,
-                        'qa_name'                      => $qaUser->name,
-                        'customer_name'                => $rawCustomer ?: self::extractValue($row, ['Pelanggan', 'customer_name', 'Customer', 'Nama Pelanggan', 'namapelanggan', 'nama_pelanggan']),
-                        'customer_type'                => $cleanCustType,
-                        'customer_idpel'               => $cleanCustIdpel,
-                        'customer_phone'               => $rawPhone ?: null,
-                        'transaction_at'               => $resolvedRowDates['transaction_at'],
-                        'measurement_at'               => $resolvedRowDates['measurement_at'],
-                        'transaction_duration_seconds' => $transDuration,
-                        'sampling_duration_seconds'    => $sampDuration,
-                        'fcr'                          => $isCrmRaw ? null : $cleanFcr,
-                        'fcr_note'                     => self::extractValue($row, ['Ket FCR', 'fcr_note', 'Catatan FCR']),
-                        'source_ca'                    => $rawSourceCa,
-                        'source_layanan'               => $rawSourceLayanan,
-                        'hashtag'                      => $rawHashtag,
-                        'ever_changed'                 => in_array(strtoupper(trim((string)($rawEverChanged ?? ''))), ['YA', '1', 'TRUE', 'YES']),
-                        'score_ca'                     => $isCrmRaw ? null : $cleanCa,
-                        'summary'                      => $rawSummary ?: self::extractValue($row, ['summary', 'Ket Summary', 'issue_description', 'isiLaporan', 'isilaporan', 'isi_laporan', 'keluhan', 'keterangan', 'Kesimpulan', 'Catatan', 'notes']),
-                        'recommendation'               => self::extractValue($row, ['Rekomendasi', 'recommendation', 'Saran']),
-                        'recommendation_note'          => self::extractValue($row, ['Ket Rekomendasi', 'recommendation_note', 'Catatan Rekomendasi']),
-                        'source'                       => $isCrmRaw ? 'CRM_RAW' : 'QSF',
-                        'source_system'                => $isCrmRaw ? 'CRM_RAW' : 'QSF',
-                        'source_file'                  => self::extractValue($row, ['source_file', 'source_filename', 'file_name']) ?: $fileName,
-                        'sip_import_id'                => $staging->id,
-                        'imported_at'                  => now(),
-                    ]
-                );
+                $matchedBadMeta = null;
+                if ($isCrmRaw && !empty($badRatingLookupMap)) {
+                    $rowBadKeys = array_filter([
+                        $rawTicket,
+                        $rawSourceCa,
+                        $icrmTicketId,
+                        $rawIcrmRef,
+                        $ichatTicketId,
+                        $omniTicketId,
+                    ]);
+                    if ($rawHashtag && preg_match_all('/#(?:ICRM|ICHAT|OMNI|TRANSAKSI):([A-Z0-9_\-]+)/i', (string)$rawHashtag, $mBadTags)) {
+                        foreach ($mBadTags[1] as $bt) {
+                            if ($bt) $rowBadKeys[] = $bt;
+                        }
+                    }
+                    foreach ($rowBadKeys as $bk) {
+                        $bku = strtoupper(trim((string)$bk));
+                        if ($bku === '' || $bku === '-') continue;
+                        if (isset($badRatingLookupMap[$bku])) {
+                            $matchedBadMeta = $badRatingLookupMap[$bku];
+                            break;
+                        }
+                        $bkClean = preg_replace('/[^A-Z0-9]/', '', $bku);
+                        if ($bkClean && isset($badRatingLookupMap[$bkClean])) {
+                            $matchedBadMeta = $badRatingLookupMap[$bkClean];
+                            break;
+                        }
+                    }
+                }
+
+                $assessmentPayload = [
+                    'idca'                         => $cleanIdca,
+                    'ticket_id'                    => $rawTicket,
+                    'icrm_ticket_id'               => $icrmTicketId,
+                    'ichat_ticket_id'              => $ichatTicketId,
+                    'omni_ticket_id'               => $omniTicketId,
+                    'site_id'                      => $finalSiteId,
+                    'service_id'                   => $rowService->id,
+                    'category_id'                  => $category->id,
+                    'sub_category_id'              => $subCatId,
+                    'platform_id'                  => $platId,
+                    'agent_id'                     => $agent->id,
+                    'employee_id'                  => $safeEmployeeId,
+                    'cso_classification'           => $csoClassification,
+                    'is_naker_verified'            => $isNakerVerified,
+                    'qa_id'                        => $qaUser->id,
+                    'agent_name'                   => $agent->name,
+                    'qa_name'                      => $qaUser->name,
+                    'customer_name'                => $rawCustomer ?: self::extractValue($row, ['Pelanggan', 'customer_name', 'Customer', 'Nama Pelanggan', 'namapelanggan', 'nama_pelanggan']),
+                    'customer_type'                => $cleanCustType,
+                    'customer_idpel'               => $cleanCustIdpel,
+                    'customer_phone'               => $rawPhone ?: null,
+                    'transaction_at'               => $resolvedRowDates['transaction_at'],
+                    'measurement_at'               => $resolvedRowDates['measurement_at'],
+                    'transaction_duration_seconds' => $transDuration,
+                    'sampling_duration_seconds'    => $sampDuration,
+                    'fcr'                          => $isCrmRaw ? null : $cleanFcr,
+                    'fcr_note'                     => self::extractValue($row, ['Ket FCR', 'fcr_note', 'Catatan FCR']),
+                    'source_ca'                    => $rawSourceCa,
+                    'source_layanan'               => $rawSourceLayanan,
+                    'hashtag'                      => $rawHashtag,
+                    'ever_changed'                 => in_array(strtoupper(trim((string)($rawEverChanged ?? ''))), ['YA', '1', 'TRUE', 'YES']),
+                    'score_ca'                     => $isCrmRaw ? null : $cleanCa,
+                    'summary'                      => $rawSummary ?: self::extractValue($row, ['summary', 'Ket Summary', 'issue_description', 'isiLaporan', 'isilaporan', 'isi_laporan', 'keluhan', 'keterangan', 'Kesimpulan', 'Catatan', 'notes']),
+                    'recommendation'               => self::extractValue($row, ['Rekomendasi', 'recommendation', 'Saran']),
+                    'recommendation_note'          => self::extractValue($row, ['Ket Rekomendasi', 'recommendation_note', 'Catatan Rekomendasi']),
+                    'source'                       => $isCrmRaw ? 'CRM_RAW' : 'QSF',
+                    'source_system'                => $isCrmRaw ? 'CRM_RAW' : 'QSF',
+                    'source_file'                  => self::extractValue($row, ['source_file', 'source_filename', 'file_name']) ?: $fileName,
+                    'sip_import_id'                => $staging->id,
+                    'imported_at'                  => now(),
+                ];
+                if ($matchedBadMeta) {
+                    $assessmentPayload['is_bad_rating'] = true;
+                    $assessmentPayload['csat_rating'] = $matchedBadMeta['csat_rating'];
+                    $assessmentPayload['bad_rating_reason'] = $matchedBadMeta['bad_rating_reason'];
+                }
+
+                $assessment = CaAssessment::updateOrCreate($matchKey, $assessmentPayload);
 
                 // Collect Dynamic Parameter Scores for bulk upsert (only for evaluated QSF)
                 if (!$isCrmRaw) {
