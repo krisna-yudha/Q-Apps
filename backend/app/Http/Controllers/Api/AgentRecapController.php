@@ -894,13 +894,27 @@ class AgentRecapController extends Controller
                 \App\Models\User::whereNotIn('role', ['supervisor', 'admin', 'superadmin'])->delete();
                 $message = 'Seluruh data Master NAKER dan akun yang diinjeksi berhasil dikosongkan.';
             } elseif ($target === 'sampling') {
-                \App\Models\SamplingAssignment::truncate();
-                \App\Models\SamplingTargetCso::truncate();
-                \App\Models\SamplingTarget::truncate();
-                \App\Models\SamplingQaAttendance::truncate();
-                \App\Models\SamplingQuotaRequest::truncate();
-                \App\Models\SamplingReassignmentLog::truncate();
-                $message = 'Seluruh data antrean, target sampling, dan kehadiran QA berhasil dikosongkan.';
+                $forceWipeLocks = $request->boolean('force_wipe_target_locks', false);
+                if ($forceWipeLocks) {
+                    \App\Models\SamplingAssignment::truncate();
+                    \App\Models\SamplingTargetCso::truncate();
+                    \App\Models\SamplingTarget::truncate();
+                    \App\Models\SamplingQaAttendance::truncate();
+                    \App\Models\SamplingQuotaRequest::truncate();
+                    \App\Models\SamplingReassignmentLog::truncate();
+                    $message = 'Seluruh data antrean, target sampling, dan lock Target CSO berhasil dikosongkan sepenuhnya.';
+                } else {
+                    \App\Models\SamplingAssignment::whereNotIn('status', ['COMPLETED', 'CANCELLED'])
+                        ->update([
+                            'status'     => 'CANCELLED',
+                            'notes'      => \Illuminate\Support\Facades\DB::raw("CONCAT(COALESCE(notes, ''), ' | Dikosongkan dari Settings')"),
+                            'updated_at' => now(),
+                        ]);
+                    foreach (\App\Models\SamplingPeriod::pluck('period_code') as $pc) {
+                        \App\Services\Sampling\SamplingTargetEngineService::syncActuals($pc);
+                    }
+                    $message = 'Antrean aktif sampling berhasil dikosongkan. Histori COMPLETED dan slot Target 1/2 CSO tetap melekat (aman dari reset ke 0).';
+                }
             } elseif ($target === 'all_assessments') {
                 if (\Illuminate\Support\Facades\Schema::hasTable('assessment_histories')) {
                     \App\Models\AssessmentHistory::truncate();

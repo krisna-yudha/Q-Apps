@@ -117,11 +117,15 @@ export const AutoDistribution = () => {
   const [siteSummary, setSiteSummary] = useState(null);
   const [loadingSite, setLoadingSite] = useState(false);
   const [csoMatrix, setCsoMatrix] = useState([]);
+  const [csoSummary, setCsoSummary] = useState(null);
   const [loadingCso, setLoadingCso] = useState(false);
   const [csoSearch, setCsoSearch] = useState('');
   const [csoQaFilter, setCsoQaFilter] = useState('all');
   const [csoChannelFilter, setCsoChannelFilter] = useState('all');
+  const [csoScopeFilter, setCsoScopeFilter] = useState('under_team'); // 'under_team' | 'external' | 'all'
+  const [csoHalfFilter, setCsoHalfFilter] = useState('all'); // 'all' | 't1_empty' | 't2_empty' | 't1_full' | 't2_full'
   const [generatingTarget, setGeneratingTarget] = useState(false);
+  const [unlockingSlots, setUnlockingSlots] = useState(false);
   const [csoPage, setCsoPage] = useState(1);
   const [csoPerPage, setCsoPerPage] = useState(25);
 
@@ -262,6 +266,7 @@ export const AutoDistribution = () => {
   const [recallMode, setRecallMode] = useState('assigned_only'); // 'assigned_only' | 'all_sampling' | 'wipe_imported_data'
   const [recallChannel, setRecallChannel] = useState('all');
   const [recallEvaluator, setRecallEvaluator] = useState('all');
+  const [recallReleaseUncompletedLock, setRecallReleaseUncompletedLock] = useState(false);
   const [importBatchesList, setImportBatchesList] = useState([]);
   const [loadingBatches, setLoadingBatches] = useState(false);
   const [recallingQueue, setRecallingQueue] = useState(false);
@@ -395,7 +400,8 @@ export const AutoDistribution = () => {
     } catch (e) { }
     return false;
   });
-  const [distCsoModeOverride, setDistCsoModeOverride] = useState(''); // '' | '1' | '2'
+  const [distCsoModeOverride, setDistCsoModeOverride] = useState('1'); // Strict 0x Only: terkunci 1x/2-Week
+  const [dailyReleaseUncompletedLock, setDailyReleaseUncompletedLock] = useState(false);
 
   // Sync composition & distribution filters on month change from localStorage if available
   useEffect(() => {
@@ -758,14 +764,54 @@ export const AutoDistribution = () => {
       setLoadingCso(true);
     }
     try {
-      const res = await api.getSamplingCsoTargets(selectedMonth, csoQaFilter === 'all' ? '' : csoQaFilter);
+      const res = await api.getSamplingCsoTargets(
+        selectedMonth,
+        csoQaFilter === 'all' ? '' : csoQaFilter,
+        csoScopeFilter
+      );
       if (res?.success) {
         setCsoMatrix(res.data || []);
+        setCsoSummary(res.summary || null);
       }
     } catch (e) {
       console.error('Error fetching CSO targets:', e);
     } finally {
       if (!silent) setLoadingCso(false);
+    }
+  };
+
+  const handleUnlockNonCompletedSlots = async (halfKey = null) => {
+    const halfLabel = halfKey === '2w_awal'
+      ? 'Target 1 (Tgl 1–15)'
+      : (halfKey === '2w_akhir' ? 'Target 2 (Tgl 16–Akhir Bulan)' : 'Target 1 & Target 2');
+    const qaLabel = csoQaFilter === 'all' ? 'Semua QA' : csoQaFilter;
+    const ok = await showConfirm({
+      title: `Buka Kunci Slot ${halfLabel}`,
+      message: `Buka kunci slot CSO yang belum selesai dinilai (non-COMPLETED / tidak punya antrean aktif) untuk ${qaLabel}?\n\nCSO yang tiketnya sudah COMPLETED atau masih aktif di antrean QA tetap aman terkunci 1.`,
+      type: 'warning',
+      confirmText: 'Ya, Buka Kunci Slot Belum Selesai',
+    });
+    if (!ok) return;
+
+    setUnlockingSlots(true);
+    try {
+      const res = await api.unlockCsoTargetSlots({
+        period: selectedMonth,
+        half: halfKey || undefined,
+        evaluator_name: csoQaFilter === 'all' ? undefined : csoQaFilter,
+        only_non_completed: true,
+      });
+      if (res?.success) {
+        showToast(res.message || 'Slot belum selesai berhasil dibuka kuncinya.');
+        fetchCsoTargets();
+        fetchSiteSummary();
+      } else {
+        showToast(res?.message || 'Gagal membuka kunci slot.', 'error');
+      }
+    } catch (e) {
+      showToast(e.response?.data?.message || 'Gagal membuka kunci slot.', 'error');
+    } finally {
+      setUnlockingSlots(false);
     }
   };
 
@@ -1622,6 +1668,7 @@ export const AutoDistribution = () => {
       const res = await api.distributeDailySampling(selectedMonth, {
         target_date: dailyTargetDate,
         clear_existing: dailyClearExisting,
+        release_uncompleted_lock: dailyClearExisting && dailyReleaseUncompletedLock,
         category_targets: dailyComposition,
         service_targets: dailyServiceComposition,
         active_mode: activeDistMode,
@@ -1629,7 +1676,7 @@ export const AutoDistribution = () => {
         strict_sub_category: strictSubCategory,
         respect_service_targets: activeDistMode === 'layanan' ? true : respectServiceInCategory,
         strict_cluster: strictCluster,
-        weekly_cso_mode: distCsoModeOverride ? Number(distCsoModeOverride) : null,
+        weekly_cso_mode: 1,
         qa_exceptions: qaExceptionsInDist,
       });
       if (res?.success) {
@@ -1905,14 +1952,17 @@ export const AutoDistribution = () => {
     let confirmTitle = 'Konfirmasi Penarikan Tiket';
     let confirmMsg = 'Konfirmasi penarikan tiket sampling?';
     let confirmType = 'warning';
+    const stickyNote = recallReleaseUncompletedLock
+      ? '\n\n⚠️ Opsi Buka Kunci Slot aktif: CSO dari tiket non-COMPLETED yang ditarik akan kembali menjadi 0 agar dapat didistribusi ulang (tiket COMPLETED tetap 1).'
+      : '\n\n🔒 Perlindungan Target CSO Aktif: Nama CSO yang sudah terisi slot Target 1 / Target 2 tetap MELEKAT (tidak reset ke 0).';
     if (recallMode === 'assigned_only') {
-      confirmMsg = 'Tarik tiket yang belum dinilai (ASSIGNED / IN PROGRESS) dari antrean QA? Tiket yang sudah dinilai (COMPLETED) tetap aman.';
+      confirmMsg = `Tarik tiket yang belum dinilai (ASSIGNED / IN PROGRESS) dari antrean QA? Tiket yang sudah dinilai (COMPLETED) tetap aman.${stickyNote}`;
     } else if (recallMode === 'all_sampling') {
-      confirmMsg = `Kosongkan antrean sampling yang belum dinilai periode ${selectedMonth}? Tiket yang sudah selesai dinilai (COMPLETED) tetap aman dan utuh.`;
+      confirmMsg = `Kosongkan antrean sampling yang belum dinilai periode ${selectedMonth}? Tiket yang sudah selesai dinilai (COMPLETED) tetap aman dan utuh.${stickyNote}`;
       confirmType = 'warning';
     } else if (recallMode === 'wipe_imported_data') {
       confirmTitle = 'Konfirmasi Pembersihan Cadangan';
-      confirmMsg = `Tarik antrean belum dinilai dan bersihkan pool cadangan mentah impor periode ${selectedMonth}? Histori pengerjaan QA (COMPLETED) dijamin 100% aman dan terlindungi.`;
+      confirmMsg = `Tarik antrean belum dinilai dan bersihkan pool cadangan mentah impor periode ${selectedMonth}? Histori pengerjaan QA (COMPLETED) dijamin 100% aman dan terlindungi.${stickyNote}`;
       confirmType = 'warning';
     }
     const ok = await showConfirm({
@@ -1929,7 +1979,8 @@ export const AutoDistribution = () => {
         period: selectedMonth,
         mode: recallMode,
         channel: recallChannel,
-        evaluator: recallEvaluator
+        evaluator: recallEvaluator,
+        release_uncompleted_lock: recallReleaseUncompletedLock,
       });
       if (res?.success) {
         showToast(res.message || 'Data antrean berhasil ditarik.');
@@ -2219,24 +2270,39 @@ export const AutoDistribution = () => {
       }
 
       const rows = dataToExport.map((cso, idx) => {
-        const targetSessions = cso.target_sessions ?? cso.target_sampling ?? 2;
-        const completedSessions = cso.completed_sessions ?? cso.actual_sampling ?? 0;
+        const t1Quota = cso.target_1_quota ?? 1;
+        const t1Slot = cso.target_1_slot ?? 0;
+        const t1Actual = cso.target_1_actual ?? 0;
+        const t2Quota = cso.target_2_quota ?? 1;
+        const t2Slot = cso.target_2_slot ?? 0;
+        const t2Actual = cso.target_2_actual ?? 0;
+        const targetSessions = cso.target_sessions ?? cso.target_sampling ?? (t1Quota + t2Quota);
+        const completedSessions = cso.completed_sessions ?? cso.actual_sampling ?? (t1Actual + t2Actual);
+        const slotTotal = cso.slot_sampling ?? (t1Slot + t2Slot);
         const achievementPct = targetSessions > 0
-          ? Math.round((completedSessions / targetSessions) * 100)
+          ? Math.round((slotTotal / targetSessions) * 100)
           : (cso.achievement_pct ? Math.round(cso.achievement_pct) : 0);
         const avgCaText = (cso.avg_score_ca !== null && cso.avg_score_ca !== undefined)
           ? cso.avg_score_ca
           : (cso.avg_ca !== null && cso.avg_ca !== undefined ? cso.avg_ca : '-');
-        const statusText = cso.status || (completedSessions >= targetSessions ? 'COMPLETED' : 'IN PROGRESS');
+        const statusText = cso.status || (completedSessions >= targetSessions ? 'COMPLETED' : (slotTotal > 0 ? 'TERISI' : 'BELUM (0)'));
 
         return {
           'No': idx + 1,
           'Nama CSO': cso.agent_name || '-',
           'NIK CSO': cso.nik || '-',
+          'Grup Layanan': cso.service_group || '-',
+          'Kelompok': cso.is_under_team !== false ? 'Under-Team Q-Apps' : 'Luar Under-Team (BO/OB)',
           'Kanal / Saluran': cso.channel || 'Inbound',
-          'Target Sampling (Sesi)': targetSessions,
+          'Target 1 (Tgl 1-15) Slot': `${t1Slot}/${t1Quota}`,
+          'Target 1 Selesai': t1Actual,
+          'Target 1 Lock': cso.target_1_locked ? 'MELEKAT' : '-',
+          'Target 2 (Tgl 16-Akhir) Slot': `${t2Slot}/${t2Quota}`,
+          'Target 2 Selesai': t2Actual,
+          'Target 2 Lock': cso.target_2_locked ? 'MELEKAT' : '-',
+          'Total Slot Terisi': `${slotTotal}/${targetSessions}`,
           'Realisasi Selesai (Sesi)': completedSessions,
-          'Pencapaian (%)': `${achievementPct}%`,
+          'Pencapaian Slot (%)': `${achievementPct}%`,
           'Rata-Rata CA (%)': avgCaText,
           'Status Sampling': statusText,
           'Periode': selectedMonth
@@ -2246,9 +2312,9 @@ export const AutoDistribution = () => {
       const wb = XLSX.utils.book_new();
       const ws = XLSX.utils.json_to_sheet(rows);
       ws['!cols'] = [
-        { wch: 6 }, { wch: 28 }, { wch: 18 }, { wch: 16 },
-        { wch: 20 }, { wch: 22 }, { wch: 16 }, { wch: 18 },
-        { wch: 18 }, { wch: 12 }
+        { wch: 6 }, { wch: 28 }, { wch: 18 }, { wch: 16 }, { wch: 22 }, { wch: 16 },
+        { wch: 20 }, { wch: 14 }, { wch: 14 }, { wch: 22 }, { wch: 14 }, { wch: 14 },
+        { wch: 16 }, { wch: 18 }, { wch: 16 }, { wch: 16 }, { wch: 16 }, { wch: 12 }
       ];
       XLSX.utils.book_append_sheet(wb, ws, 'Matriks_Sampling_CSO');
       const fileName = `DigiQA_Matriks_Sampling_CSO_${selectedMonth}_${new Date().toISOString().slice(0, 10)}.xlsx`;
@@ -5897,11 +5963,11 @@ export const AutoDistribution = () => {
     if (activeTab === 'target_breakdown') {
       fetchCsoTargets();
     }
-  }, [csoQaFilter]);
+  }, [csoQaFilter, csoScopeFilter]);
 
   useEffect(() => {
     setCsoPage(1);
-  }, [csoSearch, csoQaFilter, csoChannelFilter, selectedMonth, csoPerPage]);
+  }, [csoSearch, csoQaFilter, csoChannelFilter, csoScopeFilter, csoHalfFilter, selectedMonth, csoPerPage]);
 
   // Deep-Link & Notification Query Params Listener
   useEffect(() => {
@@ -6043,8 +6109,18 @@ export const AutoDistribution = () => {
       (cso.nik && cso.nik.toLowerCase().includes(csoSearch.toLowerCase()));
     const matchChannel = csoChannelFilter === 'all' ||
       (cso.channel && cso.channel.toLowerCase().includes(csoChannelFilter.toLowerCase())) ||
-      (cso.service_name && cso.service_name.toLowerCase().includes(csoChannelFilter.toLowerCase()));
-    return matchSearch && matchChannel;
+      (cso.service_name && cso.service_name.toLowerCase().includes(csoChannelFilter.toLowerCase())) ||
+      (cso.service_group && cso.service_group.toLowerCase().includes(csoChannelFilter.toLowerCase()));
+    const t1Slot = cso.target_1_slot ?? 0;
+    const t1Quota = cso.target_1_quota ?? 1;
+    const t2Slot = cso.target_2_slot ?? 0;
+    const t2Quota = cso.target_2_quota ?? 1;
+    const matchHalf = csoHalfFilter === 'all'
+      || (csoHalfFilter === 't1_empty' && t1Slot === 0)
+      || (csoHalfFilter === 't2_empty' && t2Slot === 0)
+      || (csoHalfFilter === 't1_full' && t1Slot >= t1Quota)
+      || (csoHalfFilter === 't2_full' && t2Slot >= t2Quota);
+    return matchSearch && matchChannel && matchHalf;
   });
 
   // CSO Matrix Pagination calculations
@@ -7395,86 +7471,194 @@ export const AutoDistribution = () => {
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 divide-y sm:divide-y-0 sm:divide-x divide-slate-100 text-center">
               <div className="px-2 py-1">
                 <span className="text-[10px] text-slate-400 font-medium uppercase block">Total Target Site</span>
-                <span className="text-base font-bold text-slate-900 font-mono">{siteSummary?.total_site_quota ?? ((siteSummary?.total_evaluators || 14) * (siteSummary?.target_per_evaluator || 280))}</span>
-                <span className="text-[10px] text-slate-400 block">{siteSummary?.total_evaluators || 14} Evaluator × {siteSummary?.target_per_evaluator || 280}</span>
+                <span className="text-base font-bold text-slate-900 font-mono">{siteSummary?.total_site_quota ?? ((siteSummary?.total_evaluators || 14) * (siteSummary?.target_per_evaluator || 290))}</span>
+                <span className="text-[10px] text-slate-400 block">{siteSummary?.total_evaluators || 14} Evaluator × {siteSummary?.target_per_evaluator || 290}</span>
               </div>
               <div className="px-2 py-1">
                 <span className="text-[10px] text-slate-400 font-medium uppercase block">Target QA Utama</span>
-                <span className="text-base font-bold text-slate-900 font-mono">{siteSummary?.total_qa_quota ?? ((siteSummary?.total_qa || 8) * (siteSummary?.target_per_evaluator || 280))}</span>
-                <span className="text-[10px] text-slate-400 block">{siteSummary?.total_qa || 8} QA × {siteSummary?.target_per_evaluator || 280} Sesi</span>
+                <span className="text-base font-bold text-slate-900 font-mono">{siteSummary?.total_qa_quota ?? ((siteSummary?.total_qa || 8) * (siteSummary?.target_per_evaluator || 290))}</span>
+                <span className="text-[10px] text-slate-400 block">{siteSummary?.total_qa || 8} QA × {siteSummary?.target_per_evaluator || 290} Sesi</span>
               </div>
               <div className="px-2 py-1">
-                <span className="text-[10px] text-slate-400 font-medium uppercase block">Populasi CSO</span>
-                <span className="text-base font-bold text-slate-900 font-mono">{siteSummary?.total_cso || 0}</span>
-                <span className="text-[10px] text-slate-400 block">CSO Master NAKER</span>
+                <span className="text-[10px] text-slate-400 font-medium uppercase block">Under-Team Q-Apps</span>
+                <span className="text-base font-bold text-slate-900 font-mono">{csoSummary?.under_team_count ?? siteSummary?.under_team_cso_count ?? 147}</span>
+                <span className="text-[10px] text-slate-400 block">+ {csoSummary?.external_count ?? siteSummary?.external_bo_ob_count ?? 17} BO/OB Eksternal</span>
               </div>
               <div className="px-2 py-1">
-                <span className="text-[10px] text-slate-400 font-medium uppercase block">Mandatory / QA (Wajib)</span>
-                <span className="text-base font-bold text-emerald-700 font-mono">{siteSummary?.mandatory_per_qa || 0}</span>
-                <span className="text-[10px] text-slate-400 block">{siteSummary?.total_cso || 0} CSO × {siteSummary?.mandatory_per_cso || 1} (2x Opsional)</span>
+                <span className="text-[10px] text-slate-400 font-medium uppercase block">Target 1 (Tgl 1–15)</span>
+                <span className="text-base font-bold text-blue-700 font-mono">{csoSummary?.under_team_count ?? siteSummary?.under_team_cso_count ?? 147} CSO</span>
+                <span className="text-[10px] text-slate-400 block">1x / CSO / QA (Max Tgl 15)</span>
               </div>
               <div className="px-2 py-1">
-                <span className="text-[10px] text-slate-400 font-medium uppercase block">Sisa Kuota / QA</span>
-                <span className="text-base font-bold text-indigo-700 font-mono">{siteSummary?.additional_per_qa || 0}</span>
-                <span className="text-[10px] text-slate-400 block">{siteSummary?.target_per_evaluator || 280} - {siteSummary?.mandatory_per_qa || 0} (Max 2x/CSO)</span>
+                <span className="text-[10px] text-slate-400 font-medium uppercase block">Target 2 (Tgl 16–Akhir)</span>
+                <span className="text-base font-bold text-emerald-700 font-mono">{csoSummary?.under_team_count ?? siteSummary?.under_team_cso_count ?? 147} CSO</span>
+                <span className="text-[10px] text-slate-400 block">1x / CSO / QA (Max Tgl 31)</span>
               </div>
               <div className="px-2 py-1">
-                <span className="text-[10px] text-slate-400 font-medium uppercase block">Aturan CSO / QA</span>
-                <span className="text-sm font-bold text-slate-900 font-mono">1x Wajib • 2x Ops</span>
-                <span className="text-[10px] text-rose-600 font-semibold block">3x Dilarang (Hard Cap)</span>
+                <span className="text-[10px] text-slate-400 font-medium uppercase block">Kebijakan Pemerataan</span>
+                <span className="text-sm font-bold text-emerald-700 font-mono">Strict 0x Only</span>
+                <span className="text-[10px] text-indigo-600 font-semibold block">🔒 Melekat Anti-Reset</span>
               </div>
             </div>
           </div>
 
+          {/* Per-QA Progress Strip for Target 1 (Tgl 1-15) & Target 2 (Tgl 16-Akhir) */}
+          {(csoSummary?.qa_progress || []).length > 0 && (
+            <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-xs space-y-2.5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <span className="text-xs font-bold text-slate-900">
+                    Progress Pemerataan Per QA (Klik nama QA untuk filter matriks Target 1 &amp; Target 2)
+                  </span>
+                  <p className="text-[11px] text-slate-500">
+                    Setiap QA wajib memenuhi 1x sampling seluruh Under-Team ({csoSummary?.under_team_count || 147} CSO) pada <strong>Target 1 (Tgl 1–15)</strong> dan <strong>Target 2 (Tgl 16–Akhir Bulan)</strong>. Nama yang sudah terisi slotnya terkunci melekat &amp; otomatis di-skip oleh Auto Distribution.
+                  </p>
+                </div>
+                {isSupervisor && (
+                  <button
+                    type="button"
+                    disabled={unlockingSlots}
+                    onClick={() => handleUnlockNonCompletedSlots(null)}
+                    className="px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 font-bold text-[11px] flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50 transition"
+                    title="Buka kunci slot non-COMPLETED yang tidak memiliki antrean aktif (COMPLETED & antrean aktif tetap terkunci)"
+                  >
+                    <RotateCcw className={`w-3.5 h-3.5 ${unlockingSlots ? 'animate-spin' : ''}`} />
+                    <span>Buka Kunci Slot Non-COMPLETED</span>
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                {csoSummary.qa_progress.map((qp) => {
+                  const isSelectedQa = csoQaFilter === qp.evaluator_name;
+                  return (
+                    <button
+                      key={qp.evaluator_name}
+                      type="button"
+                      onClick={() => setCsoQaFilter(isSelectedQa ? 'all' : qp.evaluator_name)}
+                      className={`text-left p-2.5 rounded-xl border transition cursor-pointer ${isSelectedQa
+                        ? 'bg-indigo-50 border-indigo-500 ring-1 ring-indigo-500/30 shadow-2xs'
+                        : 'bg-slate-50/70 border-slate-200 hover:bg-slate-100/70'
+                        }`}
+                    >
+                      <div className="flex items-center justify-between gap-1 mb-1.5">
+                        <span className="font-bold text-[11px] text-slate-900 truncate">{qp.evaluator_name}</span>
+                        <span className="text-[9.5px] font-mono font-semibold text-slate-500 shrink-0">
+                          {qp.under_team_total} CSO
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+                        <div className="px-2 py-1 rounded-lg bg-white border border-blue-200/80">
+                          <span className="text-[9px] text-slate-400 block">Target 1 (1–15)</span>
+                          <strong className="font-mono text-blue-700">{qp.t1_slot_count}/{qp.under_team_total}</strong>
+                          <span className="text-[9px] text-emerald-700 ml-1">({qp.t1_done_count} ✓)</span>
+                        </div>
+                        <div className="px-2 py-1 rounded-lg bg-white border border-emerald-200/80">
+                          <span className="text-[9px] text-slate-400 block">Target 2 (16–Akhir)</span>
+                          <strong className="font-mono text-emerald-700">{qp.t2_slot_count}/{qp.under_team_total}</strong>
+                          <span className="text-[9px] text-emerald-700 ml-1">({qp.t2_done_count} ✓)</span>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* CSO Matrix Table */}
           <div className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
-            {/* Top Toolbar 1: Title, CSO Badge, Evaluator Filter & Search */}
-            <div className="p-3 border-b border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="font-bold text-xs text-slate-900">
-                  Matriks Sampling CSO
-                </span>
-                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-200/80 text-slate-700">
-                  {totalCsoCount} CSO Terdaftar
-                </span>
+            {/* Top Toolbar 1: Title, Scope Pills, Half Status, Evaluator Filter & Search */}
+            <div className="p-3 border-b border-slate-200 bg-slate-50/70 space-y-2.5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-bold text-xs text-slate-900">
+                    Target CSO — Matriks Target 1 &amp; Target 2
+                  </span>
+                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-200/80 text-slate-700">
+                    {totalCsoCount} CSO
+                  </span>
+                  <div className="inline-flex rounded-lg bg-white border border-slate-300 p-0.5 text-[10.5px] font-bold">
+                    {[
+                      { id: 'under_team', label: `Under-Team Q-Apps (${csoSummary?.under_team_count ?? 147})` },
+                      { id: 'external', label: `BO & OB (${csoSummary?.external_count ?? 17})` },
+                      { id: 'all', label: `Semua (${csoSummary?.total_operational_count ?? 164})` },
+                    ].map(sc => (
+                      <button
+                        key={sc.id}
+                        type="button"
+                        onClick={() => setCsoScopeFilter(sc.id)}
+                        className={`px-2 py-1 rounded-md cursor-pointer transition ${csoScopeFilter === sc.id
+                          ? 'bg-[#0F2744] text-white shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                      >
+                        {sc.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+                  <div className="w-full sm:w-44">
+                    <CustomSelect
+                      value={csoQaFilter}
+                      onChange={(e) => setCsoQaFilter(e.target.value)}
+                      options={qaEvaluatorOptions}
+                      icon={Users}
+                    />
+                  </div>
+                  <div className="w-full sm:w-40">
+                    <CustomSelect
+                      value={csoChannelFilter}
+                      onChange={(e) => setCsoChannelFilter(e.target.value)}
+                      options={CANONICAL_CHANNEL_OPTIONS}
+                      icon={Sliders}
+                    />
+                  </div>
+                  <div className="w-full sm:w-44 relative">
+                    <Search className="w-3.5 h-3.5 absolute left-3 top-2 text-slate-400" />
+                    <input
+                      type="text"
+                      placeholder="Cari CSO / NIK..."
+                      value={csoSearch}
+                      onChange={(e) => setCsoSearch(e.target.value)}
+                      className="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleExportCsoMatrixExcel}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 font-bold text-xs flex items-center gap-1.5 shadow-2xs transition cursor-pointer shrink-0"
+                    title="Ekspor Matriks Target 1 & Target 2 CSO ke Excel"
+                  >
+                    <Download className="w-3.5 h-3.5 text-slate-600" />
+                    <span className="hidden sm:inline">Ekspor Excel</span>
+                  </button>
+                </div>
               </div>
 
-              <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
-                <div className="w-full sm:w-44">
-                  <CustomSelect
-                    value={csoQaFilter}
-                    onChange={(e) => setCsoQaFilter(e.target.value)}
-                    options={qaEvaluatorOptions}
-                    icon={Users}
-                  />
-                </div>
-                <div className="w-full sm:w-44">
-                  <CustomSelect
-                    value={csoChannelFilter}
-                    onChange={(e) => setCsoChannelFilter(e.target.value)}
-                    options={CANONICAL_CHANNEL_OPTIONS}
-                    icon={Sliders}
-                  />
-                </div>
-                <div className="w-full sm:w-48 relative">
-                  <Search className="w-3.5 h-3.5 absolute left-3 top-2 text-slate-400" />
-                  <input
-                    type="text"
-                    placeholder="Cari CSO / NIK..."
-                    value={csoSearch}
-                    onChange={(e) => setCsoSearch(e.target.value)}
-                    className="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none"
-                  />
-                </div>
-                <button
-                  type="button"
-                  onClick={handleExportCsoMatrixExcel}
-                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 font-bold text-xs flex items-center gap-1.5 shadow-2xs transition cursor-pointer shrink-0"
-                  title="Ekspor Matriks Sampling CSO ke Excel"
-                >
-                  <Download className="w-3.5 h-3.5 text-slate-600" />
-                  <span className="hidden sm:inline">Ekspor Excel</span>
-                </button>
+              {/* Filter Status Target 1 / Target 2 */}
+              <div className="flex items-center gap-1.5 flex-wrap text-[10.5px]">
+                <span className="text-slate-500 font-semibold mr-1">Filter Slot Target:</span>
+                {[
+                  { id: 'all', label: 'Semua Status' },
+                  { id: 't1_empty', label: 'Target 1 Kosong (0)' },
+                  { id: 't1_full', label: 'Target 1 Penuh' },
+                  { id: 't2_empty', label: 'Target 2 Kosong (0)' },
+                  { id: 't2_full', label: 'Target 2 Penuh' },
+                ].map(hf => (
+                  <button
+                    key={hf.id}
+                    type="button"
+                    onClick={() => setCsoHalfFilter(hf.id)}
+                    className={`px-2.5 py-1 rounded-full border font-bold cursor-pointer transition ${csoHalfFilter === hf.id
+                      ? 'bg-indigo-600 text-white border-indigo-700 shadow-2xs'
+                      : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'
+                      }`}
+                  >
+                    {hf.label}
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -7583,15 +7767,19 @@ export const AutoDistribution = () => {
             )}
 
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse min-w-[700px]">
+              <table className="w-full text-left text-xs border-collapse min-w-[820px]">
                 <thead>
                   <tr className="bg-slate-50 text-slate-600 border-b border-slate-200 uppercase tracking-wider font-bold text-[10px]">
                     <th className="py-2.5 px-3.5">Nama CSO</th>
                     <th className="py-2.5 px-3.5">NIK</th>
-                    <th className="py-2.5 px-3.5">Saluran</th>
-                    <th className="py-2.5 px-3.5 text-center">Target</th>
-                    <th className="py-2.5 px-3.5 text-center">Selesai</th>
-                    <th className="py-2.5 px-3.5 text-center">Pencapaian</th>
+                    <th className="py-2.5 px-3.5">Saluran &amp; Grup</th>
+                    <th className="py-2.5 px-3.5 text-center bg-blue-50/60 text-blue-900">
+                      Target 1<span className="block text-[9px] font-normal normal-case text-blue-700">Tgl 1–15</span>
+                    </th>
+                    <th className="py-2.5 px-3.5 text-center bg-emerald-50/60 text-emerald-900">
+                      Target 2<span className="block text-[9px] font-normal normal-case text-emerald-700">Tgl 16–Akhir</span>
+                    </th>
+                    <th className="py-2.5 px-3.5 text-center">Total Selesai</th>
                     <th className="py-2.5 px-3.5 text-center">Rata-Rata CA</th>
                     <th className="py-2.5 px-3.5 text-center">Status</th>
                   </tr>
@@ -7601,7 +7789,7 @@ export const AutoDistribution = () => {
                     <tr>
                       <td colSpan="8" className="py-10 text-center text-slate-500">
                         <RefreshCw className="w-4 h-4 text-emerald-600 animate-spin mx-auto mb-1" />
-                        <span className="text-xs">Memuat matriks CSO...</span>
+                        <span className="text-xs">Memuat matriks CSO Target 1 &amp; Target 2...</span>
                       </td>
                     </tr>
                   ) : paginatedCsoMatrix.length === 0 ? (
@@ -7612,38 +7800,88 @@ export const AutoDistribution = () => {
                     </tr>
                   ) : (
                     paginatedCsoMatrix.map((cso, idx) => {
-                      const targetSessions = cso.target_sessions ?? cso.target_sampling ?? 2;
-                      const completedSessions = cso.completed_sessions ?? cso.actual_sampling ?? 0;
-                      const achievementPct = targetSessions > 0
-                        ? Math.round((completedSessions / targetSessions) * 100)
-                        : (cso.achievement_pct ? Math.round(cso.achievement_pct) : 0);
+                      const t1Quota = cso.target_1_quota ?? 1;
+                      const t1Slot = cso.target_1_slot ?? 0;
+                      const t1Actual = cso.target_1_actual ?? 0;
+                      const t2Quota = cso.target_2_quota ?? 1;
+                      const t2Slot = cso.target_2_slot ?? 0;
+                      const t2Actual = cso.target_2_actual ?? 0;
+                      const targetSessions = cso.target_sessions ?? cso.target_sampling ?? (t1Quota + t2Quota);
+                      const completedSessions = cso.completed_sessions ?? cso.actual_sampling ?? (t1Actual + t2Actual);
                       const avgCaText = (cso.avg_score_ca !== null && cso.avg_score_ca !== undefined)
                         ? `${cso.avg_score_ca}%`
                         : (cso.avg_ca !== null && cso.avg_ca !== undefined ? `${cso.avg_ca}%` : '-');
-                      const statusText = cso.status || (completedSessions >= targetSessions ? 'COMPLETED' : 'IN PROGRESS');
+                      const statusText = cso.status || (completedSessions >= targetSessions ? 'COMPLETED' : 'BELUM (0)');
 
                       return (
                         <tr key={cso.id || cso.nik || idx} className="hover:bg-slate-50/80 transition-colors">
-                          <td className="py-2.5 px-3.5 font-semibold text-slate-900">{cso.agent_name}</td>
+                          <td className="py-2.5 px-3.5 font-semibold text-slate-900">
+                            <div>{cso.agent_name}</div>
+                            {cso.is_under_team === false && (
+                              <span className="inline-block px-1.5 py-0.2 rounded text-[9px] font-bold bg-amber-100 text-amber-800 mt-0.5">
+                                Luar Under-Team
+                              </span>
+                            )}
+                          </td>
                           <td className="py-2.5 px-3.5 font-mono text-slate-500 text-[11px]">{cso.nik}</td>
                           <td className="py-2.5 px-3.5">
-                            <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-700">
-                              {cso.channel}
-                            </span>
+                            <div className="flex items-center gap-1 flex-wrap">
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-700">
+                                {cso.channel}
+                              </span>
+                              {cso.service_group && (
+                                <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-blue-50 text-blue-700">
+                                  {cso.service_group}
+                                </span>
+                              )}
+                            </div>
                           </td>
-                          <td className="py-2.5 px-3.5 text-center font-mono text-slate-700">{targetSessions} Sesi</td>
-                          <td className="py-2.5 px-3.5 text-center font-mono font-semibold text-emerald-700">{completedSessions} Sesi</td>
-                          <td className="py-2.5 px-3.5 text-center">
-                            <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold ${achievementPct >= 100 ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
-                              }`}>
-                              {achievementPct}%
-                            </span>
+                          <td className="py-2.5 px-3.5 text-center bg-blue-50/20">
+                            <div className="flex flex-col items-center gap-0.5">
+                              <span className={`px-2 py-0.5 rounded text-[10.5px] font-mono font-bold border ${t1Actual >= t1Quota
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                : t1Slot >= t1Quota
+                                  ? 'bg-blue-50 text-blue-800 border-blue-200'
+                                  : t1Slot > 0
+                                    ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                                    : 'bg-amber-50 text-amber-800 border-amber-200'
+                                }`}>
+                                {t1Slot}/{t1Quota} {cso.target_1_locked ? '🔒' : ''}
+                              </span>
+                              <span className="text-[9.5px] text-slate-500">
+                                {t1Actual > 0 ? `${t1Actual} selesai` : (t1Slot > 0 ? 'Terisi (Melekat)' : '0 Belum')}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3.5 text-center bg-emerald-50/20">
+                            <div className="flex flex-col items-center gap-0.5">
+                              <span className={`px-2 py-0.5 rounded text-[10.5px] font-mono font-bold border ${t2Actual >= t2Quota
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                : t2Slot >= t2Quota
+                                  ? 'bg-blue-50 text-blue-800 border-blue-200'
+                                  : t2Slot > 0
+                                    ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                                    : 'bg-slate-100 text-slate-600 border-slate-200'
+                                }`}>
+                                {t2Slot}/{t2Quota} {cso.target_2_locked ? '🔒' : ''}
+                              </span>
+                              <span className="text-[9.5px] text-slate-500">
+                                {t2Actual > 0 ? `${t2Actual} selesai` : (t2Slot > 0 ? 'Terisi (Melekat)' : '0 Belum')}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3.5 text-center font-mono font-semibold text-slate-800">
+                            {completedSessions}/{targetSessions}
                           </td>
                           <td className="py-2.5 px-3.5 text-center font-mono font-semibold text-slate-800">
                             {avgCaText}
                           </td>
                           <td className="py-2.5 px-3.5 text-center">
-                            <span className={`px-2 py-0.5 rounded text-[10px] font-semibold ${statusText === 'COMPLETED' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-slate-100 text-slate-600 border border-slate-200'
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-semibold ${statusText === 'COMPLETED'
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : statusText === 'TERISI PENUH'
+                                ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                                : 'bg-slate-100 text-slate-600 border border-slate-200'
                               }`}>
                               {statusText}
                             </span>
@@ -11016,6 +11254,41 @@ export const AutoDistribution = () => {
                           </div>
                         </div>
 
+                        {/* Perlindungan Sticky Lock Target CSO saat Tarik Data / Reset */}
+                        <div className="p-3.5 bg-indigo-50/60 border border-indigo-200 rounded-2xl space-y-2">
+                          <span className="text-[11px] font-bold text-indigo-950 block">
+                            🔒 Kebijakan Slot Target CSO (Target 1 &amp; Target 2):
+                          </span>
+                          <div className="space-y-1.5 text-[11px]">
+                            <label className="flex items-start gap-2 cursor-pointer">
+                              <input
+                                type="radio"
+                                name="recall_sticky_policy"
+                                checked={!recallReleaseUncompletedLock}
+                                onChange={() => setRecallReleaseUncompletedLock(false)}
+                                className="mt-0.5 accent-indigo-600"
+                              />
+                              <div>
+                                <strong className="text-slate-900">Pertahankan Lock CSO Melekat (Rekomendasi Default)</strong>
+                                <p className="text-[10px] text-slate-600">Nama CSO yang sudah masuk Target 1/2 tetap terkunci <strong>1 (tidak ter-reset ke 0)</strong> &amp; tidak didistribusikan ulang saat reset.</p>
+                              </div>
+                            </label>
+                            <label className="flex items-start gap-2 cursor-pointer">
+                              <input
+                                type="radio"
+                                name="recall_sticky_policy"
+                                checked={recallReleaseUncompletedLock}
+                                onChange={() => setRecallReleaseUncompletedLock(true)}
+                                className="mt-0.5 accent-amber-600"
+                              />
+                              <div>
+                                <strong className="text-slate-900">Tarik &amp; Buka Kunci Slot Tiket Belum Dinilai (Cari Pengganti)</strong>
+                                <p className="text-[10px] text-slate-600">Khusus tiket belum selesai (<em>ASSIGNED</em>/error) dibuka lagi ke <strong>0</strong> agar mendapat tiket pengganti; tiket <strong>COMPLETED tetap melekat 1</strong>.</p>
+                              </div>
+                            </label>
+                          </div>
+                        </div>
+
                         <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
                           <button
                             type="button"
@@ -12283,15 +12556,9 @@ export const AutoDistribution = () => {
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[10.5px]">
                         <div className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-2.5 py-1.5">
                           <span className="font-semibold text-slate-700">Maks CSO/QA:</span>
-                          <select
-                            value={distCsoModeOverride}
-                            onChange={(e) => setDistCsoModeOverride(e.target.value)}
-                            className="bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 text-[10.5px] font-bold text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                          >
-                            <option value="">Otomatis (Ikuti Week)</option>
-                            <option value="1">Ketat 1x / CSO</option>
-                            <option value="2">Izinkan s/d 2x / CSO</option>
-                          </select>
+                          <span className="px-2 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-800">
+                            Strict 0x Only (Anti-Dobel T1/T2)
+                          </span>
                         </div>
                         <div className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-2.5 py-1.5">
                           <span className="font-semibold text-slate-700">Klaster QA:</span>
@@ -12468,19 +12735,36 @@ export const AutoDistribution = () => {
                         </span>
                       </div>
 
-                      <div className="flex items-center">
+                      <div className="space-y-1.5">
                         <label className="flex items-start gap-2 p-2 bg-slate-50/70 border border-slate-200 rounded-xl cursor-pointer w-full hover:bg-slate-50 transition">
                           <input
                             type="checkbox"
                             checked={dailyClearExisting}
-                            onChange={(e) => setDailyClearExisting(e.target.checked)}
+                            onChange={(e) => {
+                              setDailyClearExisting(e.target.checked);
+                              if (!e.target.checked) setDailyReleaseUncompletedLock(false);
+                            }}
                             className="mt-0.5 rounded text-blue-600 accent-blue-600"
                           />
                           <div className="text-[11px] leading-tight">
                             <strong className="text-slate-900 block font-semibold">Timpa Antrean Hari Ini</strong>
-                            <span className="text-slate-500 text-[10px]">Bersihkan tiket ASSIGNED pada tanggal ini sebelum membagi.</span>
+                            <span className="text-slate-500 text-[10px]">Bersihkan tiket ASSIGNED pada tanggal ini (slot CSO tetap melekat).</span>
                           </div>
                         </label>
+                        {dailyClearExisting && (
+                          <label className="flex items-start gap-2 p-2 bg-amber-50/70 border border-amber-200 rounded-xl cursor-pointer w-full hover:bg-amber-50 transition">
+                            <input
+                              type="checkbox"
+                              checked={dailyReleaseUncompletedLock}
+                              onChange={(e) => setDailyReleaseUncompletedLock(e.target.checked)}
+                              className="mt-0.5 rounded text-amber-600 accent-amber-600"
+                            />
+                            <div className="text-[10.5px] leading-tight">
+                              <strong className="text-amber-900 block font-semibold">Buka Kunci Slot CSO ASSIGNED Hari Ini Saja</strong>
+                              <span className="text-amber-800/80 text-[10px]">Centang hanya jika ingin mengizinkan CSO yang tiket hari ininya dibatalkan ikut dibagi ulang (COMPLETED tetap terkunci).</span>
+                            </div>
+                          </label>
+                        )}
                       </div>
                     </div>
 
@@ -12894,11 +13178,11 @@ export const AutoDistribution = () => {
                         <tbody className="divide-y divide-slate-100">
                           {(() => {
                             const weeks = [
-                              { key: 'w1', label: 'Week 1 (W1)', range: 'Tgl 1–7' },
-                              { key: 'w2', label: 'Week 2 (W2)', range: 'Tgl 8–14' },
-                              { key: 'w3', label: 'Week 3 (W3)', range: 'Tgl 15–21' },
-                              { key: 'w4', label: 'Week 4 (W4)', range: 'Tgl 22–28' },
-                              { key: 'w5', label: 'Week 5 (W5)', range: 'Tgl 29–Akhir' },
+                              { key: 'w1', label: 'Week 1 (W1)', range: 'Tgl 1–7 • Target 1' },
+                              { key: 'w2', label: 'Week 2 (W2)', range: 'Tgl 8–15 • Target 1' },
+                              { key: 'w3', label: 'Week 3 (W3)', range: 'Tgl 16–22 • Target 2' },
+                              { key: 'w4', label: 'Week 4 (W4)', range: 'Tgl 23–28 • Target 2' },
+                              { key: 'w5', label: 'Week 5 (W5)', range: 'Tgl 29–Akhir • Target 2' },
                             ];
                             let runningTarget = 0;
                             let runningActual = 0;
@@ -12915,20 +13199,9 @@ export const AutoDistribution = () => {
                                     <span className="text-[10px] text-slate-400">{range}</span>
                                   </td>
                                   <td className="py-2 px-3">
-                                    <select
-                                      value={csoMode}
-                                      onChange={(e) => {
-                                        const m = parseInt(e.target.value, 10) === 2 ? 2 : 1;
-                                        setWeeklyTargets(prev => ({
-                                          ...prev,
-                                          cso_modes: { ...(prev.cso_modes || {}), [key]: m }
-                                        }));
-                                      }}
-                                      className="w-full p-1.5 bg-white border border-slate-300 rounded-lg text-[11px] font-bold text-slate-800 focus:ring-1 focus:ring-purple-500"
-                                    >
-                                      <option value={1}>1x Sampling / CSO (Wajib Saja)</option>
-                                      <option value={2}>1–2x Sampling / CSO (Opsional 2x)</option>
-                                    </select>
+                                    <span className="inline-block w-full p-1.5 bg-emerald-50 border border-emerald-200 rounded-lg text-[10.5px] font-bold text-emerald-800 text-center">
+                                      Strict 1x / CSO (Anti-Dobel T1/T2)
+                                    </span>
                                   </td>
                                   <td className="py-2 px-3 text-center">
                                     <div className="inline-flex items-center gap-1">

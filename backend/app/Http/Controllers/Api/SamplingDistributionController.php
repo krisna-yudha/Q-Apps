@@ -74,6 +74,9 @@ class SamplingDistributionController extends Controller
         if ($request->has('strict_cluster') && $request->input('strict_cluster') !== null) {
             $options['strict_cluster'] = (bool)$request->input('strict_cluster');
         }
+        if ($request->has('release_uncompleted_lock')) {
+            $options['release_uncompleted_lock'] = (bool)$request->boolean('release_uncompleted_lock', false);
+        }
 
         try {
             $result = AutoDistributionEngineService::runDailyDistribution(
@@ -1663,15 +1666,27 @@ class SamplingDistributionController extends Controller
      * Delete a single sampling assignment ticket.
      * DELETE /api/sampling/assignments/{id}
      */
-    public function destroyAssignment(int $id)
+    public function destroyAssignment(Request $request, int $id)
     {
         $assignment = SamplingAssignment::findOrFail($id);
         $ticketId = $assignment->ticket_id;
         $evaluator = $assignment->evaluator_name;
+        $releaseUncompletedLock = $request->boolean('release_uncompleted_lock', false);
+        $periodCode = $assignment->period?->period_code ?: now()->format('Y-m');
+        $halfKey = SamplingTargetEngineService::getHalfPeriodKey(
+            \Carbon\Carbon::parse($assignment->assigned_at ?: $assignment->created_at ?: now())
+        );
+
+        if ($assignment->status === 'COMPLETED') {
+            return response()->json([
+                'success' => false,
+                'message' => "Tiket #{$ticketId} sudah berstatus COMPLETED (selesai dinilai) sehingga tidak dapat ditarik dan tetap melekat pada Target CSO.",
+            ], 422);
+        }
 
         // Perlindungan Histori QA & Anti Double-Ticket:
-        // Status diubah menjadi CANCELLED agar keluar dari antrean aktif QA, namun histori penilaian
-        // dan SamplingReassignmentLog tetap utuh dan terlindungi.
+        // Status diubah menjadi CANCELLED agar keluar dari antrean aktif QA, namun sticky lock Target 1/2 CSO
+        // tetap melekat kecuali Supervisor secara eksplisit memilih release_uncompleted_lock=true.
         $assignment->update([
             'status' => 'CANCELLED',
             'notes'  => trim(($assignment->notes ? $assignment->notes . ' • ' : '') . 'Ditarik oleh Supervisor pada ' . now()->format('Y-m-d H:i:s')),
@@ -1688,9 +1703,17 @@ class SamplingDistributionController extends Controller
             'created_at'         => now(),
         ]);
 
+        if ($releaseUncompletedLock && $assignment->agent_id && $evaluator) {
+            SamplingTargetEngineService::unlockCsoSlots($periodCode, $halfKey, $evaluator, [(int)$assignment->agent_id], true);
+        } else {
+            SamplingTargetEngineService::syncActuals($periodCode);
+        }
+
         return response()->json([
             'success' => true,
-            'message' => "Tiket #{$ticketId} (Evaluator: {$evaluator}) berhasil ditarik dari antrean sampling (histori QA tetap aman).",
+            'sticky_preserved' => !$releaseUncompletedLock,
+            'message' => "Tiket #{$ticketId} (Evaluator: {$evaluator}) berhasil ditarik dari antrean sampling."
+                . ($releaseUncompletedLock ? ' Slot Target CSO dibuka kembali.' : ' Slot Target 1/2 CSO tetap melekat.'),
         ]);
     }
 
@@ -1708,14 +1731,29 @@ class SamplingDistributionController extends Controller
             ], 400);
         }
 
+        $releaseUncompletedLock = $request->boolean('release_uncompleted_lock', false);
+
         // Perlindungan Histori QA & Anti Double-Ticket:
         // Hanya tarik tiket yang BELUM berstatus COMPLETED (Zero Data Loss: histori evaluasi terlindungi)
-        $targetAssignments = SamplingAssignment::whereIn('id', $ids)->whereNotIn('status', ['COMPLETED'])->get();
+        $targetAssignments = SamplingAssignment::with('period')->whereIn('id', $ids)->whereNotIn('status', ['COMPLETED'])->get();
         $count = $targetAssignments->count();
         $nowStr = now()->format('Y-m-d H:i:s');
         $spvName = auth()->user()?->name ?? 'Supervisor';
+        $affectedPairsByPeriod = [];
 
         foreach ($targetAssignments as $asgn) {
+            $pCode = $asgn->period?->period_code ?: now()->format('Y-m');
+            $halfKey = SamplingTargetEngineService::getHalfPeriodKey(
+                \Carbon\Carbon::parse($asgn->assigned_at ?: $asgn->created_at ?: now())
+            );
+            if ($asgn->agent_id && $asgn->evaluator_name) {
+                $affectedPairsByPeriod[$pCode][] = [
+                    'evaluator_name' => $asgn->evaluator_name,
+                    'agent_id'       => (int)$asgn->agent_id,
+                    'half'           => $halfKey,
+                ];
+            }
+
             $asgn->update([
                 'status' => 'CANCELLED',
                 'notes'  => trim(($asgn->notes ? $asgn->notes . ' • ' : '') . "Ditarik oleh Supervisor pada {$nowStr}"),
@@ -1732,9 +1770,19 @@ class SamplingDistributionController extends Controller
             ]);
         }
 
+        foreach ($affectedPairsByPeriod as $pCode => $pairs) {
+            if ($releaseUncompletedLock) {
+                SamplingTargetEngineService::unlockCsoSlots($pCode, null, null, null, true, $pairs);
+            } else {
+                SamplingTargetEngineService::syncActuals($pCode);
+            }
+        }
+
         return response()->json([
             'success' => true,
-            'message' => "Sebanyak {$count} tiket antrean berhasil ditarik (status CANCELLED, histori evaluasi QA tetap aman & anti double tiket).",
+            'sticky_preserved' => !$releaseUncompletedLock,
+            'message' => "Sebanyak {$count} tiket antrean berhasil ditarik (status CANCELLED)."
+                . ($releaseUncompletedLock ? ' Slot Target CSO non-COMPLETED dibuka kembali ke 0.' : ' Slot Target 1/2 CSO tetap melekat (tidak di-reset ke 0).'),
             'deleted_count' => $count,
         ]);
     }
@@ -1749,6 +1797,7 @@ class SamplingDistributionController extends Controller
         $mode = $request->input('mode', 'assigned_only'); // 'assigned_only', 'all_sampling', 'wipe_imported_data'
         $evaluator = $request->input('evaluator');
         $channel = $request->input('channel');
+        $releaseUncompletedLock = $request->boolean('release_uncompleted_lock', false);
 
         $period = SamplingPeriod::where('period_code', $periodCode)->first();
         if (!$period) {
@@ -1786,6 +1835,18 @@ class SamplingDistributionController extends Controller
             }
 
             $deletedCount = 0;
+            $pulledPairs = [];
+            $collectPair = function ($asgn) use (&$pulledPairs) {
+                if ($asgn && $asgn->agent_id && $asgn->evaluator_name) {
+                    $pulledPairs[] = [
+                        'evaluator_name' => $asgn->evaluator_name,
+                        'agent_id'       => (int)$asgn->agent_id,
+                        'half'           => SamplingTargetEngineService::getHalfPeriodKey(
+                            \Carbon\Carbon::parse($asgn->assigned_at ?: $asgn->created_at ?: now())
+                        ),
+                    ];
+                }
+            };
 
             if ($mode === 'assigned_only') {
                 // Hanya tarik tiket yang belum dinilai (status ASSIGNED, IN_PROGRESS, PENDING)
@@ -1799,6 +1860,7 @@ class SamplingDistributionController extends Controller
                 $spvName = auth()->user()?->name ?? 'Supervisor';
 
                 foreach ($targetAssignments as $asgn) {
+                    $collectPair($asgn);
                     $asgn->update([
                         'status' => 'CANCELLED',
                         'notes'  => trim(($asgn->notes ? $asgn->notes . ' • ' : '') . "Ditarik oleh Supervisor pada {$nowStr}"),
@@ -1818,13 +1880,14 @@ class SamplingDistributionController extends Controller
             } elseif ($mode === 'all_sampling') {
                 // Tarik seluruh antrean tiket yang BELUM dinilai pada periode ini
                 // Strict Safety Guard: Tiket COMPLETED (sudah dinilai QA) TIDAK BOLEH DIHAPUS agar histori pengerjaan & rules tidak rusak!
-                $query->whereNotIn('status', ['COMPLETED']);
+                $query->whereNotIn('status', ['COMPLETED', 'CANCELLED']);
                 $targetAssignments = (clone $query)->get();
                 $deletedCount = $targetAssignments->count();
                 $nowStr = now()->format('Y-m-d H:i:s');
                 $spvName = auth()->user()?->name ?? 'Supervisor';
 
                 foreach ($targetAssignments as $asgn) {
+                    $collectPair($asgn);
                     $asgn->update([
                         'status' => 'CANCELLED',
                         'notes'  => trim(($asgn->notes ? $asgn->notes . ' • ' : '') . "Ditarik oleh Supervisor pada {$nowStr}"),
@@ -1866,6 +1929,7 @@ class SamplingDistributionController extends Controller
                     [$isValidNaker] = \App\Services\Sampling\AutoDistributionEngineService::validateCandidateAgainstMasterNaker($candCheck, $nakerCaches);
 
                     if ($isStale || !$isValidNaker) {
+                        $collectPair($caRow);
                         $caRow->update([
                             'status' => 'CANCELLED',
                             'notes'  => trim(($caRow->notes ? $caRow->notes . ' • ' : '') . "Ditarik (terpaut lampau / tidak sesuai NAKER) pada {$nowStr}"),
@@ -1899,6 +1963,7 @@ class SamplingDistributionController extends Controller
                     $candCheck = $caRow->assessment ?: $caRow;
                     [$isValidNaker] = \App\Services\Sampling\AutoDistributionEngineService::validateCandidateAgainstMasterNaker($candCheck, $nakerCaches);
                     if (!$isValidNaker) {
+                        $collectPair($caRow);
                         $caRow->update([
                             'status' => 'CANCELLED',
                             'notes'  => trim(($caRow->notes ? $caRow->notes . ' • ' : '') . "Ditarik (layanan tidak sesuai NAKER) pada {$nowStr}"),
@@ -1919,13 +1984,14 @@ class SamplingDistributionController extends Controller
                 $msg = "Sebanyak {$deletedCount} tiket yang tidak sesuai data layanan Master NAKER berhasil ditarik (status CANCELLED).";
             } elseif ($mode === 'wipe_imported_data') {
                 // Tarik antrean tiket yang belum dinilai (COMPLETED dilindungi secara mutlak)
-                $query->whereNotIn('status', ['COMPLETED']);
+                $query->whereNotIn('status', ['COMPLETED', 'CANCELLED']);
                 $targetAssignments = (clone $query)->get();
                 $deletedCount = $targetAssignments->count();
                 $nowStr = now()->format('Y-m-d H:i:s');
                 $spvName = auth()->user()?->name ?? 'Supervisor';
 
                 foreach ($targetAssignments as $asgn) {
+                    $collectPair($asgn);
                     $asgn->update([
                         'status' => 'CANCELLED',
                         'notes'  => trim(($asgn->notes ? $asgn->notes . ' • ' : '') . "Ditarik (Wipe Pool Periode) pada {$nowStr}"),
@@ -1982,17 +2048,26 @@ class SamplingDistributionController extends Controller
                 $msg = "Antrean tiket belum dinilai ({$deletedCount} tiket) dan pool cadangan mentah berhasil dibersihkan. Seluruh histori penilaian QA ({$protectedCount} tiket COMPLETED) tetap aman dan terjaga utuh.";
             }
 
-            \App\Services\Sampling\SamplingTargetEngineService::syncActuals($periodCode);
+            if ($releaseUncompletedLock && !empty($pulledPairs)) {
+                \App\Services\Sampling\SamplingTargetEngineService::unlockCsoSlots($periodCode, null, null, null, true, $pulledPairs);
+                $msg .= ' Slot CSO yang belum selesai dinilai dibuka kembali ke 0 (COMPLETED tetap melekat).';
+            } else {
+                \App\Services\Sampling\SamplingTargetEngineService::syncActuals($periodCode);
+                $msg .= ' Slot Target 1/2 CSO yang sudah terisi tetap melekat (tidak ter-reset ke 0).';
+            }
+
             \App\Services\NotificationService::triggerSync('sampling_data_recalled', [
-                'period'        => $periodCode,
-                'mode'          => $mode,
-                'deleted_count' => $deletedCount,
+                'period'           => $periodCode,
+                'mode'             => $mode,
+                'deleted_count'    => $deletedCount,
+                'sticky_preserved' => !$releaseUncompletedLock,
             ]);
 
             return response()->json([
                 'success' => true,
                 'message' => $msg,
                 'deleted_count' => $deletedCount,
+                'sticky_preserved' => !$releaseUncompletedLock,
                 'mode' => $mode,
             ]);
         } catch (\Throwable $e) {
@@ -2016,6 +2091,7 @@ class SamplingDistributionController extends Controller
     public function clearBucket(Request $request)
     {
         $periodCode = $request->input('period', now()->format('Y-m'));
+        $releaseUncompletedLock = $request->boolean('release_uncompleted_lock', false);
         $period = SamplingPeriod::where('period_code', $periodCode)->first();
 
         if (!$period) {
@@ -2024,6 +2100,24 @@ class SamplingDistributionController extends Controller
 
         $now = now();
         $formattedDate = $now->format('d M Y H:i');
+
+        $pulledPairs = [];
+        if ($releaseUncompletedLock) {
+            $affected = SamplingAssignment::where('sampling_period_id', $period->id)
+                ->whereNotIn('status', ['COMPLETED', 'CANCELLED'])
+                ->get(['evaluator_name', 'agent_id', 'assigned_at', 'created_at']);
+            foreach ($affected as $a) {
+                if ($a->agent_id && $a->evaluator_name) {
+                    $pulledPairs[] = [
+                        'evaluator_name' => $a->evaluator_name,
+                        'agent_id'       => (int)$a->agent_id,
+                        'half'           => SamplingTargetEngineService::getHalfPeriodKey(
+                            \Carbon\Carbon::parse($a->assigned_at ?: $a->created_at ?: $now)
+                        ),
+                    ];
+                }
+            }
+        }
 
         // Cancel all active uncompleted assignments (preserve COMPLETED and retain in history)
         $count = SamplingAssignment::where('sampling_period_id', $period->id)
@@ -2035,17 +2129,25 @@ class SamplingDistributionController extends Controller
                 'updated_at'   => $now,
             ]);
 
-        // Sync actuals & target engine
-        SamplingTargetEngineService::syncActuals($periodCode);
+        // Sync actuals & target engine while keeping sticky locks unless explicitly released
+        if ($releaseUncompletedLock && !empty($pulledPairs)) {
+            SamplingTargetEngineService::unlockCsoSlots($periodCode, null, null, null, true, $pulledPairs);
+        } else {
+            SamplingTargetEngineService::syncActuals($periodCode);
+        }
+
         \App\Services\NotificationService::triggerSync('sampling_data_recalled', [
-            'period'        => $periodCode,
-            'mode'          => 'clear_bucket',
-            'cleared_count' => $count,
+            'period'           => $periodCode,
+            'mode'             => 'clear_bucket',
+            'cleared_count'    => $count,
+            'sticky_preserved' => !$releaseUncompletedLock,
         ]);
 
         return response()->json([
             'success' => true,
-            'message' => "Seluruh antrean aktif sampling periode {$periodCode} ({$count} tiket) berhasil dikosongkan dan diarsipkan ke histori.",
+            'sticky_preserved' => !$releaseUncompletedLock,
+            'message' => "Seluruh antrean aktif sampling periode {$periodCode} ({$count} tiket) berhasil dikosongkan dan diarsipkan ke histori."
+                . ($releaseUncompletedLock ? ' Slot CSO belum dinilai dibuka kembali ke 0.' : ' Slot Target 1/2 CSO tetap melekat (tidak di-reset ke 0).'),
             'cleared_count' => $count,
             'deleted_count' => $count,
         ]);
@@ -2149,6 +2251,8 @@ class SamplingDistributionController extends Controller
     {
         $batch = \App\Models\ImportBatch::with('rows')->findOrFail($batchId);
         $fileName = $batch->original_filename ?: "Batch-{$batchId}";
+        $releaseUncompletedLock = $request->boolean('release_uncompleted_lock', false);
+        $pulledPairsByPeriod = [];
 
         \Illuminate\Support\Facades\Schema::disableForeignKeyConstraints();
 
@@ -2170,7 +2274,7 @@ class SamplingDistributionController extends Controller
                 $asmIds = $assessments->pluck('id')->toArray();
 
                 // Hanya tarik assignment yang BELUM selesai dinilai (COMPLETED tetap terlindungi)
-                $assignQuery = SamplingAssignment::whereNotIn('status', ['COMPLETED'])
+                $assignQuery = SamplingAssignment::with('period')->whereNotIn('status', ['COMPLETED'])
                     ->where(function ($q) use ($asmIds, $ticketIds) {
                         if (!empty($asmIds)) $q->whereIn('assessment_id', $asmIds);
                         $q->orWhereIn('ticket_id', $ticketIds);
@@ -2181,6 +2285,17 @@ class SamplingDistributionController extends Controller
                 $spvName = auth()->user()?->name ?? 'Supervisor';
 
                 foreach ($targetAssignments as $asgn) {
+                    $pCode = $asgn->period?->period_code ?: ($request->input('period') ?: now()->format('Y-m'));
+                    if ($asgn->agent_id && $asgn->evaluator_name) {
+                        $pulledPairsByPeriod[$pCode][] = [
+                            'evaluator_name' => $asgn->evaluator_name,
+                            'agent_id'       => (int)$asgn->agent_id,
+                            'half'           => SamplingTargetEngineService::getHalfPeriodKey(
+                                \Carbon\Carbon::parse($asgn->assigned_at ?: $asgn->created_at ?: now())
+                            ),
+                        ];
+                    }
+
                     $asgn->update([
                         'status' => 'CANCELLED',
                         'notes'  => trim(($asgn->notes ? $asgn->notes . ' • ' : '') . "Ditarik (Rollback Batch #{$batchId}) pada {$nowStr}"),
@@ -2215,15 +2330,30 @@ class SamplingDistributionController extends Controller
             \App\Models\ImportRow::where('import_batch_id', $batchId)->delete();
             $batch->delete();
 
-            \App\Services\Sampling\SamplingTargetEngineService::syncActuals(now()->format('Y-m'));
+            if (empty($pulledPairsByPeriod)) {
+                $fallbackP = $request->input('period') ?: now()->format('Y-m');
+                \App\Services\Sampling\SamplingTargetEngineService::syncActuals($fallbackP);
+            } else {
+                foreach ($pulledPairsByPeriod as $pCode => $pairs) {
+                    if ($releaseUncompletedLock) {
+                        \App\Services\Sampling\SamplingTargetEngineService::unlockCsoSlots($pCode, null, null, null, true, $pairs);
+                    } else {
+                        \App\Services\Sampling\SamplingTargetEngineService::syncActuals($pCode);
+                    }
+                }
+            }
+
             \App\Services\NotificationService::triggerSync('sampling_data_recalled', [
                 'batch_id'            => $batchId,
                 'deleted_assignments' => $deletedAssignments,
+                'sticky_preserved'    => !$releaseUncompletedLock,
             ]);
 
             return response()->json([
                 'success' => true,
-                'message' => "Berkas import \"{$fileName}\" dan seluruh data tiket sampling terkait ({$deletedAssignments} penugasan) berhasil ditarik & dihapus.",
+                'sticky_preserved' => !$releaseUncompletedLock,
+                'message' => "Berkas import \"{$fileName}\" dan penugasan terkait ({$deletedAssignments} tiket) berhasil di-rollback."
+                    . ($releaseUncompletedLock ? ' Slot CSO belum dinilai dibuka kembali ke 0.' : ' Slot Target 1/2 CSO tetap melekat.'),
                 'deleted_assignments' => $deletedAssignments,
             ]);
         } catch (\Throwable $e) {
@@ -2246,18 +2376,47 @@ class SamplingDistributionController extends Controller
      */
     public function resetAllData(Request $request)
     {
+        $forceWipeLocks = $request->boolean('force_wipe_target_locks', false);
+
         \Illuminate\Support\Facades\Schema::disableForeignKeyConstraints();
-        SamplingReassignmentLog::truncate();
-        SamplingAssignment::truncate();
-        if ($request->input('wipe_assessments', false)) {
-            \App\Models\CaAssessment::truncate();
-            \App\Models\CaAssessmentScore::truncate();
+        if ($forceWipeLocks) {
+            SamplingReassignmentLog::truncate();
+            SamplingAssignment::truncate();
+            \App\Models\SamplingTargetCso::query()->update([
+                'actual_sampling'    => 0,
+                'target_1_slot'      => 0,
+                'target_1_actual'    => 0,
+                'target_1_locked'    => false,
+                'target_1_locked_at' => null,
+                'target_2_slot'      => 0,
+                'target_2_actual'    => 0,
+                'target_2_locked'    => false,
+                'target_2_locked_at' => null,
+            ]);
+            if ($request->input('wipe_assessments', false)) {
+                \App\Models\CaAssessment::truncate();
+                \App\Models\CaAssessmentScore::truncate();
+            }
+            $msg = "Data sampling, antrian kerja, & kunci Target CSO berhasil di-reset total.";
+        } else {
+            // Safe operational reset: CANCEL uncompleted assignments while keeping COMPLETED & Target 1/2 sticky locks intact!
+            SamplingAssignment::whereNotIn('status', ['COMPLETED', 'CANCELLED'])
+                ->update([
+                    'status'     => 'CANCELLED',
+                    'notes'      => \Illuminate\Support\Facades\DB::raw("CONCAT(COALESCE(notes, ''), ' | Reset Antrean oleh Supervisor')"),
+                    'updated_at' => now(),
+                ]);
+            foreach (SamplingPeriod::pluck('period_code') as $pc) {
+                SamplingTargetEngineService::syncActuals($pc);
+            }
+            $msg = "Antrean belum selesai berhasil di-reset. Histori COMPLETED & slot Target 1/2 CSO tetap melekat (tidak ter-reset ke 0).";
         }
         \Illuminate\Support\Facades\Schema::enableForeignKeyConstraints();
 
         return response()->json([
             'success' => true,
-            'message' => "Data sampling & antrian kerja berhasil di-reset sepenuhnya.",
+            'sticky_preserved' => !$forceWipeLocks,
+            'message' => $msg,
         ]);
     }
 
@@ -3516,8 +3675,32 @@ class SamplingDistributionController extends Controller
         $qaIndex = 0;
         $qaCount = count($readyQas);
 
+        // Preload Target 1 / Target 2 slot occupancy (assignments + sticky locks) per QA so Bad Rating avoids repeating sampled CSOs
+        $qaLookupBr = SamplingTargetEngineService::buildQaCanonicalLookup($readyQas);
+        $stickyBr = SamplingTargetEngineService::getStickyLockedMap($period);
+        $brQaHalfOccupied = []; // [ canonQa => [ halfKey => [ agentId => true ] ] ]
+        foreach (($stickyBr['per_qa_agents'] ?? []) as $sQa => $halves) {
+            $cQa = SamplingTargetEngineService::resolveCanonicalQaName($sQa, $qaLookupBr);
+            foreach ($halves as $hk => $agMap) {
+                foreach ($agMap as $agId => $locked) {
+                    if ($locked) $brQaHalfOccupied[$cQa][$hk][(int)$agId] = true;
+                }
+            }
+        }
+        $activeBrAsgns = SamplingAssignment::where('sampling_period_id', $period->id)
+            ->where('status', '!=', 'CANCELLED')
+            ->get(['evaluator_name', 'agent_id', 'assigned_at', 'created_at']);
+        foreach ($activeBrAsgns as $aba) {
+            $cQa = SamplingTargetEngineService::resolveCanonicalQaName($aba->evaluator_name, $qaLookupBr);
+            $aHalf = SamplingTargetEngineService::getHalfPeriodKey(\Carbon\Carbon::parse($aba->assigned_at ?: $aba->created_at ?: now()));
+            if ($cQa !== '' && $aba->agent_id) {
+                $brQaHalfOccupied[$cQa][$aHalf][(int)$aba->agent_id] = true;
+            }
+        }
+
         $importedCount = 0;
         $duplicateCount = 0;
+        $newBrRecords = [];
 
         \Illuminate\Support\Facades\DB::beginTransaction();
         try {
@@ -3611,10 +3794,23 @@ class SamplingDistributionController extends Controller
                     ->where('ticket_id', $ticketId)
                     ->first();
 
+                $txHalfKey = SamplingTargetEngineService::getHalfPeriodKey($txDate);
                 $assignedQa = null;
                 if ($autoDistribute && $qaCount > 0) {
-                    $assignedQa = $readyQas[$qaIndex % $qaCount];
-                    $qaIndex++;
+                    // Cari QA yang belum men-sampling CSO ini di Target 1/2 (mulai dari posisi round-robin)
+                    for ($step = 0; $step < $qaCount; $step++) {
+                        $candQa = $readyQas[($qaIndex + $step) % $qaCount];
+                        if (empty($brQaHalfOccupied[$candQa][$txHalfKey][(int)$agent->id])) {
+                            $assignedQa = $candQa;
+                            $qaIndex = $qaIndex + $step + 1;
+                            break;
+                        }
+                    }
+                    if (!$assignedQa) {
+                        $assignedQa = $readyQas[$qaIndex % $qaCount];
+                        $qaIndex++;
+                    }
+                    $brQaHalfOccupied[$assignedQa][$txHalfKey][(int)$agent->id] = true;
                 }
 
                 $qaUser = $assignedQa ? \App\Models\User::where('name', $assignedQa)->first() : null;
@@ -3631,7 +3827,7 @@ class SamplingDistributionController extends Controller
                     ]);
                     $duplicateCount++;
                 } else {
-                    SamplingAssignment::create([
+                    $createdBr = SamplingAssignment::create([
                         'sampling_period_id' => $period->id,
                         'ticket_id' => $ticketId,
                         'agent_id' => $agent->id,
@@ -3650,8 +3846,14 @@ class SamplingDistributionController extends Controller
                         'transaction_at' => $txDate,
                         'assigned_at' => now(),
                     ]);
+                    $newBrRecords[] = $createdBr;
                     $importedCount++;
                 }
+            }
+
+            if (!empty($newBrRecords)) {
+                SamplingTargetEngineService::lockCsoTargetsFromAssignments($period, $newBrRecords);
+                SamplingTargetEngineService::syncActuals($periodCode);
             }
 
             \Illuminate\Support\Facades\DB::commit();
@@ -3718,10 +3920,10 @@ class SamplingDistributionController extends Controller
 
         $weeksDef = [
             'w1' => ['start' => "$year-$month-01", 'end' => "$year-$month-07"],
-            'w2' => ['start' => "$year-$month-08", 'end' => "$year-$month-14"],
-            'w3' => ['start' => "$year-$month-15", 'end' => "$year-$month-21"],
-            'w4' => ['start' => "$year-$month-22", 'end' => "$year-$month-28"],
-            'w5' => ['start' => "$year-$month-29", 'end' => sprintf('%s-%s-%02d', $year, $month, $monthDays)],
+            'w2' => ['start' => "$year-$month-08", 'end' => "$year-$month-15"], // Target 1: Tgl 1–15
+            'w3' => ['start' => "$year-$month-16", 'end' => "$year-$month-22"],
+            'w4' => ['start' => "$year-$month-23", 'end' => "$year-$month-28"],
+            'w5' => ['start' => "$year-$month-29", 'end' => sprintf('%s-%s-%02d', $year, $month, $monthDays)], // Target 2: Tgl 16–Akhir
         ];
 
         $actualWeekly = [];
@@ -3790,12 +3992,10 @@ class SamplingDistributionController extends Controller
         $w5 = isset($rawTargets['w5']) ? (int)$rawTargets['w5'] : (int)$request->input('w5', 0);
         $periodCode = $request->input('period') ?: (isset($rawTargets['period']) ? $rawTargets['period'] : now()->format('Y-m'));
 
-        $rawModes = (array)($rawTargets['cso_modes'] ?? $request->input('cso_modes', []));
+        // Strict 0x Only Policy: setiap week/half period wajib 1x per CSO (dilarang 2x ulang di paruh yang sama)
         $csoModes = [];
         foreach (['w1', 'w2', 'w3', 'w4', 'w5'] as $wk) {
-            $m = (int)($rawModes[$wk] ?? ($wk === 'w1' || $wk === 'w2' ? 1 : 2));
-            // Strictly clamp between 1 (Wajib) and 2 (Opsional max 2x). 3x Dilarang!
-            $csoModes[$wk] = max(1, min(2, $m));
+            $csoModes[$wk] = 1;
         }
 
         $request->merge([
@@ -3830,13 +4030,14 @@ class SamplingDistributionController extends Controller
             'cso_modes' => $csoModes,
         ];
 
-        $csoPolicyInput = (array)$request->input('cso_sampling_policy', []);
-        $mandatoryPerCso = max(1, min(2, (int)($csoPolicyInput['mandatory_per_cso'] ?? 1)));
+        $mandatoryPerCso = 1;
         $csoPolicy = [
             'target_per_qa' => $total,
+            'under_team_per_2w' => SamplingTargetEngineService::DEFAULT_UNDER_TEAM_PER_2W,
             'mandatory_per_cso' => $mandatoryPerCso,
-            'optional_max_per_cso' => 2,
+            'optional_max_per_cso' => 1,
             'forbid_third' => true,
+            'schema_mode' => 'DEFAULT_145_2W',
         ];
 
         $period->update([
@@ -3855,7 +4056,7 @@ class SamplingDistributionController extends Controller
 
         \App\Services\NotificationService::send([
             'title'      => 'Target Mingguan QA Diperbarui',
-            'message'    => "Target mingguan periode {$periodCode} disetel: W1={$w1}, W2={$w2}, W3={$w3}, W4={$w4}, W5={$w5} (Total {$total} tiket, CSO 1x Wajib / 2x Opsional / 3x Dilarang).",
+            'message'    => "Target mingguan periode {$periodCode} disetel: W1={$w1}, W2={$w2} (Target 1 Tgl 1–15), W3={$w3}, W4={$w4}, W5={$w5} (Target 2 Tgl 16–Akhir), Total {$total} tiket (Strict 0x Only).",
             'type'       => 'INFO',
             'icon'       => 'SlidersHorizontal',
             'route'      => '/auto-distribution',

@@ -448,12 +448,21 @@ class SamplingQaAttendanceService
                 })
                 ->whereIn('status', ['ASSIGNED', 'IN_PROGRESS']);
 
-            $releasedCount = $unworkedTickets->count();
+            $releasedRows = (clone $unworkedTickets)->get(['evaluator_name', 'agent_id', 'assigned_at', 'created_at']);
+            $releasedCount = $releasedRows->count();
             if ($releasedCount > 0) {
                 $unworkedTickets->delete();
                 $record->update([
                     'tickets_distributed_count' => max(0, (int)$record->tickets_distributed_count - $releasedCount),
                 ]);
+                $unlockPairs = $releasedRows->map(fn($r) => [
+                    'evaluator_name' => $r->evaluator_name,
+                    'agent_id'       => (int)$r->agent_id,
+                    'half'           => SamplingTargetEngineService::getHalfPeriodKey(
+                        \Carbon\Carbon::parse($r->assigned_at ?: $r->created_at ?: $targetDate)
+                    ),
+                ])->all();
+                SamplingTargetEngineService::unlockCsoSlots($periodCode, null, null, null, true, $unlockPairs);
                 $jitNotice = " (Sebanyak {$releasedCount} tiket antrean yang belum dinilai telah diamankan/dilepas kembali ke pool cadangan).";
             }
         }
@@ -525,10 +534,19 @@ class SamplingQaAttendanceService
                 ->where('evaluator_name', $qaName)
                 ->whereIn('status', ['ASSIGNED', 'IN_PROGRESS']);
             
-            $relCount = $unworked->count();
+            $relRows = (clone $unworked)->get(['evaluator_name', 'agent_id', 'assigned_at', 'created_at']);
+            $relCount = $relRows->count();
             if ($relCount > 0) {
                 $unworked->delete();
                 $totalReleasedTickets += $relCount;
+                $unlockPairs = $relRows->map(fn($r) => [
+                    'evaluator_name' => $r->evaluator_name,
+                    'agent_id'       => (int)$r->agent_id,
+                    'half'           => SamplingTargetEngineService::getHalfPeriodKey(
+                        \Carbon\Carbon::parse($r->assigned_at ?: $r->created_at ?: $targetDate)
+                    ),
+                ])->all();
+                SamplingTargetEngineService::unlockCsoSlots($periodCode, null, null, null, true, $unlockPairs);
             }
 
             $cutoffNote = $reason ?: "Cutoff Shift: Ditandai {$cutoffStatus} (Tidak Bertugas / Libur)";

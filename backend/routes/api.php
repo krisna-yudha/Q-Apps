@@ -61,6 +61,7 @@ Route::post('/sampling/periods/{period}/generate-target', [SamplingTargetControl
 Route::get('/sampling/targets/site', [SamplingTargetController::class, 'siteSummary']);
 Route::get('/sampling/targets/evaluators', [SamplingTargetController::class, 'evaluators']);
 Route::get('/sampling/targets/cso', [SamplingTargetController::class, 'csoTargets']);
+Route::post('/sampling/targets/cso/unlock', [SamplingTargetController::class, 'unlockCsoTargets']);
 
 // Segment 2-C: Auto Distribution Ticket & QA Bucket Endpoints
 Route::post('/sampling/periods/{period}/distribute', [SamplingDistributionController::class, 'distribute']);

@@ -635,8 +635,8 @@ class AutoDistributionEngineService
             return 'Back Office';
         }
 
-        // 5. Digilive (Live Chat, Digilive, Webhook, Portal, Botika, My Icon+, PLN Mobile, Ngaoss, ichat, Chatbot)
-        if (str_contains($u, 'DIGILIVE') || str_contains($u, 'LIVE CHAT') || str_contains($u, 'LIVECHAT') || str_contains($u, 'CHATBOT') || str_contains($u, 'BOTIKA') || str_contains($u, 'WEBHOOK') || str_contains($u, 'PORTAL') || str_contains($u, 'MY ICON') || str_contains($u, 'MYICON') || str_contains($u, 'PLN') || str_contains($u, 'NGAOSS') || str_contains($u, 'ICHAT') || str_contains($u, 'CHAT')) {
+        // 5. Digilive (Live Chat, Digilive, DIGI DM, Omni, Webhook, Portal, Botika, My Icon+, PLN Mobile, Ngaoss, ichat, Chatbot)
+        if (str_contains($u, 'DIGILIVE') || str_contains($u, 'DIGI DM') || str_contains($u, 'DIGI_DM') || str_contains($u, 'OMNI') || str_contains($u, 'LIVE CHAT') || str_contains($u, 'LIVECHAT') || str_contains($u, 'CHATBOT') || str_contains($u, 'BOTIKA') || str_contains($u, 'WEBHOOK') || str_contains($u, 'PORTAL') || str_contains($u, 'MY ICON') || str_contains($u, 'MYICON') || str_contains($u, 'PLN') || str_contains($u, 'NGAOSS') || str_contains($u, 'ICHAT') || str_contains($u, 'CHAT')) {
             return 'Digilive';
         }
 
@@ -758,8 +758,8 @@ class AutoDistributionEngineService
         }
 
         // 5. Socmed & Omni DM: #OMNI (Tickets Summary) masuk ke DIGI DM, sedangkan iCRM Socmed non-OMNI masuk ke SOSMED
-        if ($rawChannel === 'Socmed' || str_contains($u, 'SOCMED') || str_contains($u, 'SOSMED') || str_contains($u, 'SOCIAL') || str_contains($u, 'INSTAGRAM') || str_contains($u, '#OMNI') || str_contains($u, 'SUMMARY')) {
-            if (str_contains($u, '#OMNI') || str_contains($u, 'TICKETS_SUMMARY') || str_contains($u, 'TICKET_SUMMARY') || !empty($asm->omni_ticket_id)) {
+        if ($rawChannel === 'Socmed' || str_contains($u, 'SOCMED') || str_contains($u, 'SOSMED') || str_contains($u, 'SOCIAL') || str_contains($u, 'INSTAGRAM') || str_contains($u, 'DIGI DM') || str_contains($u, 'DIGI_DM') || str_contains($u, '#OMNI') || str_contains($u, 'SUMMARY')) {
+            if (str_contains($u, 'DIGI DM') || str_contains($u, 'DIGI_DM') || str_contains($u, '#OMNI') || str_contains($u, 'TICKETS_SUMMARY') || str_contains($u, 'TICKET_SUMMARY') || !empty($asm->omni_ticket_id)) {
                 return 'DIGI DM';
             }
             return 'SOSMED';
@@ -961,7 +961,13 @@ class AutoDistributionEngineService
         // ---------------------------------------------------------------------
         // 3. ATURAN BAKU PHONE / TELEPON: Inbound Call vs Outbound Call
         // ---------------------------------------------------------------------
-        $isPhoneTicket = ($ticketChannel === 'Inbound' || str_contains($ticketUpper, 'INBOUND') || str_contains($ticketUpper, 'PHONE') || str_contains($ticketUpper, 'VOICE') || str_contains($ticketUpper, 'CALL'));
+        $isOmniTagged = !empty($cand->omni_ticket_id)
+            || !empty($cand->ichat_ticket_id)
+            || str_contains($ticketUpper, 'DIGI DM')
+            || str_contains($ticketUpper, 'DIGI_DM')
+            || str_contains(strtoupper((string)($cand->hashtag ?? '')), '#OMNI')
+            || str_contains(strtoupper((string)($cand->hashtag ?? '')), '#ICHAT');
+        $isPhoneTicket = !$isOmniTagged && ($ticketChannel === 'Inbound' || str_contains($ticketUpper, 'INBOUND') || str_contains($ticketUpper, 'PHONE') || str_contains($ticketUpper, 'VOICE') || str_contains($ticketUpper, 'CALL'));
         $isAgentOutboundCall = ($agentMasterServiceCode === 'OUTBOUND_CALL'
             || str_contains($agentMasterServiceName, 'OUTBOUND CALL')
             || str_contains($agentMasterServiceName, 'OUTBOND CALL')
@@ -1235,11 +1241,11 @@ class AutoDistributionEngineService
 
         $weeklyTargets = $period->weekly_quota_targets ?: [];
         $csoPolicy = $period->cso_sampling_policy ?: [];
-        $explicitCsoMode = (isset($options['weekly_cso_mode']) && (int)$options['weekly_cso_mode'] > 0)
-            ? max(1, min(self::MAX_PER_AGENT_PER_QA_MONTHLY, (int)$options['weekly_cso_mode']))
-            : null;
-        $weeklyCsoMode = $explicitCsoMode ?? (int)($weeklyTargets['cso_modes'][$activeWeekKey] ?? ($csoPolicy['mandatory_per_cso'] ?? 1));
-        $weeklyCsoMode = max(1, min(self::MAX_PER_AGENT_PER_QA_MONTHLY, $weeklyCsoMode));
+        // Strict 0x Only Policy per Target 1 (Tgl 1–15) & Target 2 (Tgl 16–Akhir Bulan):
+        // Setiap CSO yang sudah terisi slotnya (>= 1) pada paruh berjalan DILARANG didistribusikan ulang ke QA yang sama.
+        $explicitCsoMode = 1;
+        $weeklyCsoMode = 1;
+        $releaseUncompletedLock = !empty($options['release_uncompleted_lock']);
 
         $rawSubCategories = array_key_exists('selected_sub_categories', $options)
             ? (array)$options['selected_sub_categories']
@@ -1460,8 +1466,51 @@ class AutoDistributionEngineService
         $monthlyServiceCountPerQa = []; // [ qaName => [ svc => count in month ] ]
         $halfServiceDaysPerQa = [];     // [ qaName => [ svc => [ 'Y-m-d' => true ] ] ]
 
+        $stickyLockedMap = SamplingTargetEngineService::getStickyLockedMap($period);
+        $qaCanonicalForLock = SamplingTargetEngineService::buildQaCanonicalLookup($qaNames);
+        $stickyPerQa = [];
+        foreach (($stickyLockedMap['per_qa'] ?? []) as $rawQa => $halvesMap) {
+            $canonQa = SamplingTargetEngineService::resolveCanonicalQaName($rawQa, $qaCanonicalForLock);
+            $stickyPerQa[$canonQa] = $halvesMap;
+        }
+
+        // Pre-scan non-today active/completed assignments per [canonQa][agent_id][halfKey] to handle release_uncompleted_lock accurately
+        $otherDayActiveInHalf = [];
+        $todayAssignedPairsToUnlock = [];
+        foreach ($existingAssignments as $eaScan) {
+            if ($eaScan->status === 'CANCELLED') continue;
+            $cQaScan = SamplingTargetEngineService::resolveCanonicalQaName($eaScan->evaluator_name, $qaCanonicalForLock);
+            $eaHalf = $eaScan->assigned_at ? SamplingTargetEngineService::getHalfPeriodKey($eaScan->assigned_at) : '2w_awal';
+            $isTodayAssigned = $eaScan->status === 'ASSIGNED' && $eaScan->assigned_at && $eaScan->assigned_at->isSameDay($targetDateCarbon);
+            if ($clearExistingForDay && $isTodayAssigned) {
+                $todayAssignedPairsToUnlock[] = [
+                    'evaluator_name' => $cQaScan,
+                    'agent_id'       => (int)$eaScan->agent_id,
+                    'half'           => $eaHalf,
+                ];
+            } else {
+                $otherDayActiveInHalf[$cQaScan][(int)$eaScan->agent_id][$eaHalf] = true;
+            }
+        }
+
+        $unlockedTodayCsoKeySet = [];
+        if ($clearExistingForDay && $releaseUncompletedLock) {
+            foreach ($todayAssignedPairsToUnlock as $pair) {
+                $pQa = $pair['evaluator_name'];
+                $pAgId = $pair['agent_id'];
+                $pHalf = $pair['half'];
+                if ($pHalf === $halfPeriodKey && empty($otherDayActiveInHalf[$pQa][$pAgId][$pHalf])) {
+                    $agObj = $agentsById->get($pAgId);
+                    $pKeys = self::getCsoIdentityKeys($agObj?->nik, $agObj?->name, $pAgId);
+                    foreach ($pKeys as $pk) {
+                        $unlockedTodayCsoKeySet[$pQa][$pk] = true;
+                    }
+                }
+            }
+        }
+
         foreach ($existingAssignments as $ea) {
-            $qa = $ea->evaluator_name;
+            $qa = SamplingTargetEngineService::resolveCanonicalQaName($ea->evaluator_name, $qaCanonicalForLock);
             $agId = $ea->agent_id;
             $csoKeys = $resolveCsoKeys($ea, $agId);
 
@@ -1528,6 +1577,23 @@ class AutoDistributionEngineService
                         $qaAgentsAssignedToday[$qa] = [];
                     }
                     $csoKeyInc($qaAgentsAssignedToday[$qa], $csoKeys);
+                }
+            }
+        }
+
+        // Merge persistent sticky locks from sampling_target_cso into halfAgentCountPerQa & csoHalfOverallCount
+        // so CSOs already slotted in Target 1 (Tgl 1–15) or Target 2 (Tgl 16–Akhir) stay locked even after ticket recall/reset.
+        foreach ($stickyPerQa as $lockedQa => $halvesMap) {
+            foreach (($halvesMap[$halfPeriodKey] ?? []) as $ck => $isLocked) {
+                if (!$isLocked) continue;
+                if (!empty($unlockedTodayCsoKeySet[$lockedQa][$ck])) continue;
+                if (($halfAgentCountPerQa[$lockedQa][$ck] ?? 0) < 1) {
+                    $halfAgentCountPerQa[$lockedQa][$ck] = 1;
+                    $csoHalfOverallCount[$ck] = ($csoHalfOverallCount[$ck] ?? 0) + 1;
+                }
+                if (($agentCountPerQa[$lockedQa][$ck] ?? 0) < 1) {
+                    $agentCountPerQa[$lockedQa][$ck] = 1;
+                    $csoOverallCount[$ck] = ($csoOverallCount[$ck] ?? 0) + 1;
                 }
             }
         }
@@ -1924,11 +1990,8 @@ class AutoDistributionEngineService
             return array_values(array_unique($missing));
         };
 
-        // Helper: Per-Service Bucket Capacity (Default Skema 14: 10 MYICON + 3 INBOUND + 1 DM/Sosmed; Email/BO/OB kondisional)
-        $getMaxCsoForService = function (string $svc) use ($explicitCsoMode): int {
-            if ($explicitCsoMode !== null) {
-                return $explicitCsoMode;
-            }
+        // Helper: Monthly hard cap = 2x/CSO/QA (1x di Target 1 + 1x di Target 2); per 2-week tetap Strict 0x Only (1x)
+        $getMaxCsoForService = function (string $svc): int {
             return self::MAX_PER_AGENT_PER_QA_MONTHLY;
         };
 
@@ -1987,7 +2050,8 @@ class AutoDistributionEngineService
             $resolveQaCluster,
             $getMaxCsoForService,
             $canAssignServiceForQa,
-            $isDefaultUnderTeamMode
+            $isDefaultUnderTeamMode,
+            $remainingWorkDaysInHalf
         ) {
             $qaActiveCluster = $resolveQaCluster($qaName);
             $bestPick = null;
@@ -2040,14 +2104,11 @@ class AutoDistributionEngineService
                         $currentQaAgentCount = $csoKeyMax($agentCountPerQa[$qaName] ?? [], $csoKeys);
                         if ($currentQaAgentCount >= $svcMaxCso) continue;
 
-                        // Active 2-Week Window Cap: wajib mengacu ke CSO team QA yang BELUM ke-sampling 1x pada periode 2-week tsb
+                        // Active 2-Week Window Strict 0x Only Cap:
+                        // Jika slot Target 1 (Tgl 1-15) atau Target 2 (Tgl 16-Akhir) CSO sudah terisi (>= 1),
+                        // dilarang keras mendistribusikan CSO ini lagi ke QA yang sama di paruh tsb.
                         $qaHalfCount = $csoKeyMax($halfAgentCountPerQa[$qaName] ?? [], $csoKeys);
-                        if ($isDefaultUnderTeamMode) {
-                            if (!$allowOptional2x && $qaHalfCount >= 1) continue;
-                            if ($allowOptional2x && $qaHalfCount >= 2) continue;
-                        } else {
-                            if (!$allowOptional2x && $currentQaAgentCount >= 1) continue;
-                        }
+                        if ($qaHalfCount >= 1) continue;
 
                         $csoDone = $csoKeyMax($csoOverallCount, $csoKeys);
                         if ($csoDone >= (count($qaNames) * $svcMaxCso)) continue;
@@ -2065,26 +2126,27 @@ class AutoDistributionEngineService
                             'LIVECHAT', 'LIVE CHAT', 'BELUM TERKLASIFIKASI (ICRM)',
                         ], true);
 
-                        // Scoring prioritas adil & merata:
+                        // Scoring prioritas adil & merata (Target 1 / Target 2):
                         // 1. Non-placeholder & kecocokan checklist sub-kategori
-                        // 2. CSO yang belum disentuh QA manapun hari ini (sebar merata lintas QA)
-                        // 3. CSO dengan jumlah sampling paling rendah di periode 2-week berjalan (hapus sampling terendah / pincang)
-                        // 4. Urutan kategori defisit + preferensi klaster
+                        // 2. CSO yang masih 0 di seluruh QA pada Target 1/2 berjalan diprioritaskan utama
+                        // 3. CSO yang belum disentuh QA manapun hari ini (sebar merata lintas QA)
+                        // 4. Bonus percepatan menjelang batas akhir Tgl 15 / Tgl 31
                         $globalTodayCount = $csoKeyMax($agentsAssignedToday, $csoKeys);
                         $overallHalf = $csoKeyMax($csoHalfOverallCount, $csoKeys);
                         $score = 0;
                         if ($isPlaceholderSub) $score += 200000;
                         if (!empty($catSubChecklist) && !$matchesSub) $score += 100000;
-                        if ($qaHalfCount > 0) $score += ($qaHalfCount * 50000);
                         $score += ($globalTodayCount * 10000);
-                        $score += (min($overallHalf, 50) * 100);
+                        $score += ($overallHalf === 0
+                            ? ($remainingWorkDaysInHalf <= 3 ? 0 : 2000)
+                            : (15000 + min($overallHalf, 50) * 1000));
                         $score += ($catIdx * 20);
                         if (!$inActiveCluster) $score += 5;
 
                         if ($score < $bestScore) {
                             $bestScore = $score;
                             $bestPick = [$cand, $cat, $svc, $idx];
-                            if ($score === 0) {
+                            if ($score === 0 && !$isPlaceholderSub && $matchesSub) {
                                 return $bestPick;
                             }
                         }
@@ -2213,7 +2275,7 @@ class AutoDistributionEngineService
         };
 
         $allowCrossClusterDefault = !$strictCluster || $isDefaultUnderTeamMode;
-        $allowOpt2xExplicit = ($explicitCsoMode !== null && $explicitCsoMode >= 2);
+        $allowOpt2xExplicit = false; // Strict 0x Only: dilarang mengulang CSO di Target 1 maupun Target 2
         $baseUnderTeamOnly = $isDefaultUnderTeamMode;
 
         // FASE 0: Pengecualian Distribusi per QA (Prioritas Kejar Kategori / Sub-Kategori Belum Achieve)
@@ -2455,7 +2517,7 @@ class AutoDistributionEngineService
         for ($safetyPass = 1; $safetyPass <= 3; $safetyPass++) {
             $allowCross = $allowCrossClusterDefault || ($safetyPass >= 2);
             $allowDailyFlex = false;
-            $allowOpt2x = $allowOpt2xExplicit && ($safetyPass >= 3);
+            $allowOpt2x = false; // Strict 0x Only: jika CSO belum 1x habis, harian < 14 diperbolehkan tanpa mengulang CSO
             $maxToday = 1; // Ketat: max 1 tiket per CSO per QA per hari
             $anyAssigned = false;
 
@@ -2494,10 +2556,24 @@ class AutoDistributionEngineService
         DB::beginTransaction();
         try {
             if ($clearExistingForDay) {
-                SamplingAssignment::where('sampling_period_id', $period->id)
+                $toClearRows = SamplingAssignment::where('sampling_period_id', $period->id)
                     ->whereDate('assigned_at', $targetDateString)
                     ->where('status', 'ASSIGNED')
-                    ->update(['status' => 'CANCELLED']);
+                    ->get(['id', 'evaluator_name', 'agent_id', 'assigned_at']);
+
+                if ($toClearRows->isNotEmpty()) {
+                    SamplingAssignment::whereIn('id', $toClearRows->pluck('id')->all())
+                        ->update(['status' => 'CANCELLED']);
+
+                    if ($releaseUncompletedLock) {
+                        $unlockPairs = $toClearRows->map(fn($r) => [
+                            'evaluator_name' => $r->evaluator_name,
+                            'agent_id'       => (int)$r->agent_id,
+                            'half'           => $r->assigned_at ? SamplingTargetEngineService::getHalfPeriodKey($r->assigned_at) : $halfPeriodKey,
+                        ])->all();
+                        SamplingTargetEngineService::unlockCsoSlots($periodCode, $halfPeriodKey, null, null, true, $unlockPairs);
+                    }
+                }
             }
 
             // Deduplicate records on [sampling_period_id, ticket_id]
@@ -2566,6 +2642,8 @@ class AutoDistributionEngineService
                 SamplingAssignment::insertOrIgnore($chunk);
             }
 
+            // Kunci permanen slot Target 1 / Target 2 CSO yang baru terdistribusi agar melekat meski antrean ditarik/reset
+            SamplingTargetEngineService::lockCsoTargetsFromAssignments($period, $recordsToInsert);
             SamplingTargetEngineService::syncActuals($periodCode);
 
             // Update tickets_distributed_count on SamplingQaAttendance
@@ -2756,6 +2834,20 @@ class AutoDistributionEngineService
                             $qaCsoHalfCounts[$k] = ($qaCsoHalfCounts[$k] ?? 0) + 1;
                         }
                     }
+                }
+            }
+        }
+
+        // Merge persistent sticky locks for this evaluator in active Target 1 / Target 2
+        $stickyMapExtra = SamplingTargetEngineService::getStickyLockedMap($period);
+        foreach (($stickyMapExtra['per_qa'] ?? []) as $sQa => $halves) {
+            if (strcasecmp(trim((string)$sQa), trim((string)$evaluatorName)) !== 0) continue;
+            foreach (($halves[$halfPeriodKey] ?? []) as $ck => $isL) {
+                if ($isL && ($qaCsoHalfCounts[$ck] ?? 0) < 1) {
+                    $qaCsoHalfCounts[$ck] = 1;
+                }
+                if ($isL && ($qaCsoMonthlyCounts[$ck] ?? 0) < 1) {
+                    $qaCsoMonthlyCounts[$ck] = 1;
                 }
             }
         }
@@ -3019,7 +3111,7 @@ class AutoDistributionEngineService
                             }
                         }
 
-                        // Ketat per QA: max 1x CSO/hari & hormati 1x per 2-week (pass 1) / max 2x sebulan (pass 2)
+                        // Ketat per QA: max 1x CSO/hari & STRICT 0x only di Target 1 / Target 2 (melekat)
                         $maxQaTodayForCso = 0;
                         $maxHalfQaForCso = 0;
                         $maxMonthlyQaForCso = 0;
@@ -3028,10 +3120,7 @@ class AutoDistributionEngineService
                             if (($qaCsoHalfCounts[$ck] ?? 0) > $maxHalfQaForCso) $maxHalfQaForCso = $qaCsoHalfCounts[$ck];
                             if (($qaCsoMonthlyCounts[$ck] ?? 0) > $maxMonthlyQaForCso) $maxMonthlyQaForCso = $qaCsoMonthlyCounts[$ck];
                         }
-                        if ($maxQaTodayForCso >= 1 || $maxMonthlyQaForCso >= self::MAX_PER_AGENT_PER_QA_MONTHLY) {
-                            continue;
-                        }
-                        if ($svcFilterPass === 1 && $maxHalfQaForCso >= 1) {
+                        if ($maxQaTodayForCso >= 1 || $maxHalfQaForCso >= 1 || $maxMonthlyQaForCso >= self::MAX_PER_AGENT_PER_QA_MONTHLY) {
                             continue;
                         }
 
@@ -3135,12 +3224,14 @@ class AutoDistributionEngineService
                         }
 
                         $maxQaTodayForCso = 0;
+                        $maxHalfQaForCso = 0;
                         $maxMonthlyQaForCso = 0;
                         foreach ($candCsoKeys as $ck) {
                             if (($qaAgentsAssignedToday[$ck] ?? 0) > $maxQaTodayForCso) $maxQaTodayForCso = $qaAgentsAssignedToday[$ck];
+                            if (($qaCsoHalfCounts[$ck] ?? 0) > $maxHalfQaForCso) $maxHalfQaForCso = $qaCsoHalfCounts[$ck];
                             if (($qaCsoMonthlyCounts[$ck] ?? 0) > $maxMonthlyQaForCso) $maxMonthlyQaForCso = $qaCsoMonthlyCounts[$ck];
                         }
-                        if ($maxQaTodayForCso >= 1 || $maxMonthlyQaForCso >= self::MAX_PER_AGENT_PER_QA_MONTHLY) {
+                        if ($maxQaTodayForCso >= 1 || $maxHalfQaForCso >= 1 || $maxMonthlyQaForCso >= self::MAX_PER_AGENT_PER_QA_MONTHLY) {
                             continue;
                         }
 
@@ -3249,6 +3340,7 @@ class AutoDistributionEngineService
                 $target->increment('additional_target', $granted);
             }
 
+            SamplingTargetEngineService::lockCsoTargetsFromAssignments($period, $uniqueRecords);
             SamplingTargetEngineService::syncActuals($periodCode);
             DB::commit();
         } catch (\Exception $e) {
@@ -3370,87 +3462,42 @@ class AutoDistributionEngineService
             throw new \Exception('Tiket transaksi mentah CRM di pool cadangan yang sesuai dengan data penugasan Master NAKER belum tersedia. Silakan lakukan Setor Berkas transaksi CRM (Excel 62 kolom) di Modul 7 terlebih dahulu.');
         }
 
-        $assessmentsByAgent = $allAssessments->groupBy('agent_id');
-        $numQas = count($qaNames);
-        $totalPoolTarget = (int)($period->weekly_quota_targets['total'] ?? ($period->cso_sampling_policy['target_per_qa'] ?? SamplingTargetEngineService::DEFAULT_TARGET_PER_QA));
-        if ($totalPoolTarget <= 0) $totalPoolTarget = SamplingTargetEngineService::DEFAULT_TARGET_PER_QA;
-        $baseQuota = intdiv($totalPoolTarget, $numQas);
-        $remainder = $totalPoolTarget % $numQas;
-
-        $qaTargetQuotas = [];
-        $qaBuckets = [];
-        $qaAgentCounts = []; // Enforce max 2 per agent per QA
-        $qaChannelCounts = []; // Enforce channel balancing across all 7 channels
-
-        foreach ($qaNames as $index => $qa) {
-            $qaTargetQuotas[$qa] = $baseQuota + ($index < $remainder ? 1 : 0);
-            $qaBuckets[$qa] = [];
-            $qaAgentCounts[$qa] = [];
-            $qaChannelCounts[$qa] = [];
+        $underTeamRoster = SamplingTargetEngineService::getUnderTeamRoster();
+        $underTeamAgents = $underTeamRoster['under_team_agents'];
+        if ($underTeamAgents->isEmpty()) {
+            $underTeamAgents = $underTeamRoster['all_operational'];
         }
+        $underTeamIds = $underTeamAgents->pluck('id')->map(fn($v) => (int)$v)->all();
+        $underTeamSet = array_flip($underTeamIds);
+
+        $allAssessments = $allAssessments->filter(function ($asm) use ($underTeamSet) {
+            return empty($underTeamSet) || isset($underTeamSet[(int)$asm->agent_id]);
+        });
+
+        if ($allAssessments->isEmpty()) {
+            throw new \Exception('Tiket transaksi mentah CRM di pool cadangan untuk CSO Under-Team (145/147) belum tersedia. Silakan setor berkas CRM terlebih dahulu.');
+        }
+
+        $halfPeriodKey = SamplingTargetEngineService::getHalfPeriodKey($now);
+        $qaLookup = SamplingTargetEngineService::buildQaCanonicalLookup($qaNames);
+        $halfTargetPerQa = max($underTeamAgents->count(), SamplingTargetEngineService::DEFAULT_UNDER_TEAM_PER_2W);
+
+        // Load existing non-cancelled assignments + persistent Target 1 / Target 2 sticky locks
+        $existingAssignments = SamplingAssignment::with(['assessment', 'agent'])
+            ->where('sampling_period_id', $period->id)
+            ->get();
 
         $usedAssessmentIds = [];
         $usedTicketIds = [];
+        $qaHalfBuckets = [];
+        $qaAgentHalfCounts = [];
+        $qaChannelCounts = [];
+        $csoHalfOverallCount = [];
 
-        // ---------------------------------------------------------------------
-        // Phase 1: Mandatory Sampling (2 tickets per CSO, strict <= 2 per QA)
-        // ---------------------------------------------------------------------
-        $shuffledAgents = $activeAgents->shuffle();
-        $agentPicks = [];
-        $eliminationLookup = self::getEliminationLookup();
-
-        foreach ($shuffledAgents as $agent) {
-            $agentAsms = $assessmentsByAgent->get($agent->id, collect());
-            $availableAsms = $agentAsms->whereNotIn('id', array_keys($usedAssessmentIds))
-                ->reject(fn($a) => self::isEliminatedTicket($a, $eliminationLookup));
-            if ($availableAsms->isEmpty()) continue;
-
-            $gAsms = $availableAsms->filter(fn($a) => self::resolveCategoryName($a) === 'GANGGUAN')->shuffle();
-            $kAsms = $availableAsms->filter(fn($a) => self::resolveCategoryName($a) === 'KELUHAN')->shuffle();
-            $iAsms = $availableAsms->filter(fn($a) => self::resolveCategoryName($a) === 'INFORMASI')->shuffle();
-            $pAsms = $availableAsms->filter(fn($a) => self::resolveCategoryName($a) === 'PERMOHONAN')->shuffle();
-
-            $picks = collect();
-            if ($pAsms->isNotEmpty()) {
-                $picks->push($pAsms->first());
-            } elseif ($kAsms->isNotEmpty()) {
-                $picks->push($kAsms->first());
-            } elseif ($gAsms->isNotEmpty()) {
-                $picks->push($gAsms->first());
-            } elseif ($iAsms->isNotEmpty()) {
-                $picks->push($iAsms->first());
-            }
-
-            $rem = $availableAsms->whereNotIn('id', $picks->pluck('id')->toArray());
-            if ($rem->isNotEmpty()) {
-                $p1Cat = self::resolveCategoryName($picks->first());
-                $diffCat = $rem->filter(fn($a) => self::resolveCategoryName($a) !== $p1Cat)->shuffle();
-                if ($diffCat->isNotEmpty()) {
-                    $picks->push($diffCat->first());
-                } else {
-                    $picks->push($rem->first());
-                }
-            }
-
-            foreach ($picks as $asm) {
-                if (!$asm) continue;
-                $ticketId = trim((string)$asm->ticket_id) ?: (trim((string)$asm->idca) ?: "TCK-{$asm->id}");
-                if (isset($usedTicketIds[$ticketId])) continue;
-
-                $usedAssessmentIds[$asm->id] = true;
-                $usedTicketIds[$ticketId] = true;
-
-                $agentPicks[] = [
-                    'assessment_id'   => $asm->id,
-                    'ticket_id'       => $ticketId,
-                    'agent_id'        => $agent->id,
-                    'channel'         => $asm->validated_channel ?: self::resolveChannel($asm->source_layanan ?: $asm->source_ca),
-                    'category_name'   => self::resolveCategoryName($asm),
-                    'service_id'      => $asm->validated_service_id ?: $asm->service_id,
-                    'assignment_type' => 'MANDATORY',
-                    'assigned_at'     => $now,
-                ];
-            }
+        foreach ($qaNames as $qa) {
+            $qaHalfBuckets[$qa] = [];
+            $qaAgentHalfCounts[$qa] = [];
+            $qaChannelCounts[$qa] = [];
         }
 
         $activeAgentsById = $activeAgents->keyBy('id');
@@ -3471,141 +3518,129 @@ class AutoDistributionEngineService
             return $max;
         };
 
-        // Equitable distribution of mandatory picks across QAs with channel balancing
-        $shuffledPicks = collect($agentPicks)->shuffle();
-        foreach ($shuffledPicks as $item) {
-            $agId = $item['agent_id'];
-            $csoKeys = $resolveBatchCsoKeys($agId);
-            $itemChan = $item['channel'];
-
-            $availQas = collect($qaNames)->filter(function($q) use ($qaBuckets, $qaTargetQuotas, $qaAgentCounts, $csoKeys, $batchCsoMax) {
-                $quotaOk = count($qaBuckets[$q]) < $qaTargetQuotas[$q];
-                $agentOk = $batchCsoMax($qaAgentCounts[$q] ?? [], $csoKeys) < self::MAX_PER_AGENT_PER_QA_MONTHLY;
-                return $quotaOk && $agentOk;
-            });
-
-            if ($availQas->isEmpty()) {
-                $availQas = collect($qaNames)->filter(function($q) use ($qaAgentCounts, $csoKeys, $batchCsoMax) {
-                    return $batchCsoMax($qaAgentCounts[$q] ?? [], $csoKeys) < self::MAX_PER_AGENT_PER_QA_MONTHLY;
-                });
+        foreach ($existingAssignments as $ea) {
+            if ($ea->status === 'CANCELLED') continue;
+            if (!empty($ea->ticket_id)) $usedTicketIds[trim((string)$ea->ticket_id)] = true;
+            if (!empty($ea->assessment_id)) $usedAssessmentIds[$ea->assessment_id] = true;
+            if ($ea->assessment) {
+                $bInfo = self::resolveBakuTicketInfo($ea->assessment);
+                if (!empty($bInfo['canonical_id'])) $usedTicketIds[$bInfo['canonical_id']] = true;
+                if (!empty($bInfo['icrm_id'])) $usedTicketIds[$bInfo['icrm_id']] = true;
+                if (!empty($bInfo['ichat_id'])) $usedTicketIds[$bInfo['ichat_id']] = true;
+                if (!empty($bInfo['omni_id'])) $usedTicketIds[$bInfo['omni_id']] = true;
             }
 
-            if ($availQas->isNotEmpty()) {
-                // Pick QA that has lowest channel count for this item, then lowest total bucket
-                $sortedAvail = $availQas->sortBy(function($q) use ($qaBuckets, $qaChannelCounts, $itemChan) {
-                    $chanCnt = $qaChannelCounts[$q][$itemChan] ?? 0;
-                    $totCnt = count($qaBuckets[$q]);
-                    return ($chanCnt * 1000) + $totCnt;
-                });
-
-                $targetQa = $sortedAvail->first();
-                $qaBuckets[$targetQa][] = $item;
-                foreach ($csoKeys as $ck) {
-                    $qaAgentCounts[$targetQa][$ck] = ($qaAgentCounts[$targetQa][$ck] ?? 0) + 1;
+            $canonQa = SamplingTargetEngineService::resolveCanonicalQaName($ea->evaluator_name, $qaLookup);
+            if ($canonQa === '' || !isset($qaAgentHalfCounts[$canonQa])) continue;
+            $eaHalf = $ea->assigned_at ? SamplingTargetEngineService::getHalfPeriodKey($ea->assigned_at) : '2w_awal';
+            if ($eaHalf === $halfPeriodKey) {
+                $cKeys = $resolveBatchCsoKeys($ea->agent_id, $ea);
+                foreach ($cKeys as $ck) {
+                    $qaAgentHalfCounts[$canonQa][$ck] = ($qaAgentHalfCounts[$canonQa][$ck] ?? 0) + 1;
+                    $csoHalfOverallCount[$ck] = ($csoHalfOverallCount[$ck] ?? 0) + 1;
                 }
-                $qaChannelCounts[$targetQa][$itemChan] = ($qaChannelCounts[$targetQa][$itemChan] ?? 0) + 1;
+                $ch = $ea->channel ?: 'Inbound';
+                $qaChannelCounts[$canonQa][$ch] = ($qaChannelCounts[$canonQa][$ch] ?? 0) + 1;
+                $qaHalfBuckets[$canonQa][] = $ea;
             }
         }
 
-        // ---------------------------------------------------------------------
-        // Phase 2: Additional Sampling to fill remaining quota up to 370 with Channel Balancing
-        // ---------------------------------------------------------------------
-        $remainingPool = $allAssessments->whereNotIn('id', array_keys($usedAssessmentIds))->shuffle()->values();
-        $remIdx = 0;
-
-        foreach ($qaNames as $qa) {
-            $quota = $qaTargetQuotas[$qa];
-            while (count($qaBuckets[$qa]) < $quota && $remIdx < $remainingPool->count()) {
-                // Find candidate from remaining pool that balances channel for this QA
-                $bestCandIdx = null;
-                $lowestChanScore = 999999;
-
-                for ($scan = $remIdx; $scan < min($remainingPool->count(), $remIdx + 100); $scan++) {
-                    $cand = $remainingPool[$scan];
-                    if (!$cand) continue;
-                    $tid = trim((string)$cand->ticket_id) ?: (trim((string)$cand->idca) ?: "TCK-{$cand->id}");
-                    if (isset($usedTicketIds[$tid]) || isset($usedAssessmentIds[$cand->id])) continue;
-
-                    $candAgId = $cand->agent_id ?: ($activeAgents->first()->id ?? 1);
-                    $candCsoKeys = $resolveBatchCsoKeys($candAgId, $cand);
-                    if ($batchCsoMax($qaAgentCounts[$qa] ?? [], $candCsoKeys) >= self::MAX_PER_AGENT_PER_QA_MONTHLY) continue;
-
-                    $candChan = self::resolveChannel($cand->source_layanan ?: $cand->source_ca);
-                    $chanCnt = $qaChannelCounts[$qa][$candChan] ?? 0;
-
-                    if ($chanCnt < $lowestChanScore) {
-                        $lowestChanScore = $chanCnt;
-                        $bestCandIdx = $scan;
-                        if ($chanCnt === 0) break; // optimal found
-                    }
+        // Merge persistent Target 1 / Target 2 sticky locks so locked CSOs are NEVER re-distributed
+        $stickyMap = SamplingTargetEngineService::getStickyLockedMap($period);
+        foreach (($stickyMap['per_qa'] ?? []) as $rawQa => $halves) {
+            $canonQa = SamplingTargetEngineService::resolveCanonicalQaName($rawQa, $qaLookup);
+            if ($canonQa === '' || !isset($qaAgentHalfCounts[$canonQa])) continue;
+            foreach (($halves[$halfPeriodKey] ?? []) as $ck => $isL) {
+                if ($isL && ($qaAgentHalfCounts[$canonQa][$ck] ?? 0) < 1) {
+                    $qaAgentHalfCounts[$canonQa][$ck] = 1;
+                    $csoHalfOverallCount[$ck] = ($csoHalfOverallCount[$ck] ?? 0) + 1;
                 }
+            }
+        }
 
-                if ($bestCandIdx === null) {
-                    $remIdx++;
-                    continue;
-                }
+        $assessmentsByAgent = $allAssessments->groupBy('agent_id');
+        $eliminationLookup = self::getEliminationLookup();
+        $newRecords = [];
 
-                $candidateAsm = $remainingPool[$bestCandIdx];
-                if ($bestCandIdx === $remIdx) {
-                    $remIdx++;
-                }
+        // Prioritize Under-Team CSOs with fewest overall samples in the active Target 1 / Target 2 half
+        $orderedAgents = $underTeamAgents->sortBy(function ($ag) use ($csoHalfOverallCount) {
+            $keys = self::getCsoIdentityKeys($ag->nik, $ag->name, $ag->id);
+            $maxC = 0;
+            foreach ($keys as $k) {
+                $v = (int)($csoHalfOverallCount[$k] ?? 0);
+                if ($v > $maxC) $maxC = $v;
+            }
+            return ($maxC * 1000) + mt_rand(0, 999);
+        })->values();
 
-                if (!$candidateAsm) continue;
-                $ticketId = trim((string)$candidateAsm->ticket_id) ?: (trim((string)$candidateAsm->idca) ?: "TCK-{$candidateAsm->id}");
-                if (isset($usedTicketIds[$ticketId]) || isset($usedAssessmentIds[$candidateAsm->id])) continue;
+        foreach ($orderedAgents as $agent) {
+            $csoKeys = $resolveBatchCsoKeys($agent->id);
+            $agentAsms = $assessmentsByAgent->get($agent->id, collect())
+                ->reject(function ($a) use ($usedAssessmentIds, $usedTicketIds, $eliminationLookup) {
+                    if (isset($usedAssessmentIds[$a->id])) return true;
+                    $tid = trim((string)$a->ticket_id) ?: (trim((string)$a->idca) ?: "TCK-{$a->id}");
+                    if (isset($usedTicketIds[$tid])) return true;
+                    return self::isEliminatedTicket($a, $eliminationLookup);
+                })
+                ->shuffle();
 
-                $agId = $candidateAsm->agent_id ?: ($activeAgents->first()->id ?? 1);
-                $csoKeys = $resolveBatchCsoKeys($agId, $candidateAsm);
-                if ($batchCsoMax($qaAgentCounts[$qa] ?? [], $csoKeys) >= self::MAX_PER_AGENT_PER_QA_MONTHLY) {
-                    $remIdx++;
-                    continue;
-                }
+            if ($agentAsms->isEmpty()) continue;
 
-                $usedAssessmentIds[$candidateAsm->id] = true;
-                $usedTicketIds[$ticketId] = true;
+            // Distribute max 1 ticket per CSO to each QA whose Target 1/2 slot for this CSO is still 0
+            $qasNeedingThisCso = collect($qaNames)->filter(function ($q) use ($qaAgentHalfCounts, $qaHalfBuckets, $halfTargetPerQa, $csoKeys, $batchCsoMax) {
+                if (count($qaHalfBuckets[$q]) >= $halfTargetPerQa) return false;
+                return $batchCsoMax($qaAgentHalfCounts[$q] ?? [], $csoKeys) === 0;
+            })->sortBy(fn($q) => count($qaHalfBuckets[$q]));
+
+            foreach ($qasNeedingThisCso as $qa) {
+                $cand = $agentAsms->first(function ($a) use ($usedAssessmentIds, $usedTicketIds) {
+                    $bInfo = self::resolveBakuTicketInfo($a);
+                    $tid = $bInfo['canonical_id'];
+                    return !isset($usedAssessmentIds[$a->id]) && !isset($usedTicketIds[$tid]);
+                });
+                if (!$cand) break;
+
+                $bInfo = self::resolveBakuTicketInfo($cand);
+                $tid = $bInfo['canonical_id'];
+                $usedAssessmentIds[$cand->id] = true;
+                $usedTicketIds[$tid] = true;
+                if (!empty($bInfo['icrm_id'])) $usedTicketIds[$bInfo['icrm_id']] = true;
+                if (!empty($bInfo['ichat_id'])) $usedTicketIds[$bInfo['ichat_id']] = true;
+                if (!empty($bInfo['omni_id'])) $usedTicketIds[$bInfo['omni_id']] = true;
+
                 foreach ($csoKeys as $ck) {
-                    $qaAgentCounts[$qa][$ck] = ($qaAgentCounts[$qa][$ck] ?? 0) + 1;
+                    $qaAgentHalfCounts[$qa][$ck] = ($qaAgentHalfCounts[$qa][$ck] ?? 0) + 1;
+                    $csoHalfOverallCount[$ck] = ($csoHalfOverallCount[$ck] ?? 0) + 1;
                 }
-
-                $catName = self::resolveCategoryName($candidateAsm);
-                $channel = self::resolveChannel($candidateAsm->source_layanan ?: $candidateAsm->source_ca);
+                $channel = $cand->validated_channel ?: self::resolveChannel($cand->source_layanan ?: $cand->source_ca);
+                $catName = self::resolveCategoryName($cand);
                 $qaChannelCounts[$qa][$channel] = ($qaChannelCounts[$qa][$channel] ?? 0) + 1;
+                $qaHalfBuckets[$qa][] = $cand;
 
-                $qaBuckets[$qa][] = [
-                    'assessment_id'   => $candidateAsm->id,
-                    'ticket_id'       => $ticketId,
-                    'agent_id'        => $agId,
-                    'channel'         => $candidateAsm->validated_channel ?: $channel,
-                    'category_name'   => $catName,
-                    'service_id'      => $candidateAsm->validated_service_id ?: $candidateAsm->service_id,
-                    'assignment_type' => 'ADDITIONAL',
-                    'assigned_at'     => $now,
-                ];
-            }
-        }
-
-        $records = [];
-        $totalAssigned = 0;
-
-        foreach ($qaNames as $qa) {
-            $queue = collect($qaBuckets[$qa])->shuffle();
-            foreach ($queue as $item) {
-                $records[] = [
+                $newRecords[] = [
                     'sampling_period_id' => $period->id,
-                    'ticket_id'          => $item['ticket_id'],
-                    'agent_id'           => $item['agent_id'],
+                    'ticket_id'          => $tid,
+                    'icrm_ticket_id'     => $bInfo['icrm_id'] ?? ($cand->icrm_ticket_id ?? null),
+                    'ichat_ticket_id'    => $bInfo['ichat_id'] ?? ($cand->ichat_ticket_id ?? null),
+                    'omni_ticket_id'     => $bInfo['omni_id'] ?? ($cand->omni_ticket_id ?? null),
+                    'agent_id'           => $agent->id,
                     'evaluator_name'     => $qa,
-                    'service_id'         => $item['service_id'],
+                    'service_id'         => $cand->validated_service_id ?: $cand->service_id,
                     'site_id'            => $smgSiteId,
-                    'channel'            => $item['channel'],
-                    'category_name'      => $item['category_name'],
+                    'channel'            => $channel,
+                    'category_name'      => $catName,
+                    'sub_category_name'  => self::resolveSubCategoryName($cand),
+                    'customer_name'      => $cand->customer_name ?: null,
+                    'customer_type'      => $bInfo['customer_type'] ?? ($cand->customer_type ?? null),
+                    'customer_idpel'     => $bInfo['customer_idpel'] ?? ($cand->customer_idpel ?? null),
+                    'customer_phone'     => $cand->customer_phone ?: null,
                     'cso_classification' => 'VERIFIED_NAKER',
                     'is_naker_verified'  => true,
-                    'assignment_type'    => $item['assignment_type'],
+                    'assignment_type'    => 'MANDATORY',
                     'is_extra_quota'     => false,
                     'valid_until'        => $now->copy()->addDays(7)->endOfDay(),
                     'status'             => 'ASSIGNED',
-                    'assessment_id'      => $item['assessment_id'],
+                    'assessment_id'      => $cand->id,
                     'score_ca'           => null,
                     'fcr'                => null,
                     'notes'              => null,
@@ -3618,16 +3653,13 @@ class AutoDistributionEngineService
                     'created_at'         => $now,
                     'updated_at'         => $now,
                 ];
-                $totalAssigned++;
             }
         }
 
         DB::beginTransaction();
         try {
-            SamplingAssignment::where('sampling_period_id', $period->id)->delete();
-
             $uniqueRecords = [];
-            foreach ($records as $rec) {
+            foreach ($newRecords as $rec) {
                 $uniqueKey = $rec['sampling_period_id'] . '_' . $rec['ticket_id'];
                 if (!isset($uniqueRecords[$uniqueKey])) {
                     $uniqueRecords[$uniqueKey] = $rec;
@@ -3639,6 +3671,7 @@ class AutoDistributionEngineService
                 SamplingAssignment::insertOrIgnore($chunk);
             }
 
+            SamplingTargetEngineService::lockCsoTargetsFromAssignments($period, $records);
             SamplingTargetEngineService::syncActuals($periodCode);
             DB::commit();
         } catch (\Exception $e) {
@@ -3647,11 +3680,12 @@ class AutoDistributionEngineService
         }
 
         return [
-            'period'                 => $periodCode,
-            'source'                 => 'REAL_IMPORTED_DATA',
-            'distribution_mode'      => 'FAIR_RANDOMIZED_EVEN_WITH_MANDATORY_2_LIMIT',
-            'total_assigned_tickets' => $totalAssigned,
-            'total_completed_tickets' => 0,
+            'period'                  => $periodCode,
+            'half_period'             => $halfPeriodKey,
+            'source'                  => 'REAL_IMPORTED_DATA',
+            'distribution_mode'       => 'STRICT_0X_UNDER_TEAM_2W_EQUITY',
+            'total_assigned_tickets'  => count($records),
+            'total_completed_tickets' => SamplingAssignment::where('sampling_period_id', $period->id)->where('status', 'COMPLETED')->count(),
         ];
     }
 

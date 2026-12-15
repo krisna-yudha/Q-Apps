@@ -208,10 +208,10 @@ class SamplingTargetEngineService
     {
         $day = (int)$date->day;
         if ($day <= 7) return 'w1';
-        if ($day <= 14) return 'w2';
-        if ($day <= 21) return 'w3';
+        if ($day <= 15) return 'w2'; // Target 1 / 2W Awal: Tgl 1–15
+        if ($day <= 22) return 'w3';
         if ($day <= 28) return 'w4';
-        return 'w5';
+        return 'w5'; // Target 2 / 2W Akhir: Tgl 16–Akhir Bulan
     }
 
     /**
@@ -304,7 +304,327 @@ class SamplingTargetEngineService
     }
 
     /**
+     * Build canonical QA name lookup so minor dot/space formatting differences resolve consistently.
+     */
+    public static function buildQaCanonicalLookup(array $qaNames): array
+    {
+        $lookup = [];
+        foreach ($qaNames as $qn) {
+            $upper = strtoupper(trim((string)$qn));
+            if ($upper === '') continue;
+            $lookup[$upper] = $qn;
+            $lookup[str_replace('.', ' ', $upper)] = $qn;
+            $lookup[str_replace(' ', '.', $upper)] = $qn;
+        }
+        return $lookup;
+    }
+
+    /**
+     * Resolve a raw QA evaluator name against a canonical lookup.
+     */
+    public static function resolveCanonicalQaName(?string $rawName, array $qaCanonicalLookup): string
+    {
+        $rawUpper = strtoupper(trim((string)$rawName));
+        if ($rawUpper === '') return '';
+        return $qaCanonicalLookup[$rawUpper]
+            ?? ($qaCanonicalLookup[str_replace('.', ' ', $rawUpper)]
+                ?? ($qaCanonicalLookup[str_replace(' ', '.', $rawUpper)] ?? trim((string)$rawName)));
+    }
+
+    /**
+     * Persist sticky locks on sampling_target_cso for Target 1 (Tgl 1–15) and Target 2 (Tgl 16–Akhir)
+     * whenever assignments are distributed/active/completed so recalling tickets does not reset Target 1/2 to 0.
+     */
+    public static function lockCsoTargetsFromAssignments(SamplingPeriod $period, iterable $assignments): void
+    {
+        $qaTargets = SamplingTarget::where('sampling_period_id', $period->id)
+            ->where('type', 'QA')
+            ->get();
+
+        if ($qaTargets->isEmpty()) {
+            return;
+        }
+
+        $qaTargetByName = $qaTargets->keyBy('evaluator_name');
+        $qaLookup = self::buildQaCanonicalLookup($qaTargetByName->keys()->all());
+        $roster = self::getUnderTeamRoster();
+        $opMetaById = [];
+        foreach (($roster['all_operational'] ?? []) as $op) {
+            $g = (string)($op->service_group ?? 'INBOUND');
+            $opMetaById[(int)$op->id] = [
+                'is_under_team' => !in_array($g, ['BACK OFFICE', 'OUTBOND'], true),
+                'service_group' => $g,
+            ];
+        }
+
+        $lockPairs = [];
+        foreach ($assignments as $a) {
+            $evName = is_array($a) ? ($a['evaluator_name'] ?? '') : ($a->evaluator_name ?? '');
+            $agId = (int)(is_array($a) ? ($a['agent_id'] ?? 0) : ($a->agent_id ?? 0));
+            $assignedAtRaw = is_array($a) ? ($a['assigned_at'] ?? null) : ($a->assigned_at ?? null);
+            $status = is_array($a) ? ($a['status'] ?? 'ASSIGNED') : ($a->status ?? 'ASSIGNED');
+
+            if ($status === 'CANCELLED' || $agId <= 0 || $evName === '') {
+                continue;
+            }
+
+            $canonQa = self::resolveCanonicalQaName($evName, $qaLookup);
+            $target = $qaTargetByName->get($canonQa);
+            if (!$target) {
+                continue;
+            }
+
+            $assignedCarbon = $assignedAtRaw ? \Carbon\Carbon::parse($assignedAtRaw) : now();
+            $halfKey = self::getHalfPeriodKey($assignedCarbon);
+
+            if (!isset($lockPairs[$target->id][$agId])) {
+                $lockPairs[$target->id][$agId] = ['t1' => false, 't2' => false];
+            }
+            if ($halfKey === '2w_awal') {
+                $lockPairs[$target->id][$agId]['t1'] = true;
+            } else {
+                $lockPairs[$target->id][$agId]['t2'] = true;
+            }
+        }
+
+        if (empty($lockPairs)) {
+            return;
+        }
+
+        $now = now();
+        foreach ($lockPairs as $targetId => $agentsMap) {
+            $agIds = array_keys($agentsMap);
+            $existingRows = SamplingTargetCso::where('sampling_target_id', $targetId)
+                ->whereIn('agent_id', $agIds)
+                ->get()
+                ->keyBy('agent_id');
+
+            foreach ($agentsMap as $agId => $flags) {
+                $row = $existingRows->get($agId);
+                $meta = $opMetaById[$agId] ?? ['is_under_team' => true, 'service_group' => null];
+                if (!$row) {
+                    SamplingTargetCso::create([
+                        'sampling_target_id' => $targetId,
+                        'agent_id'           => $agId,
+                        'is_under_team'      => $meta['is_under_team'],
+                        'service_group'      => $meta['service_group'],
+                        'target_sampling'    => 2,
+                        'actual_sampling'    => 0,
+                        'target_1_quota'     => 1,
+                        'target_1_slot'      => $flags['t1'] ? 1 : 0,
+                        'target_1_actual'    => 0,
+                        'target_1_locked'    => $flags['t1'],
+                        'target_1_locked_at' => $flags['t1'] ? $now : null,
+                        'target_2_quota'     => 1,
+                        'target_2_slot'      => $flags['t2'] ? 1 : 0,
+                        'target_2_actual'    => 0,
+                        'target_2_locked'    => $flags['t2'],
+                        'target_2_locked_at' => $flags['t2'] ? $now : null,
+                    ]);
+                } else {
+                    $upd = [];
+                    if ($flags['t1'] && (!$row->target_1_locked || (int)$row->target_1_slot < 1)) {
+                        $upd['target_1_locked'] = true;
+                        $upd['target_1_locked_at'] = $row->target_1_locked_at ?: $now;
+                        $upd['target_1_slot'] = 1;
+                    }
+                    if ($flags['t2'] && (!$row->target_2_locked || (int)$row->target_2_slot < 1)) {
+                        $upd['target_2_locked'] = true;
+                        $upd['target_2_locked_at'] = $row->target_2_locked_at ?: $now;
+                        $upd['target_2_slot'] = 1;
+                    }
+                    if (!empty($upd)) {
+                        $row->update($upd);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Controlled unlock of Target 1 / Target 2 sticky slots (Admin Option 2 on recall/reset or manual unlock).
+     * Never unlocks slots that still have COMPLETED (or when $onlyNonCompleted=true, active non-cancelled) assignments.
+     */
+    public static function unlockCsoSlots(
+        string $periodCode,
+        ?string $halfKey = null,
+        ?string $evaluatorName = null,
+        ?array $agentIds = null,
+        bool $onlyNonCompleted = true,
+        ?array $qaAgentHalfPairs = null
+    ): int {
+        $period = SamplingPeriod::where('period_code', $periodCode)->first();
+        if (!$period) {
+            return 0;
+        }
+
+        $targetQuery = SamplingTarget::where('sampling_period_id', $period->id)->where('type', 'QA');
+        $allQaTargets = (clone $targetQuery)->get();
+        if ($allQaTargets->isEmpty()) {
+            return 0;
+        }
+
+        $qaLookup = self::buildQaCanonicalLookup($allQaTargets->pluck('evaluator_name')->all());
+        if ($evaluatorName && strtolower($evaluatorName) !== 'all') {
+            $canonEval = self::resolveCanonicalQaName($evaluatorName, $qaLookup);
+            $targetQuery->where('evaluator_name', $canonEval);
+        }
+        $selectedTargets = $targetQuery->get();
+        if ($selectedTargets->isEmpty()) {
+            return 0;
+        }
+        $targetById = $selectedTargets->keyBy('id');
+        $targetIdByQa = $selectedTargets->pluck('id', 'evaluator_name')->all();
+
+        $protectedStatuses = $onlyNonCompleted
+            ? ['COMPLETED', 'IN_PROGRESS', 'PENDING', 'HOLD', 'ASSIGNED', 'ABANDONED', 'SKIPPED']
+            : ['COMPLETED'];
+
+        $activeOrCompleted = SamplingAssignment::where('sampling_period_id', $period->id)
+            ->where('status', '!=', 'CANCELLED')
+            ->whereIn('status', $protectedStatuses)
+            ->get(['evaluator_name', 'agent_id', 'assigned_at', 'created_at']);
+
+        $protectedMap = [];
+        foreach ($activeOrCompleted as $a) {
+            $canonQa = self::resolveCanonicalQaName($a->evaluator_name, $qaLookup);
+            $tId = $targetIdByQa[$canonQa] ?? null;
+            if (!$tId) continue;
+            $agId = (int)$a->agent_id;
+            $aHalf = self::getHalfPeriodKey(\Carbon\Carbon::parse($a->assigned_at ?: $a->created_at ?: now()));
+            $protectedMap[$tId][$agId][$aHalf] = true;
+        }
+
+        $unlockedCount = 0;
+
+        if (is_array($qaAgentHalfPairs) && !empty($qaAgentHalfPairs)) {
+            foreach ($qaAgentHalfPairs as $pair) {
+                $evName = $pair['evaluator_name'] ?? '';
+                $agId = (int)($pair['agent_id'] ?? 0);
+                $pairHalf = $pair['half'] ?? $halfKey;
+                if ($agId <= 0 || $evName === '') continue;
+
+                $canonQa = self::resolveCanonicalQaName($evName, $qaLookup);
+                $tId = $targetIdByQa[$canonQa] ?? null;
+                if (!$tId) continue;
+
+                $row = SamplingTargetCso::where('sampling_target_id', $tId)->where('agent_id', $agId)->first();
+                if (!$row) continue;
+
+                $upd = [];
+                if ((!$pairHalf || $pairHalf === '2w_awal') && $row->target_1_locked && empty($protectedMap[$tId][$agId]['2w_awal'])) {
+                    $upd['target_1_locked'] = false;
+                    $upd['target_1_locked_at'] = null;
+                    $upd['target_1_slot'] = 0;
+                    $unlockedCount++;
+                }
+                if ((!$pairHalf || $pairHalf === '2w_akhir') && $row->target_2_locked && empty($protectedMap[$tId][$agId]['2w_akhir'])) {
+                    $upd['target_2_locked'] = false;
+                    $upd['target_2_locked_at'] = null;
+                    $upd['target_2_slot'] = 0;
+                    $unlockedCount++;
+                }
+                if (!empty($upd)) {
+                    $row->update($upd);
+                }
+            }
+        } else {
+            $csoQuery = SamplingTargetCso::whereIn('sampling_target_id', $targetById->keys()->all())
+                ->where(function ($q) {
+                    $q->where('target_1_locked', true)->orWhere('target_2_locked', true);
+                });
+            if (is_array($agentIds) && !empty($agentIds)) {
+                $csoQuery->whereIn('agent_id', array_map('intval', $agentIds));
+            }
+            $rows = $csoQuery->get();
+            foreach ($rows as $row) {
+                $tId = (int)$row->sampling_target_id;
+                $agId = (int)$row->agent_id;
+                $upd = [];
+                if ((!$halfKey || $halfKey === '2w_awal') && $row->target_1_locked && empty($protectedMap[$tId][$agId]['2w_awal'])) {
+                    $upd['target_1_locked'] = false;
+                    $upd['target_1_locked_at'] = null;
+                    $upd['target_1_slot'] = 0;
+                    $unlockedCount++;
+                }
+                if ((!$halfKey || $halfKey === '2w_akhir') && $row->target_2_locked && empty($protectedMap[$tId][$agId]['2w_akhir'])) {
+                    $upd['target_2_locked'] = false;
+                    $upd['target_2_locked_at'] = null;
+                    $upd['target_2_slot'] = 0;
+                    $unlockedCount++;
+                }
+                if (!empty($upd)) {
+                    $row->update($upd);
+                }
+            }
+        }
+
+        self::syncActuals($periodCode);
+        return $unlockedCount;
+    }
+
+    /**
+     * Load sticky-locked Target 1 (2w_awal) & Target 2 (2w_akhir) lookup keyed by canonical QA and CSO identity keys.
+     */
+    public static function getStickyLockedMap(SamplingPeriod $period): array
+    {
+        $targets = SamplingTarget::where('sampling_period_id', $period->id)
+            ->where('type', 'QA')
+            ->get()
+            ->keyBy('id');
+
+        if ($targets->isEmpty()) {
+            return [
+                'per_qa'         => [],
+                'per_qa_agents'  => [],
+                'overall_agents' => ['2w_awal' => [], '2w_akhir' => []],
+            ];
+        }
+
+        $lockedRows = SamplingTargetCso::with('agent:id,name,nik')
+            ->whereIn('sampling_target_id', $targets->keys()->all())
+            ->where(function ($q) {
+                $q->where('target_1_locked', true)->orWhere('target_2_locked', true);
+            })
+            ->get();
+
+        $perQa = [];
+        $perQaAgents = [];
+        $overallAgents = ['2w_awal' => [], '2w_akhir' => []];
+
+        foreach ($lockedRows as $row) {
+            $target = $targets->get($row->sampling_target_id);
+            if (!$target || !$row->agent) continue;
+            $qaName = $target->evaluator_name;
+            $agId = (int)$row->agent_id;
+            $csoKeys = AutoDistributionEngineService::getCsoIdentityKeys($row->agent->nik, $row->agent->name, $agId);
+
+            if ($row->target_1_locked) {
+                $perQaAgents[$qaName]['2w_awal'][$agId] = true;
+                $overallAgents['2w_awal'][$agId] = ($overallAgents['2w_awal'][$agId] ?? 0) + 1;
+                foreach ($csoKeys as $ck) {
+                    $perQa[$qaName]['2w_awal'][$ck] = true;
+                }
+            }
+            if ($row->target_2_locked) {
+                $perQaAgents[$qaName]['2w_akhir'][$agId] = true;
+                $overallAgents['2w_akhir'][$agId] = ($overallAgents['2w_akhir'][$agId] ?? 0) + 1;
+                foreach ($csoKeys as $ck) {
+                    $perQa[$qaName]['2w_akhir'][$ck] = true;
+                }
+            }
+        }
+
+        return [
+            'per_qa'         => $perQa,
+            'per_qa_agents'  => $perQaAgents,
+            'overall_agents' => $overallAgents,
+        ];
+    }
+
+    /**
      * Compute Under-Team Q-Apps (~145 CSO) and External (BO/OB) progress per QA per 2-Week period ('2w_awal' vs '2w_akhir').
+     * Merges active assignments AND sticky locks on sampling_target_cso so recalled/locked slots never reset to 0.
      */
     public static function getUnderTeamProgress(SamplingPeriod $period, ?string $halfKey = null): array
     {
@@ -330,13 +650,7 @@ class SamplingTargetEngineService
             ->get();
 
         // Build normalized QA lookup so dot/space differences map to canonical QA names
-        $qaCanonicalLookup = [];
-        foreach ($qaUsers as $qn) {
-            $upper = strtoupper(trim((string)$qn));
-            $qaCanonicalLookup[$upper] = $qn;
-            $qaCanonicalLookup[str_replace('.', ' ', $upper)] = $qn;
-            $qaCanonicalLookup[str_replace(' ', '.', $upper)] = $qn;
-        }
+        $qaCanonicalLookup = self::buildQaCanonicalLookup($qaUsers);
 
         $countsByHalf = [
             '2w_awal'  => [],
@@ -348,9 +662,7 @@ class SamplingTargetEngineService
         }
 
         foreach ($assignments as $a) {
-            $rawQa = strtoupper(trim((string)$a->evaluator_name));
-            $canonQa = $qaCanonicalLookup[$rawQa]
-                ?? ($qaCanonicalLookup[str_replace('.', ' ', $rawQa)] ?? $a->evaluator_name);
+            $canonQa = self::resolveCanonicalQaName($a->evaluator_name, $qaCanonicalLookup);
             if (!$canonQa) continue;
 
             $aHalf = $a->assigned_at ? self::getHalfPeriodKey(\Carbon\Carbon::parse($a->assigned_at)) : '2w_awal';
@@ -359,6 +671,20 @@ class SamplingTargetEngineService
                 $countsByHalf[$aHalf][$canonQa] = [];
             }
             $countsByHalf[$aHalf][$canonQa][$agId] = ($countsByHalf[$aHalf][$canonQa][$agId] ?? 0) + 1;
+        }
+
+        // Merge persistent sticky locks from sampling_target_cso so recalled/locked slots never reset to 0
+        $stickyMap = self::getStickyLockedMap($period);
+        foreach (($stickyMap['per_qa_agents'] ?? []) as $rawQa => $halves) {
+            $canonQa = self::resolveCanonicalQaName($rawQa, $qaCanonicalLookup);
+            if (!$canonQa) continue;
+            foreach (['2w_awal', '2w_akhir'] as $hk) {
+                foreach (($halves[$hk] ?? []) as $agId => $locked) {
+                    if ($locked && ($countsByHalf[$hk][$canonQa][$agId] ?? 0) < 1) {
+                        $countsByHalf[$hk][$canonQa][$agId] = 1;
+                    }
+                }
+            }
         }
 
         $underTeamAgents = $roster['under_team_agents'];
@@ -505,20 +831,30 @@ class SamplingTargetEngineService
         $period = self::getOrCreatePeriod($periodCode);
         
         $roster = self::getUnderTeamRoster();
-        $activeAgents = $roster['under_team_agents'];
-        if ($activeAgents->isEmpty()) {
-            $activeAgents = $roster['all_operational'];
+        $underTeamAgents = $roster['under_team_agents'];
+        $operationalAgents = $roster['all_operational'];
+        if ($operationalAgents->isEmpty()) {
+            $operationalAgents = $underTeamAgents;
         }
-        $csoCount = $activeAgents->count();
+        $csoCount = $underTeamAgents->isNotEmpty() ? $underTeamAgents->count() : $operationalAgents->count();
+        $operationalMetaById = [];
+        foreach ($operationalAgents as $op) {
+            $svcGroup = (string)($op->service_group ?? 'INBOUND');
+            $operationalMetaById[(int)$op->id] = [
+                'is_under_team' => !in_array($svcGroup, ['BACK OFFICE', 'OUTBOND'], true),
+                'service_group' => $svcGroup,
+            ];
+        }
+        $operationalIds = array_keys($operationalMetaById);
 
         $csoPolicy = $period->cso_sampling_policy ?: [];
         $weeklyTargets = $period->weekly_quota_targets ?: [];
 
         $mandatoryPerCso = max(1, min(2, (int)($csoPolicy['mandatory_per_cso'] ?? self::DEFAULT_MANDATORY_PER_CSO)));
         $targetTotal = (int)($weeklyTargets['total'] ?? ($csoPolicy['target_per_qa'] ?? self::DEFAULT_TARGET_PER_QA));
-        if ($targetTotal <= 0) $targetTotal = self::DEFAULT_TARGET_PER_QA;
+        if ($targetTotal <= 0 || $targetTotal === 197) $targetTotal = self::DEFAULT_TARGET_PER_QA;
 
-        $mandatoryTotal = $csoCount * $mandatoryPerCso;
+        $mandatoryTotal = $csoCount * 2;
         $additionalTarget = max(0, $targetTotal - $mandatoryTotal);
 
         // 1. QA Evaluators (from User table where role = quality_assurance)
@@ -578,22 +914,65 @@ class SamplingTargetEngineService
                     ]
                 );
 
-                // Ensure Target Matrix per CSO reflects mandatory_per_cso (1x wajib, 2x opsional, 3x dilarang)
-                if ($target->wasRecentlyCreated || SamplingTargetCso::where('sampling_target_id', $target->id)->count() === 0) {
-                    foreach ($activeAgents as $ag) {
-                        SamplingTargetCso::updateOrCreate(
-                            [
-                                'sampling_target_id' => $target->id,
-                                'agent_id' => $ag->id,
-                            ],
-                            [
-                                'target_sampling' => $mandatoryPerCso,
-                            ]
-                        );
-                    }
-                } else {
+                // Seed ONLY operational CSOs (147 Under-Team + 17 BO/OB), prune non-CSO support staff without sticky lock,
+                // and NEVER overwrite existing Target 1 / Target 2 sticky lock flags.
+                if (!empty($operationalIds)) {
                     SamplingTargetCso::where('sampling_target_id', $target->id)
-                        ->update(['target_sampling' => $mandatoryPerCso]);
+                        ->whereNotIn('agent_id', $operationalIds)
+                        ->where('target_1_locked', false)
+                        ->where('target_2_locked', false)
+                        ->delete();
+                }
+
+                $existingCsoRows = SamplingTargetCso::where('sampling_target_id', $target->id)
+                    ->get()
+                    ->keyBy('agent_id');
+
+                $now = now();
+                $toInsert = [];
+                foreach ($operationalAgents as $ag) {
+                    $agId = (int)$ag->id;
+                    $meta = $operationalMetaById[$agId] ?? ['is_under_team' => true, 'service_group' => 'INBOUND'];
+                    $existingRow = $existingCsoRows->get($agId);
+                    if ($existingRow) {
+                        if (
+                            (bool)$existingRow->is_under_team !== $meta['is_under_team']
+                            || $existingRow->service_group !== $meta['service_group']
+                            || (int)$existingRow->target_sampling !== 2
+                            || (int)$existingRow->target_1_quota !== 1
+                            || (int)$existingRow->target_2_quota !== 1
+                        ) {
+                            $existingRow->update([
+                                'is_under_team'   => $meta['is_under_team'],
+                                'service_group'   => $meta['service_group'],
+                                'target_sampling' => 2,
+                                'target_1_quota'  => 1,
+                                'target_2_quota'  => 1,
+                            ]);
+                        }
+                    } else {
+                        $toInsert[] = [
+                            'sampling_target_id' => $target->id,
+                            'agent_id'           => $agId,
+                            'is_under_team'      => $meta['is_under_team'],
+                            'service_group'      => $meta['service_group'],
+                            'target_sampling'    => 2,
+                            'actual_sampling'    => 0,
+                            'target_1_quota'     => 1,
+                            'target_1_slot'      => 0,
+                            'target_1_actual'    => 0,
+                            'target_1_locked'    => false,
+                            'target_2_quota'     => 1,
+                            'target_2_slot'      => 0,
+                            'target_2_actual'    => 0,
+                            'target_2_locked'    => false,
+                            'created_at'         => $now,
+                            'updated_at'         => $now,
+                        ];
+                    }
+                }
+                foreach (array_chunk($toInsert, 200) as $chunk) {
+                    SamplingTargetCso::insertOrIgnore($chunk);
                 }
 
                 $generatedTargets[] = $target;
@@ -644,7 +1023,7 @@ class SamplingTargetEngineService
     }
 
     /**
-     * Sync actual completed samplings and calculate achievement.
+     * Sync actual completed samplings, Target 1 / Target 2 slots, and sticky locks in batched queries.
      */
     public static function syncActuals(string $periodCode = '2026-08'): void
     {
@@ -652,19 +1031,52 @@ class SamplingTargetEngineService
         if (!$period) return;
 
         $targets = SamplingTarget::where('sampling_period_id', $period->id)->get();
+        if ($targets->isEmpty()) return;
+
+        $qaLookup = self::buildQaCanonicalLookup($targets->pluck('evaluator_name')->all());
+
+        // Single batched scan of non-cancelled assignments for this period
+        $assignments = SamplingAssignment::where('sampling_period_id', $period->id)
+            ->where('status', '!=', 'CANCELLED')
+            ->get(['evaluator_name', 'agent_id', 'status', 'score_ca', 'assigned_at', 'created_at']);
+
+        $qaStats = [];
+        $csoStats = [];
+        $now = now();
+
+        foreach ($assignments as $a) {
+            $canonQa = self::resolveCanonicalQaName($a->evaluator_name, $qaLookup);
+            if ($canonQa === '') continue;
+
+            if (!isset($qaStats[$canonQa])) {
+                $qaStats[$canonQa] = ['completed' => 0, 'score_sum' => 0.0, 'score_cnt' => 0];
+            }
+            if ($a->status === 'COMPLETED') {
+                $qaStats[$canonQa]['completed']++;
+                if ($a->score_ca !== null) {
+                    $qaStats[$canonQa]['score_sum'] += (float)$a->score_ca;
+                    $qaStats[$canonQa]['score_cnt']++;
+                }
+            }
+
+            $agId = (int)$a->agent_id;
+            if ($agId <= 0) continue;
+
+            $assignedCarbon = \Carbon\Carbon::parse($a->assigned_at ?: $a->created_at ?: $now);
+            $halfPrefix = (self::getHalfPeriodKey($assignedCarbon) === '2w_awal') ? 't1' : 't2';
+
+            if (!isset($csoStats[$canonQa][$agId])) {
+                $csoStats[$canonQa][$agId] = ['t1_active' => 0, 't1_done' => 0, 't2_active' => 0, 't2_done' => 0];
+            }
+            $csoStats[$canonQa][$agId][$halfPrefix . '_active']++;
+            if ($a->status === 'COMPLETED') {
+                $csoStats[$canonQa][$agId][$halfPrefix . '_done']++;
+            }
+        }
 
         foreach ($targets as $t) {
-            // Count completed real assignments from database
-            $assignmentCount = SamplingAssignment::where('sampling_period_id', $period->id)
-                ->where('evaluator_name', $t->evaluator_name)
-                ->where('status', 'COMPLETED')
-                ->count();
-
-            $avgScore = SamplingAssignment::where('sampling_period_id', $period->id)
-                ->where('evaluator_name', $t->evaluator_name)
-                ->where('status', 'COMPLETED')
-                ->whereNotNull('score_ca')
-                ->avg('score_ca');
+            $qSt = $qaStats[$t->evaluator_name] ?? ['completed' => 0, 'score_sum' => 0.0, 'score_cnt' => 0];
+            $assignmentCount = $qSt['completed'];
 
             if ($assignmentCount === 0) {
                 $evalSampling = EvaluatorSampling::where('period_month', $periodCode)
@@ -674,32 +1086,63 @@ class SamplingTargetEngineService
                 $avgScore = $evalSampling ? (float)$evalSampling->avg_score : 0.0;
             } else {
                 $actual = $assignmentCount;
-                $avgScore = $avgScore ? round((float)$avgScore, 2) : 0.0;
+                $avgScore = $qSt['score_cnt'] > 0 ? round($qSt['score_sum'] / $qSt['score_cnt'], 2) : 0.0;
             }
 
             $achPct = $t->target_total > 0 ? round(($actual / $t->target_total) * 100, 2) : 0.0;
             $onTrackThreshold = max(1, (int)round($t->target_total * 0.8));
             $status = ($actual >= $t->target_total) ? 'Achieved' : (($actual >= $onTrackThreshold) ? 'On Track' : 'In Progress');
 
-            $t->update([
-                'actual_completed' => $actual,
-                'achievement_pct' => $achPct,
-                'avg_score' => round($avgScore, 2),
-                'status' => $status,
-            ]);
+            if (
+                (int)$t->actual_completed !== $actual
+                || (float)$t->achievement_pct !== (float)$achPct
+                || (float)$t->avg_score !== (float)round($avgScore, 2)
+                || $t->status !== $status
+            ) {
+                $t->update([
+                    'actual_completed' => $actual,
+                    'achievement_pct' => $achPct,
+                    'avg_score' => round($avgScore, 2),
+                    'status' => $status,
+                ]);
+            }
 
-            // Sync CSO matrix actuals
+            if ($t->type !== 'QA') continue;
+
+            // Sync CSO matrix Target 1 & Target 2 while strictly preserving sticky locks
+            $qaCsoMap = $csoStats[$t->evaluator_name] ?? [];
             $csoTargets = SamplingTargetCso::where('sampling_target_id', $t->id)->get();
             foreach ($csoTargets as $csoT) {
-                $csoCompleted = SamplingAssignment::where('sampling_period_id', $period->id)
-                    ->where('evaluator_name', $t->evaluator_name)
-                    ->where('agent_id', $csoT->agent_id)
-                    ->where('status', 'COMPLETED')
-                    ->count();
+                $st = $qaCsoMap[(int)$csoT->agent_id] ?? ['t1_active' => 0, 't1_done' => 0, 't2_active' => 0, 't2_done' => 0];
+                $t1Locked = (bool)$csoT->target_1_locked || ($st['t1_active'] > 0);
+                $t2Locked = (bool)$csoT->target_2_locked || ($st['t2_active'] > 0);
+                $t1Slot = $t1Locked ? 1 : 0;
+                $t2Slot = $t2Locked ? 1 : 0;
+                $t1Actual = min(1, $st['t1_done']);
+                $t2Actual = min(1, $st['t2_done']);
+                $totalActual = $st['t1_done'] + $st['t2_done'];
 
-                $csoT->update([
-                    'actual_sampling' => $csoCompleted,
-                ]);
+                if (
+                    (bool)$csoT->target_1_locked !== $t1Locked
+                    || (int)$csoT->target_1_slot !== $t1Slot
+                    || (int)$csoT->target_1_actual !== $t1Actual
+                    || (bool)$csoT->target_2_locked !== $t2Locked
+                    || (int)$csoT->target_2_slot !== $t2Slot
+                    || (int)$csoT->target_2_actual !== $t2Actual
+                    || (int)$csoT->actual_sampling !== $totalActual
+                ) {
+                    $csoT->update([
+                        'target_1_locked'    => $t1Locked,
+                        'target_1_locked_at' => $t1Locked ? ($csoT->target_1_locked_at ?: $now) : null,
+                        'target_1_slot'      => $t1Slot,
+                        'target_1_actual'    => $t1Actual,
+                        'target_2_locked'    => $t2Locked,
+                        'target_2_locked_at' => $t2Locked ? ($csoT->target_2_locked_at ?: $now) : null,
+                        'target_2_slot'      => $t2Slot,
+                        'target_2_actual'    => $t2Actual,
+                        'actual_sampling'    => $totalActual,
+                    ]);
+                }
             }
         }
     }

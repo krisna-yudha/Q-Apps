@@ -63,6 +63,10 @@ class SamplingWorkflowService
             'abandoned_at' => now(),
         ]);
 
+        if ($assignment->period) {
+            SamplingTargetEngineService::syncActuals($assignment->period->period_code);
+        }
+
         return $assignment->fresh();
     }
 
@@ -159,6 +163,10 @@ class SamplingWorkflowService
             'abandoned_at' => now(),
         ]);
 
+        if ($assignment->period) {
+            SamplingTargetEngineService::syncActuals($assignment->period->period_code);
+        }
+
         return $assignment->fresh();
     }
 
@@ -173,6 +181,35 @@ class SamplingWorkflowService
     ): SamplingAssignment {
         $assignment = SamplingAssignment::findOrFail($assignmentId);
         $fromEvaluator = $assignment->evaluator_name;
+        $period = $assignment->period;
+
+        // Cek apakah QA tujuan sudah memiliki slot CSO ini pada Target 1 (Tgl 1–15) / Target 2 (Tgl 16–Akhir)
+        if ($period && $assignment->agent_id && strcasecmp(trim((string)$fromEvaluator), trim((string)$toEvaluator)) !== 0) {
+            $halfKey = $assignment->assigned_at
+                ? SamplingTargetEngineService::getHalfPeriodKey(\Carbon\Carbon::parse($assignment->assigned_at))
+                : SamplingTargetEngineService::getHalfPeriodKey(now());
+
+            $stickyMap = SamplingTargetEngineService::getStickyLockedMap($period);
+            $qaLookup = SamplingTargetEngineService::buildQaCanonicalLookup(array_keys($stickyMap['per_qa_agents'] ?? []));
+            $canonTo = SamplingTargetEngineService::resolveCanonicalQaName($toEvaluator, $qaLookup);
+            $alreadyLocked = !empty($stickyMap['per_qa_agents'][$canonTo][$halfKey][(int)$assignment->agent_id]);
+
+            $alreadyAssigned = SamplingAssignment::where('sampling_period_id', $period->id)
+                ->where('id', '!=', $assignment->id)
+                ->where('agent_id', $assignment->agent_id)
+                ->where('status', '!=', 'CANCELLED')
+                ->where('evaluator_name', $toEvaluator)
+                ->get(['assigned_at', 'created_at'])
+                ->contains(function ($ea) use ($halfKey) {
+                    $eaHalf = SamplingTargetEngineService::getHalfPeriodKey(\Carbon\Carbon::parse($ea->assigned_at ?: $ea->created_at ?: now()));
+                    return $eaHalf === $halfKey;
+                });
+
+            if ($alreadyLocked || $alreadyAssigned) {
+                $halfLabel = ($halfKey === '2w_awal') ? 'Target 1 (Tgl 1–15)' : 'Target 2 (Tgl 16–Akhir Bulan)';
+                throw new \InvalidArgumentException("QA tujuan ({$toEvaluator}) sudah memiliki slot sampling untuk CSO ini pada {$halfLabel}. Pilih QA lain yang slot CSO-nya masih 0.");
+            }
+        }
 
         DB::beginTransaction();
         try {
@@ -194,6 +231,11 @@ class SamplingWorkflowService
                 'started_at' => null,
                 'completed_at' => null,
             ]);
+
+            if ($period) {
+                SamplingTargetEngineService::lockCsoTargetsFromAssignments($period, [$assignment]);
+                SamplingTargetEngineService::syncActuals($period->period_code);
+            }
 
             DB::commit();
         } catch (\Exception $e) {

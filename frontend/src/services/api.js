@@ -701,13 +701,18 @@ export const api = {
     }
   },
 
-  async getSamplingCsoTargets(period = getCurrentPeriod(), qa = '') {
+  async getSamplingCsoTargets(period = getCurrentPeriod(), qa = '', scope = 'under_team') {
     try {
-      const res = await apiClient.get('/sampling/targets/cso', { params: { period, qa } });
+      const res = await apiClient.get('/sampling/targets/cso', { params: { period, qa, scope } });
       return res.data;
     } catch (e) {
-      return { success: false, data: [] };
+      return { success: false, data: [], summary: null };
     }
+  },
+
+  async unlockCsoTargetSlots(data = {}) {
+    const res = await apiClient.post('/sampling/targets/cso/unlock', data);
+    return res.data;
   },
 
   // Segment 2-C: Auto Distribution Ticket & QA Bucket
@@ -862,18 +867,26 @@ export const api = {
     }
   },
 
-  async clearSamplingBucket(period = getCurrentPeriod()) {
-    const res = await apiClient.post('/sampling/bucket/clear', { period });
+  async clearSamplingBucket(period = getCurrentPeriod(), releaseUncompletedLock = false) {
+    const res = await apiClient.post('/sampling/bucket/clear', {
+      period,
+      release_uncompleted_lock: releaseUncompletedLock,
+    });
     return res.data;
   },
 
-  async deleteSamplingAssignment(id) {
-    const res = await apiClient.delete(`/sampling/assignments/${id}`);
+  async deleteSamplingAssignment(id, releaseUncompletedLock = false) {
+    const res = await apiClient.delete(`/sampling/assignments/${id}`, {
+      params: { release_uncompleted_lock: releaseUncompletedLock ? 1 : 0 },
+    });
     return res.data;
   },
 
-  async bulkDeleteSamplingAssignments(ids = []) {
-    const res = await apiClient.post('/sampling/assignments/bulk-delete', { ids });
+  async bulkDeleteSamplingAssignments(ids = [], releaseUncompletedLock = false) {
+    const res = await apiClient.post('/sampling/assignments/bulk-delete', {
+      ids,
+      release_uncompleted_lock: releaseUncompletedLock,
+    });
     return res.data;
   },
 
@@ -891,8 +904,11 @@ export const api = {
     }
   },
 
-  async rollbackSamplingBatch(batchId, period = null) {
-    const res = await apiClient.post(`/sampling/batches/${batchId}/rollback`, { period });
+  async rollbackSamplingBatch(batchId, period = null, releaseUncompletedLock = false) {
+    const res = await apiClient.post(`/sampling/batches/${batchId}/rollback`, {
+      period,
+      release_uncompleted_lock: releaseUncompletedLock,
+    });
     return res.data;
   },
 
