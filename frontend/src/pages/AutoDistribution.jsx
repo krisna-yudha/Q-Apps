@@ -9251,4 +9251,4105 @@ export const AutoDistribution = () => {
                       setIchatBadRatingFileName('');
                       setIchatBadRatingFileSizeText('');
                       setIchatBadRatingRows([]);
-...[truncated for diff preview]
+                            executeTriMatching(icrmRows, omniRows, ichatRows, omniBadRatingRows, [], realMonitEliminationKeys);
+                          }
+                        }
+                      ];
+
+                      return (
+                        <div className="border border-slate-200 rounded-xl bg-white overflow-hidden shadow-2xs">
+                          <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs">
+                            <div className="flex items-center gap-2">
+                              <span className="font-semibold text-slate-800">Daftar Berkas</span>
+                              <span className="text-slate-400">•</span>
+                              <span className="text-slate-500 font-medium">{uploadedFilesCount} dari 5 berkas terunggah</span>
+                            </div>
+                            {uploadedFilesCount > 0 && (
+                              <div className="flex items-center gap-2">
+                                <span className="text-[11px] text-slate-500 font-semibold">{uploadPercent}%</span>
+                                <div className="w-16 h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                                  <div
+                                    className="h-full bg-slate-800 rounded-full transition-all duration-300"
+                                    style={{ width: `${uploadPercent}%` }}
+                                  />
+                                </div>
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="divide-y divide-slate-100 text-xs">
+                            {slotItems.map((slot) => (
+                              <div key={slot.slotNum} className="p-3 sm:px-4 sm:py-2.5 flex items-center justify-between gap-3 hover:bg-slate-50/60 transition">
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <div className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 border ${slot.file ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-slate-50 border-slate-200 text-slate-400'
+                                    }`}>
+                                    {slot.file ? <Check className="w-3 h-3 text-emerald-600" /> : <div className="w-1.5 h-1.5 rounded-full bg-slate-300" />}
+                                  </div>
+                                  <div className="min-w-0">
+                                    <span className="font-semibold text-slate-900 truncate block text-xs">{slot.title}</span>
+                                    {slot.file ? (
+                                      <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                                        <span className="font-medium text-slate-800">{slot.fileName}</span> • {slot.fileSizeText} • <span className="text-slate-700 font-medium">{slot.rows.length.toLocaleString('id-ID')} baris</span>
+                                      </p>
+                                    ) : (
+                                      <p className="text-[11px] text-slate-400 truncate mt-0.5">{slot.desc}</p>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {slot.file ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => slot.inputRef.current?.click()}
+                                        className="px-2.5 py-1 rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100 text-[11px] font-semibold cursor-pointer transition"
+                                      >
+                                        Ganti
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={slot.onRemove}
+                                        className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer transition"
+                                        title="Hapus berkas"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => slot.inputRef.current?.click()}
+                                      className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-[11px] font-semibold cursor-pointer shadow-2xs transition flex items-center gap-1"
+                                    >
+                                      <Upload className="w-3 h-3 text-slate-400" />
+                                      <span>Pilih File</span>
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {/* Matching & Elimination KPI Strip (6 Clean Cards) */}
+                    {(icrmFile || omniFile || ichatFile || omniBadRatingFile || ichatBadRatingFile) && (
+                      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 text-xs">
+                        <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200">
+                          <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Ticket ICRM</span>
+                          <div className="text-sm font-black text-slate-900 mt-0.5">{matchingResult.totalIcrm.toLocaleString('id-ID')}</div>
+                          <span className="text-[9.5px] text-slate-400">Total Tiket</span>
+                        </div>
+
+                        <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200">
+                          <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Ticket Omni</span>
+                          <div className="text-sm font-black text-slate-900 mt-0.5">
+                            {(matchingResult.totalOmniSmg || (matchingResult.omniNonPelangganCount + matchingResult.omniPelangganCount)).toLocaleString('id-ID')}
+                          </div>
+                          <span className="text-[9.5px] text-slate-400">
+                            Non-Pel: {matchingResult.omniNonPelangganCount.toLocaleString('id-ID')} • Pel: {matchingResult.omniPelangganCount.toLocaleString('id-ID')}
+                          </span>
+                        </div>
+
+                        <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200">
+                          <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Ticket IChat</span>
+                          <div className="text-sm font-black text-slate-900 mt-0.5">{matchingResult.ichatPelangganCount.toLocaleString('id-ID')}</div>
+                          <span className="text-[9.5px] text-slate-400">Matched ke IDPEL</span>
+                        </div>
+
+                        <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200">
+                          <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Bad Rating</span>
+                          <div className="text-sm font-black text-slate-900 mt-0.5">{matchingResult.eliminatedBadRatingCount.toLocaleString('id-ID')}</div>
+                          <span className="text-[9.5px] text-slate-400">Dieliminasi</span>
+                        </div>
+
+                        <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200">
+                          <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Real Monit</span>
+                          <div className="text-sm font-black text-slate-900 mt-0.5">{matchingResult.eliminatedRealMonitCount.toLocaleString('id-ID')}</div>
+                          <span className="text-[9.5px] text-slate-400">Dieliminasi</span>
+                        </div>
+
+                        <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200">
+                          <span className="text-[10px] font-bold text-rose-600 uppercase tracking-wider block">Non-CSO / Alarm</span>
+                          <div className="text-sm font-black text-rose-700 mt-0.5">{matchingResult.eliminatedAlarmCount.toLocaleString('id-ID')}</div>
+                          <span className="text-[9.5px] text-rose-500 font-semibold">A14... Dieliminasi</span>
+                        </div>
+
+                        <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200">
+                          <span className="text-[10px] font-bold text-amber-700 uppercase tracking-wider block">Tgl ≥ Hari Ini</span>
+                          <div className="text-sm font-black text-amber-800 mt-0.5">{matchingResult.eliminatedSameDayOrFutureCount.toLocaleString('id-ID')}</div>
+                          <span className="text-[9.5px] text-amber-600 font-semibold">Dieliminasi (H-1)</span>
+                        </div>
+
+                        <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200">
+                          <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Siap Injeksi</span>
+                          <div className="text-sm font-black text-slate-900 mt-0.5">{(matchingResult.sopBalanced?.length || 0).toLocaleString('id-ID')}</div>
+                          <span className="text-[9.5px] text-slate-400 font-semibold">SOP 50/50</span>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Review & Preview Tab Table */}
+                    {(matchingResult.matched.length > 0 || matchingResult.unmatchedSmg.length > 0 || matchingResult.nonSmgRows.length > 0 || matchingResult.noResponseRows.length > 0 || matchingResult.eliminatedBadRatingCount > 0 || matchingResult.eliminatedRealMonitCount > 0 || matchingResult.eliminatedAlarmCount > 0 || matchingResult.eliminatedSameDayOrFutureCount > 0) && (
+                      <div className="space-y-2.5 p-3.5 bg-slate-50/80 rounded-2xl border border-slate-200">
+                        {/* Table Toolbar */}
+                        <div className="space-y-2.5">
+                          {/* Top Row: Primary Data Tabs & Search Input */}
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                            {/* Primary Dataset Navigation */}
+                            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 scrollbar-none">
+                              <button
+                                type="button"
+                                onClick={() => setPreviewFilterTab('sop_balanced')}
+                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap shadow-2xs ${previewFilterTab === 'sop_balanced'
+                                  ? 'bg-slate-900 text-white ring-1 ring-slate-900'
+                                  : 'bg-white text-slate-700 hover:bg-slate-100 hover:text-slate-900 border border-slate-200'
+                                  }`}
+                              >
+                                <span>🎯 SOP 50/50 Seimbang</span>
+                                <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${previewFilterTab === 'sop_balanced'
+                                  ? 'bg-emerald-500 text-white'
+                                  : 'bg-slate-100 text-slate-600'
+                                  }`}>
+                                  {(matchingResult.sopBalanced?.length || 0).toLocaleString('id-ID')}
+                                </span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => setPreviewFilterTab('matched')}
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${previewFilterTab === 'matched'
+                                  ? 'bg-slate-800 text-white shadow-xs'
+                                  : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
+                                  }`}
+                              >
+                                <span>Semua Matched</span>
+                                <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${previewFilterTab === 'matched' ? 'bg-slate-700 text-white' : 'bg-slate-100 text-slate-600'
+                                  }`}>
+                                  {matchingResult.matched.length.toLocaleString('id-ID')}
+                                </span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => setPreviewFilterTab('unmatched')}
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${previewFilterTab === 'unmatched'
+                                  ? 'bg-slate-800 text-white shadow-xs'
+                                  : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
+                                  }`}
+                              >
+                                <span>Unmatched</span>
+                                <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${previewFilterTab === 'unmatched' ? 'bg-slate-700 text-white' : 'bg-slate-100 text-slate-600'
+                                  }`}>
+                                  {matchingResult.unmatchedSmg.length.toLocaleString('id-ID')}
+                                </span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => setPreviewFilterTab('non_smg')}
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${previewFilterTab === 'non_smg'
+                                  ? 'bg-slate-800 text-white shadow-xs'
+                                  : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
+                                  }`}
+                              >
+                                <span>Non-SMG</span>
+                                <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${previewFilterTab === 'non_smg' ? 'bg-slate-700 text-white' : 'bg-slate-100 text-slate-600'
+                                  }`}>
+                                  {matchingResult.nonSmgCount.toLocaleString('id-ID')}
+                                </span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => setPreviewFilterTab('no_response')}
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${previewFilterTab === 'no_response'
+                                  ? 'bg-slate-800 text-white shadow-xs'
+                                  : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
+                                  }`}
+                              >
+                                <span>No Respon</span>
+                                <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${previewFilterTab === 'no_response' ? 'bg-slate-700 text-white' : 'bg-slate-100 text-slate-600'
+                                  }`}>
+                                  {matchingResult.noResponseCount.toLocaleString('id-ID')}
+                                </span>
+                              </button>
+
+                              {(matchingResult.weakMatchCount > 0 || matchingResult.conflictCount > 0) && (
+                                <button
+                                  type="button"
+                                  onClick={() => setPreviewFilterTab('weak_or_conflict')}
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${previewFilterTab === 'weak_or_conflict'
+                                    ? 'bg-amber-700 text-white shadow-xs'
+                                    : 'bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200'
+                                    }`}
+                                  title="Tiket dengan status WEAK (fallback CSO/IDPEL) atau CONFLICT (ditolak karena beda CSO/IDPEL)"
+                                >
+                                  <span>Cek Ulang / Conflict</span>
+                                  <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${previewFilterTab === 'weak_or_conflict' ? 'bg-amber-900 text-amber-100' : 'bg-amber-200/80 text-amber-900'
+                                    }`}>
+                                    {((matchingResult.weakMatchCount || 0) + (matchingResult.conflictCount || 0)).toLocaleString('id-ID')}
+                                  </span>
+                                </button>
+                              )}
+                            </div>
+
+                            {/* Search Box - Aligned to the Right */}
+                            <div className="relative shrink-0 w-full sm:w-56">
+                              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                              <input
+                                type="text"
+                                placeholder="Cari tiket / agent / idpel..."
+                                value={previewSearchTerm}
+                                onChange={(e) => setPreviewSearchTerm(e.target.value)}
+                                className="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-slate-900/10 focus:border-slate-400 focus:outline-hidden transition"
+                              />
+                            </div>
+                          </div>
+
+                          {/* Bottom Sub-Row: Audit Eliminasi & Status Description */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/80 text-xs">
+                            {/* Left: Elimination Tabs */}
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1 mr-1">
+                                <ShieldAlert className="w-3.5 h-3.5 text-amber-500" />
+                                Audit Eliminasi:
+                              </span>
+
+                              <button
+                                type="button"
+                                onClick={() => setPreviewFilterTab('eliminated_bad_rating')}
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${previewFilterTab === 'eliminated_bad_rating'
+                                  ? 'bg-amber-700 text-white shadow-xs'
+                                  : 'bg-amber-50/80 text-amber-800 hover:bg-amber-100 border border-amber-200/90'
+                                  }`}
+                              >
+                                <span className={`w-1.5 h-1.5 rounded-full ${previewFilterTab === 'eliminated_bad_rating' ? 'bg-amber-300' : 'bg-amber-500'}`} />
+                                <span>Bad Rating (CSAT 1 - 2)</span>
+                                <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${previewFilterTab === 'eliminated_bad_rating' ? 'bg-amber-800 text-amber-100' : 'bg-amber-200/80 text-amber-900'
+                                  }`}>
+                                  {matchingResult.eliminatedBadRatingCount.toLocaleString('id-ID')}
+                                </span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => setPreviewFilterTab('eliminated_real_monit')}
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${previewFilterTab === 'eliminated_real_monit'
+                                  ? 'bg-indigo-700 text-white shadow-xs'
+                                  : 'bg-indigo-50/80 text-indigo-800 hover:bg-indigo-100 border border-indigo-200/90'
+                                  }`}
+                              >
+                                <span className={`w-1.5 h-1.5 rounded-full ${previewFilterTab === 'eliminated_real_monit' ? 'bg-indigo-300' : 'bg-indigo-500'}`} />
+                                <span>Real Monitoring</span>
+                                <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${previewFilterTab === 'eliminated_real_monit' ? 'bg-indigo-800 text-indigo-100' : 'bg-indigo-200/80 text-indigo-900'
+                                  }`}>
+                                  {matchingResult.eliminatedRealMonitCount.toLocaleString('id-ID')}
+                                </span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => setPreviewFilterTab('eliminated_alarm')}
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${previewFilterTab === 'eliminated_alarm'
+                                  ? 'bg-rose-700 text-white shadow-xs'
+                                  : 'bg-rose-50/80 text-rose-800 hover:bg-rose-100 border border-rose-200/90'
+                                  }`}
+                              >
+                                <span className={`w-1.5 h-1.5 rounded-full ${previewFilterTab === 'eliminated_alarm' ? 'bg-rose-300' : 'bg-rose-500'}`} />
+                                <span>Non-CSO / NGAOSS (A...)</span>
+                                <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${previewFilterTab === 'eliminated_alarm' ? 'bg-rose-800 text-rose-100' : 'bg-rose-200/80 text-rose-900'
+                                  }`}>
+                                  {matchingResult.eliminatedAlarmCount.toLocaleString('id-ID')}
+                                </span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => setPreviewFilterTab('eliminated_date')}
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${previewFilterTab === 'eliminated_date'
+                                  ? 'bg-amber-800 text-white shadow-xs'
+                                  : 'bg-amber-50/80 text-amber-800 hover:bg-amber-100 border border-amber-300'
+                                  }`}
+                              >
+                                <span className={`w-1.5 h-1.5 rounded-full ${previewFilterTab === 'eliminated_date' ? 'bg-amber-300' : 'bg-amber-600'}`} />
+                                <span>Tgl ≥ Hari Ini</span>
+                                <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${previewFilterTab === 'eliminated_date' ? 'bg-amber-900 text-amber-100' : 'bg-amber-200/80 text-amber-900'
+                                  }`}>
+                                  {matchingResult.eliminatedSameDayOrFutureCount.toLocaleString('id-ID')}
+                                </span>
+                              </button>
+                            </div>
+
+                            {/* Right: Current Active Context Label */}
+                            <div className="text-[11px] text-slate-500 font-medium">
+                              {previewFilterTab === 'sop_balanced' && (
+                                <span className="text-emerald-700 font-semibold flex items-center gap-1">
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  Target Rekomendasi (50% iChat + 50% Omni + 6 Kanal iCRM)
+                                </span>
+                              )}
+                              {previewFilterTab === 'eliminated_bad_rating' && (
+                                <span className="text-amber-700 font-semibold">
+                                  ⚠️ Dieliminasi dari Sampling karena kepuasan rendah (CSAT 1 - 2)
+                                </span>
+                              )}
+                              {previewFilterTab === 'eliminated_real_monit' && (
+                                <span className="text-indigo-700 font-semibold">
+                                  👁️ Dieliminasi dari Sampling karena sudah diobservasi Real Monitoring
+                                </span>
+                              )}
+                              {previewFilterTab === 'eliminated_alarm' && (
+                                <span className="text-rose-700 font-semibold">
+                                  🚨 Dieliminasi dari Sampling: Tiket NGAOSS/Alarm iCRM (Awalan A...) tidak di-handle oleh CSO
+                                </span>
+                              )}
+                              {previewFilterTab === 'eliminated_date' && (
+                                <span className="text-amber-800 font-semibold">
+                                  📅 Dieliminasi dari Sampling: Tanggal transaksi bertanggal sama atau melebihi hari sampling ({dailyTargetDate}) - Wajib H-1 atau sebelumnya
+                                </span>
+                              )}
+                              {previewFilterTab === 'matched' && (
+                                <span>Menampilkan seluruh tiket yang berhasil dipasangkan</span>
+                              )}
+                              {previewFilterTab === 'unmatched' && (
+                                <span className="text-slate-500">Tiket SMG iCRM tanpa interaksi Live Chat</span>
+                              )}
+                              {previewFilterTab === 'non_smg' && (
+                                <span className="text-slate-500">Tiket non-SMG dari iCRM</span>
+                              )}
+                              {previewFilterTab === 'no_response' && (
+                                <span className="text-rose-600 font-medium">Tiket pelanggan tidak merespons (No Respon)</span>
+                              )}
+                              {previewFilterTab === 'weak_or_conflict' && (
+                                <span className="text-amber-800 font-semibold">
+                                  ⚠️ Audit Confidence Matching: EXACT ({matchingResult.exactMatchCount || 0}) • WEAK ({matchingResult.weakMatchCount || 0}) • CONFLICT ({matchingResult.conflictCount || 0})
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Paket D: Ringkasan Validasi & Highlight Filter iChat / Omni / Confidence Sebelum Injeksi */}
+                          <div className="flex items-center justify-between gap-2 flex-wrap text-[10px] pt-0.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const next = previewBakuFilter === 'ICHAT' ? 'ALL' : 'ICHAT';
+                                  setPreviewBakuFilter(next);
+                                  setPreviewRowLimit(100);
+                                  if (next === 'ICHAT' && previewFilterTab === 'sop_balanced' && (matchingResult.ichatPelangganCount || 0) > 0) {
+                                    setPreviewFilterTab('matched');
+                                  }
+                                }}
+                                className={`px-2.5 py-1 rounded-md border font-bold transition cursor-pointer flex items-center gap-1 ${previewBakuFilter === 'ICHAT'
+                                  ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs ring-2 ring-emerald-300'
+                                  : 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+                                  }`}
+                                title="Filter & tampilkan seluruh tiket iChat MyIcon+ beserta Ref iCRM-nya"
+                              >
+                                <span className={`w-1.5 h-1.5 rounded-full ${previewBakuFilter === 'ICHAT' ? 'bg-white' : 'bg-emerald-500 animate-pulse'}`} />
+                                <span>Tiket iChat: {matchingResult.ichatPelangganCount.toLocaleString('id-ID')}</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPreviewBakuFilter(prev => prev === 'OMNI' ? 'ALL' : 'OMNI');
+                                  setPreviewRowLimit(100);
+                                }}
+                                className={`px-2 py-1 rounded-md border font-bold transition cursor-pointer ${previewBakuFilter === 'OMNI'
+                                  ? 'bg-purple-600 text-white border-purple-700 shadow-xs'
+                                  : 'bg-purple-50 text-purple-800 border-purple-200 hover:bg-purple-100'
+                                  }`}
+                                title="Filter hanya tiket Omni"
+                              >
+                                Omni: {(matchingResult.omniNonPelangganCount + matchingResult.omniPelangganCount).toLocaleString('id-ID')}
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPreviewBakuFilter(prev => prev === 'ICRM' ? 'ALL' : 'ICRM');
+                                  setPreviewRowLimit(100);
+                                }}
+                                className={`px-2 py-1 rounded-md border font-bold transition cursor-pointer ${previewBakuFilter === 'ICRM'
+                                  ? 'bg-blue-600 text-white border-blue-700 shadow-xs'
+                                  : 'bg-blue-50 text-blue-800 border-blue-200 hover:bg-blue-100'
+                                  }`}
+                                title="Filter hanya tiket non-Digilive iCRM"
+                              >
+                                iCRM Lain: {(matchingResult.otherChannelsCount || 0).toLocaleString('id-ID')}
+                              </button>
+
+                              <span className="text-slate-300 mx-0.5">|</span>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPreviewConfidenceFilter(prev => prev === 'EXACT_ID' ? 'ALL' : 'EXACT_ID');
+                                  setPreviewRowLimit(100);
+                                }}
+                                className={`px-2 py-1 rounded-md border font-bold transition cursor-pointer ${previewConfidenceFilter === 'EXACT_ID'
+                                  ? 'bg-emerald-700 text-white border-emerald-800 shadow-xs'
+                                  : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                                  }`}
+                              >
+                                EXACT ID: {(matchingResult.exactMatchCount ?? matchingResult.matched.length).toLocaleString('id-ID')}
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPreviewConfidenceFilter(prev => prev === 'WEAK' ? 'ALL' : 'WEAK');
+                                  setPreviewRowLimit(100);
+                                }}
+                                className={`px-2 py-1 rounded-md border font-bold transition cursor-pointer ${previewConfidenceFilter === 'WEAK'
+                                  ? 'bg-amber-600 text-white border-amber-700 shadow-xs'
+                                  : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                                  }`}
+                              >
+                                WEAK / CEK ULANG: {(matchingResult.weakMatchCount || 0).toLocaleString('id-ID')}
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const next = previewConfidenceFilter === 'CONFLICT' ? 'ALL' : 'CONFLICT';
+                                  setPreviewConfidenceFilter(next);
+                                  setPreviewRowLimit(100);
+                                  if (next === 'CONFLICT' && previewFilterTab !== 'weak_or_conflict') {
+                                    setPreviewFilterTab('weak_or_conflict');
+                                  }
+                                }}
+                                className={`px-2 py-1 rounded-md border font-bold transition cursor-pointer ${previewConfidenceFilter === 'CONFLICT'
+                                  ? 'bg-rose-600 text-white border-rose-700 shadow-xs'
+                                  : 'bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100'
+                                  }`}
+                              >
+                                CONFLICT (Ditolak): {(matchingResult.conflictCount || 0).toLocaleString('id-ID')}
+                              </button>
+                            </div>
+
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setHighlightIchat(v => !v)}
+                                className={`px-2 py-1 rounded-md border font-bold transition cursor-pointer ${highlightIchat
+                                  ? 'bg-emerald-600/10 text-emerald-800 border-emerald-400'
+                                  : 'bg-white text-slate-500 border-slate-200 hover:bg-slate-100'
+                                  }`}
+                                title="Sorot baris tiket iChat dengan warna hijau agar langsung terlihat"
+                              >
+                                {highlightIchat ? '✨ Highlight iChat: Aktif' : 'Highlight iChat: Nonaktif'}
+                              </button>
+                              {(previewBakuFilter !== 'ALL' || previewConfidenceFilter !== 'ALL') && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setPreviewBakuFilter('ALL');
+                                    setPreviewConfidenceFilter('ALL');
+                                    setPreviewRowLimit(100);
+                                  }}
+                                  className="px-2 py-1 rounded-md bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold cursor-pointer transition"
+                                >
+                                  Reset Filter
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Table Content + Footer Computed Cleanly */}
+                        {(() => {
+                          let displayList = [];
+                          if (previewFilterTab === 'sop_balanced') {
+                            displayList = (matchingResult.sopBalanced && matchingResult.sopBalanced.length > 0)
+                              ? matchingResult.sopBalanced
+                              : (matchingResult.matched || []);
+                          }
+                          else if (previewFilterTab === 'eliminated_bad_rating') displayList = matchingResult.eliminatedBadRating || [];
+                          else if (previewFilterTab === 'eliminated_real_monit') displayList = matchingResult.eliminatedRealMonit || [];
+                          else if (previewFilterTab === 'eliminated_alarm') displayList = matchingResult.eliminatedAlarm || [];
+                          else if (previewFilterTab === 'eliminated_date') displayList = matchingResult.eliminatedSameDayOrFuture || [];
+                          else if (previewFilterTab === 'matched') displayList = matchingResult.matched;
+                          else if (previewFilterTab === 'unmatched') displayList = matchingResult.unmatchedSmg;
+                          else if (previewFilterTab === 'non_smg') displayList = matchingResult.nonSmgRows;
+                          else if (previewFilterTab === 'no_response') displayList = matchingResult.noResponseRows;
+                          else if (previewFilterTab === 'weak_or_conflict') {
+                            displayList = [
+                              ...(matchingResult.conflictRows || []),
+                              ...(matchingResult.matched || []).filter(r => r.match_confidence === 'WEAK'),
+                            ];
+                          }
+                          else displayList = matchingResult.sopBalanced || matchingResult.matched;
+
+                          if (previewBakuFilter !== 'ALL') {
+                            displayList = displayList.filter(item => {
+                              const m = getTicketSourceMetadata(item);
+                              return m.bakuType === previewBakuFilter;
+                            });
+                          }
+
+                          if (previewConfidenceFilter !== 'ALL') {
+                            displayList = displayList.filter(item => {
+                              const conf = item.match_confidence || (item.is_matched ? 'EXACT_ID' : '');
+                              return conf === previewConfidenceFilter;
+                            });
+                          }
+
+                          if (previewSearchTerm) {
+                            const term = previewSearchTerm.toLowerCase();
+                            displayList = displayList.filter(item =>
+                              String(item.ticket_id || '').toLowerCase().includes(term) ||
+                              String(item.icrm_ticket_id || '').toLowerCase().includes(term) ||
+                              String(item.agent_name || '').toLowerCase().includes(term) ||
+                              String(item.source_ca || '').toLowerCase().includes(term) ||
+                              String(item.channel || '').toLowerCase().includes(term) ||
+                              String(item.sub_category || '').toLowerCase().includes(term) ||
+                              String(item.customer_name || '').toLowerCase().includes(term) ||
+                              String(item.customer_idpel || '').toLowerCase().includes(term)
+                            );
+                          }
+
+                          if (highlightIchat && previewBakuFilter === 'ALL') {
+                            // Pin baris iChat di urutan teratas bila highlight aktif agar langsung tampak pada preview
+                            const ichatFirst = [];
+                            const others = [];
+                            for (const it of displayList) {
+                              if (getTicketSourceMetadata(it).bakuType === 'ICHAT') ichatFirst.push(it);
+                              else others.push(it);
+                            }
+                            displayList = [...ichatFirst, ...others];
+                          }
+
+                          const visibleRows = displayList.slice(0, previewRowLimit);
+                          const ichatInViewCount = displayList.filter(it => getTicketSourceMetadata(it).bakuType === 'ICHAT').length;
+
+                          return (
+                            <>
+                              <div className="bg-white rounded-xl border border-slate-200 max-h-60 overflow-y-auto overflow-x-auto shadow-2xs relative">
+                                <table className="w-full text-[11px] text-left border-collapse">
+                                  <thead className="bg-slate-100 text-slate-800 sticky top-0 z-20 font-bold border-b border-slate-200">
+                                    <tr>
+                                      <th className="py-2.5 px-3 text-center whitespace-nowrap w-10">No</th>
+                                      <th className="py-2.5 px-3 whitespace-nowrap min-w-[110px]">Tipe Baku</th>
+                                      <th className="py-2.5 px-3 whitespace-nowrap min-w-[140px]">ID Tiket Baku</th>
+                                      <th className="py-2.5 px-3 whitespace-nowrap min-w-[130px]">Ref Silang</th>
+                                      <th className="py-2.5 px-3 whitespace-nowrap min-w-[150px]">Nama CSO (Agent)</th>
+                                      <th className="py-2.5 px-3 whitespace-nowrap min-w-[130px]">Kanal & Tipe</th>
+                                      <th className="py-2.5 px-3 whitespace-nowrap min-w-[140px]">Kategori & Kondisi</th>
+                                      <th className="py-2.5 px-3 whitespace-nowrap min-w-[130px]">Pelanggan / IDPEL</th>
+                                      <th className="py-2.5 px-3 text-center whitespace-nowrap min-w-[130px]">Status Validasi</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100 font-medium bg-white">
+                                    {displayList.length === 0 ? (
+                                      <tr>
+                                        <td colSpan="9" className="py-8 text-center text-slate-400 font-medium">
+                                          Tidak ada data untuk filter yang dipilih.
+                                        </td>
+                                      </tr>
+                                    ) : (
+                                      visibleRows.map((row, idx) => {
+                                        const meta = getTicketSourceMetadata(row);
+                                        const isIchatRow = meta.bakuType === 'ICHAT';
+                                        return (
+                                          <tr
+                                            key={idx}
+                                            className={`transition ${isIchatRow && highlightIchat
+                                              ? 'bg-emerald-50/75 hover:bg-emerald-100/80 border-l-4 border-l-emerald-500'
+                                              : 'hover:bg-slate-50'
+                                              }`}
+                                          >
+                                            <td className="py-2 px-3 text-center text-slate-400 whitespace-nowrap">{idx + 1}</td>
+                                            <td className="py-2 px-3 whitespace-nowrap">
+                                              <span className={`font-mono text-[10px] font-bold px-1.5 py-0.5 rounded border ${isIchatRow
+                                                ? (highlightIchat ? 'bg-emerald-600 text-white border-emerald-700 shadow-2xs' : 'bg-emerald-100 text-emerald-800 border-emerald-200')
+                                                : meta.bakuType === 'OMNI'
+                                                  ? 'bg-purple-100 text-purple-800 border-purple-200'
+                                                  : 'bg-blue-100 text-blue-800 border-blue-200'
+                                                }`}>
+                                                {isIchatRow && highlightIchat ? '★ ' : ''}{meta.bakuLabel || meta.source || 'iCRM'}
+                                              </span>
+                                            </td>
+                                            <td className={`py-2 px-3 font-mono font-bold whitespace-nowrap ${isIchatRow && highlightIchat ? 'text-emerald-950' : 'text-slate-900'}`}>
+                                              #{meta.bakuId || row.ticket_id || '-'}
+                                            </td>
+                                            <td className="py-2 px-3 whitespace-nowrap font-mono text-[10.5px]">
+                                              {meta.isDigilive ? (
+                                                <div className="flex flex-col gap-0.5">
+                                                  {meta.icrmId ? (
+                                                    <span className={`font-mono font-bold ${isIchatRow && highlightIchat ? 'px-1.5 py-0.5 rounded bg-blue-100/90 text-blue-900 border border-blue-200 w-fit' : 'text-blue-700'}`}>
+                                                      iCRM: #{meta.icrmId}
+                                                    </span>
+                                                  ) : (
+                                                    <span className="text-slate-400 font-mono">-</span>
+                                                  )}
+                                                  {meta.bakuType === 'ICHAT' && meta.omniId && <span className="text-purple-700">Omni: #{meta.omniId}</span>}
+                                                </div>
+                                              ) : (
+                                                meta.icrmId && meta.icrmId !== (meta.bakuId || row.ticket_id) ? (
+                                                  <span className="text-blue-700 font-mono font-bold">iCRM: #{meta.icrmId}</span>
+                                                ) : (
+                                                  <span className="text-slate-400 font-mono">-</span>
+                                                )
+                                              )}
+                                            </td>
+                                            <td className="py-2 px-3 whitespace-nowrap">
+                                              <div className="font-bold text-slate-800">{row.agent_name}</div>
+                                            </td>
+                                            <td className="py-2 px-3 whitespace-nowrap">
+                                              <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${isIchatRow && highlightIchat ? 'bg-emerald-100/80 text-emerald-900 border border-emerald-200' : 'bg-slate-100 text-slate-700'}`}>
+                                                {row.channel || 'Digilive'} {meta.isPelanggan ? '• Pelanggan' : '• Non-Pel'}
+                                              </span>
+                                            </td>
+                                            <td className="py-2 px-3 min-w-[160px]">
+                                              <div className="flex items-center gap-1.5 mb-0.5">
+                                                <span className={`px-1.5 py-0.2 rounded text-[9.5px] font-bold uppercase font-mono border ${
+                                                  row.category === 'INFORMASI' ? 'bg-blue-50 text-blue-800 border-blue-200' :
+                                                  row.category === 'GANGGUAN' ? 'bg-rose-50 text-rose-800 border-rose-200' :
+                                                  row.category === 'KELUHAN' ? 'bg-amber-50 text-amber-800 border-amber-200' :
+                                                  'bg-purple-50 text-purple-800 border-purple-200'
+                                                }`}>
+                                                  {row.category || 'GANGGUAN'}
+                                                </span>
+                                                {Number(row.transaction_duration_seconds) > 0 && (
+                                                  <span className="text-[9.5px] text-slate-500 font-mono">
+                                                    {Math.floor(row.transaction_duration_seconds / 60)}m {String(row.transaction_duration_seconds % 60).padStart(2, '0')}s
+                                                  </span>
+                                                )}
+                                              </div>
+                                              <div className="truncate max-w-[180px] text-slate-700 font-semibold text-[11px]" title={row.sub_category}>
+                                                {row.sub_category || '-'}
+                                              </div>
+                                            </td>
+                                            <td className="py-2 px-3 text-slate-600 truncate max-w-[130px] whitespace-nowrap">
+                                              <div className="truncate" title={row.customer_name}>{row.customer_name || '-'}</div>
+                                              {meta.idpel && <div className="text-[9px] text-slate-400 font-mono">IDPEL: {meta.idpel}</div>}
+                                            </td>
+                                            <td className="py-2 px-3 text-center whitespace-nowrap">
+                                              {row.is_bad_rating ? (
+                                                <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                                                  Dieliminasi: Bad Rating
+                                                </span>
+                                              ) : row.is_real_monit ? (
+                                                <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-indigo-100 text-indigo-900 border border-indigo-300">
+                                                  Dieliminasi: Real Monit
+                                                </span>
+                                              ) : row.is_non_cso ? (
+                                                <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-rose-100 text-rose-900 border border-rose-300">
+                                                  Dieliminasi: Non-CSO (A14)
+                                                </span>
+                                              ) : row.is_same_or_future_date ? (
+                                                <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                                                  Dieliminasi: Tgl ≥ Hari Ini
+                                                </span>
+                                              ) : row.match_confidence === 'CONFLICT' ? (
+                                                <span
+                                                  className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-rose-100 text-rose-800 border border-rose-300"
+                                                  title={row.match_reason || row.reason || 'Konflik CSO/IDPEL'}
+                                                >
+                                                  CONFLICT
+                                                </span>
+                                              ) : row.is_matched ? (
+                                                row.match_confidence === 'WEAK' ? (
+                                                  <span
+                                                    className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-100 text-amber-800 border border-amber-300"
+                                                    title={row.match_reason || 'Fallback multi-kriteria — cek ulang'}
+                                                  >
+                                                    WEAK / CEK ULANG
+                                                  </span>
+                                                ) : (
+                                                  <span
+                                                    className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200"
+                                                    title={row.match_reason || 'Exact ID + CSO + IDPEL'}
+                                                  >
+                                                    EXACT ID
+                                                  </span>
+                                                )
+                                              ) : row.reason?.includes('RESPON') ? (
+                                                <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
+                                                  No Respon
+                                                </span>
+                                              ) : (
+                                                <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                                                  {row.reason?.includes('Non-SMG') ? 'Non-SMG' : 'Unmatched'}
+                                                </span>
+                                              )}
+                                            </td>
+                                          </tr>
+                                        );
+                                      })
+                                    )}
+                                  </tbody>
+                                </table>
+                              </div>
+                              <div className="text-[10px] text-slate-400 flex items-center justify-between gap-2 flex-wrap">
+                                <span>
+                                  Menampilkan <strong className="text-slate-600">{visibleRows.length.toLocaleString('id-ID')}</strong> dari <strong className="text-slate-600">{displayList.length.toLocaleString('id-ID')}</strong> baris terfilter
+                                  {ichatInViewCount > 0 && (
+                                    <span className="text-emerald-700 font-semibold"> • {ichatInViewCount.toLocaleString('id-ID')} tiket iChat disorot hijau</span>
+                                  )}
+                                </span>
+                                <div className="flex items-center gap-2">
+                                  {displayList.length > previewRowLimit && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setPreviewRowLimit(prev => prev + 200)}
+                                      className="px-2 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold cursor-pointer transition"
+                                    >
+                                      + Muat 200 Baris Lagi
+                                    </button>
+                                  )}
+                                  <span className="font-semibold text-slate-600">Total data: {(matchingResult.matched.length + matchingResult.unmatchedSmg.length + matchingResult.eliminatedBadRatingCount + matchingResult.eliminatedRealMonitCount + matchingResult.eliminatedAlarmCount + matchingResult.eliminatedSameDayOrFutureCount).toLocaleString('id-ID')} baris</span>
+                                </div>
+                              </div>
+                            </>
+                          );
+                        })()}
+                      </div>
+                    )}
+
+                    {/* Ingestion Target Selection & Configuration (With Compact Mode / Hide Feature) */}
+                    {!showAdvancedInjectSettings ? (
+                      <div className="p-3.5 bg-gradient-to-r from-emerald-50/70 via-slate-50 to-slate-50 rounded-2xl border border-emerald-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs transition shadow-2xs">
+                        <div className="flex items-start sm:items-center gap-2.5">
+                          <div className="w-8 h-8 rounded-xl bg-emerald-100 border border-emerald-200 text-emerald-800 flex items-center justify-center shrink-0">
+                            <Sliders className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-bold text-slate-800">Target Injeksi:</span>
+                              <span className="inline-flex items-center gap-1 font-bold text-emerald-800 bg-emerald-100/90 border border-emerald-300 px-2 py-0.5 rounded-md text-[11px]">
+                                <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                                {injectSelection === 'sop_digilive_balanced' ? 'SOP Digilive 50/50 Seimbang' : injectSelection === 'matched_only' ? 'Semua Tiket Matched' : 'Seluruh Tiket SMG'}
+                              </span>
+                              <span className="text-[10.5px] font-semibold text-slate-600 bg-white border border-slate-200 px-1.5 py-0.5 rounded">
+                                Saluran: {selectedChannel}
+                              </span>
+                              <span className="text-[10.5px] font-semibold text-slate-600 bg-white border border-slate-200 px-1.5 py-0.5 rounded">
+                                Metode: {importMode === 'upsert' ? 'Upsert (Update & Insert)' : 'Append'}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-500 mt-1">
+                              ✅ Konfigurasi optimal aktif. Siap menginjeksi <strong>{(injectSelection === 'sop_digilive_balanced' ? (matchingResult.sopBalanced?.length || 0) : injectSelection === 'matched_only' ? matchingResult.matched.length : (matchingResult.totalOmniSmg || parsedRows.length)).toLocaleString('id-ID')} tiket</strong> matang yang telah lolos seluruh audit SOP.
+                            </p>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => setShowAdvancedInjectSettings(true)}
+                          className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs shrink-0 transition flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer self-start sm:self-center"
+                          title="Buka pengaturan target injeksi dan metode manual"
+                        >
+                          <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500" />
+                          <span>Ubah / Opsi Lanjutan</span>
+                          <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="p-4 bg-slate-50/90 rounded-2xl border border-slate-200 space-y-3 text-xs transition animate-in fade-in duration-200">
+                        <div className="flex items-center justify-between pb-2 border-b border-slate-200">
+                          <div className="flex items-center gap-2">
+                            <SlidersHorizontal className="w-4 h-4 text-slate-700" />
+                            <span className="font-bold text-slate-900 text-xs">Pilihan Target Tiket yang Diinjeksi & Konfigurasi Lanjutan</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setShowAdvancedInjectSettings(false)}
+                            className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 font-bold text-[11px] flex items-center gap-1 transition cursor-pointer"
+                            title="Sembunyikan panel opsi lanjutan"
+                          >
+                            <span>Sembunyikan Opsi (Hide)</span>
+                            <ChevronUp className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label className="block font-semibold text-slate-800">
+                            Pilihan Target Tiket yang Diinjeksi:
+                          </label>
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                            <button
+                              type="button"
+                              onClick={() => setInjectSelection('sop_digilive_balanced')}
+                              className={`p-3 rounded-xl border text-left transition cursor-pointer ${injectSelection === 'sop_digilive_balanced'
+                                ? 'bg-white border-slate-900 ring-1 ring-slate-900 shadow-2xs'
+                                : 'bg-white border-slate-200 hover:bg-slate-50'
+                                }`}
+                            >
+                              <div className="font-semibold text-slate-900 flex items-center gap-1.5">
+                                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                                SOP Digilive 50/50 Seimbang
+                              </div>
+                              <p className="text-[10.5px] text-slate-500 mt-1">
+                                Menginjeksi <strong>{(matchingResult.sopBalanced?.length || 0).toLocaleString('id-ID')} tiket</strong> (50% Ticket IChat + 50% Ticket Omni + Cadangan + 6 Kanal iCRM). Tiket Bad Rating, Real Monit & Non-CSO Alarm (A14...) telah dieliminasi.
+                              </p>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => setInjectSelection('matched_only')}
+                              className={`p-3 rounded-xl border text-left transition cursor-pointer ${injectSelection === 'matched_only'
+                                ? 'bg-white border-slate-900 ring-1 ring-slate-900 shadow-2xs'
+                                : 'bg-white border-slate-200 hover:bg-slate-50'
+                                }`}
+                            >
+                              <div className="font-semibold text-slate-900 flex items-center gap-1.5">
+                                <Check className="w-4 h-4 text-slate-700" />
+                                Semua Tiket Matched
+                              </div>
+                              <p className="text-[10.5px] text-slate-500 mt-1">
+                                Menginjeksi seluruh <strong>{matchingResult.matched.length.toLocaleString('id-ID')} tiket</strong> yang berhasil ter-match tanpa pembatasan kuota 50/50.
+                              </p>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => setInjectSelection('all_smg')}
+                              className={`p-3 rounded-xl border text-left transition cursor-pointer ${injectSelection === 'all_smg'
+                                ? 'bg-white border-slate-900 ring-1 ring-slate-900 shadow-2xs'
+                                : 'bg-white border-slate-200 hover:bg-slate-50'
+                                }`}
+                            >
+                              <div className="font-semibold text-slate-900 flex items-center gap-1.5">
+                                <Layers className="w-4 h-4 text-slate-600" />
+                                Seluruh Tiket SMG
+                              </div>
+                              <p className="text-[10.5px] text-slate-500 mt-1">
+                                Menginjeksi seluruh <strong>{(matchingResult.matched.length + matchingResult.unmatchedSmg.length).toLocaleString('id-ID')} tiket</strong> agen SMG (termasuk yang belum match).
+                              </p>
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Channel & Mode Configuration */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200">
+                          <div className="space-y-1.5">
+                            <label className="block font-bold text-slate-800">
+                              Saluran Pelayanan (Channel Routing):
+                            </label>
+                            <select
+                              value={selectedChannel}
+                              onChange={(e) => setSelectedChannel(e.target.value)}
+                              className="w-full p-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold focus:ring-1 focus:ring-slate-400 focus:outline-hidden"
+                            >
+                              <option value="Auto">Auto (Semua Saluran CRM / Multi-Channel Detect)</option>
+                              <optgroup label="── Override Manual (Paksa 1 Saluran) ──">
+                                <option value="Inbound">Inbound (Voice / Telepon)</option>
+                                <option value="Digilive">Digilive (Live Chat MyIcon+)</option>
+                                <option value="Socmed">Socmed (Social Media DM)</option>
+                                <option value="Email">Email (Email Inbound)</option>
+                                <option value="Email Outbound">Email Outbound</option>
+                                <option value="Outbound Call">Outbound Call</option>
+                                <option value="Back Office">Back Office (Ketepatan Eskalasi BO)</option>
+                              </optgroup>
+                            </select>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <label className="block font-bold text-slate-800">
+                              Metode Injeksi Data:
+                            </label>
+                            <div className="grid grid-cols-2 gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setImportMode('upsert')}
+                                className={`p-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${importMode === 'upsert'
+                                  ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
+                                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                                  }`}
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>Upsert (Update & Insert)</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setImportMode('append')}
+                                className={`p-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${importMode === 'append'
+                                  ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
+                                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                                  }`}
+                              >
+                                <Layers className="w-3.5 h-3.5" />
+                                <span>Append (Tambah Baru)</span>
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="pt-1 flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => setShowAdvancedInjectSettings(false)}
+                            className="px-3 py-1.5 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5 text-emerald-600" />
+                            <span>Selesai & Sembunyikan Opsi</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Progress Bar during Import */}
+                    {importProgress && (
+                      <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 space-y-2">
+                        <div className="flex items-center justify-between text-xs font-bold text-slate-800">
+                          <span className="flex items-center gap-2">
+                            <RefreshCw className="w-4 h-4 animate-spin text-slate-700" />
+                            {importProgress.statusText}
+                          </span>
+                          <span>{importProgress.percent}%</span>
+                        </div>
+                        <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-slate-800 rounded-full transition-all duration-300"
+                            style={{ width: `${importProgress.percent}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Status Notice */}
+                    {importStatus.message && (
+                      <div
+                        className={`p-3 rounded-xl text-xs font-semibold flex items-center gap-2.5 ${importStatus.type === 'error'
+                          ? 'bg-rose-50 text-rose-800 border border-rose-200'
+                          : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                          }`}
+                      >
+                        {importStatus.type === 'error' ? (
+                          <XCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                        ) : (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                        )}
+                        <span>{importStatus.message}</span>
+                      </div>
+                    )}
+
+                  </div>
+
+                  {/* Modal Actions (Sticky Footer) */}
+                  <div className="p-4 sm:p-5 border-t border-slate-100 flex items-center justify-between gap-2.5 shrink-0 bg-white">
+                    <button
+                      type="button"
+                      onClick={resetImport}
+                      disabled={importing || (!icrmFile && !omniFile && !ichatFile && !omniBadRatingFile && !ichatBadRatingFile)}
+                      className="px-3 py-2 rounded-xl text-xs font-bold text-slate-500 hover:text-rose-600 hover:bg-slate-100 cursor-pointer disabled:opacity-30 transition flex items-center gap-1.5"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Reset Berkas</span>
+                    </button>
+
+                    <div className="flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setImportModalOpen(false)}
+                        disabled={importing}
+                        className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer disabled:opacity-40 transition"
+                      >
+                        Tutup
+                      </button>
+                      <button
+                        type="button"
+                        onClick={submitImport}
+                        disabled={
+                          importing ||
+                          (injectSelection === 'sop_digilive_balanced'
+                            ? (matchingResult.sopBalanced?.length || 0) === 0
+                            : injectSelection === 'matched_only'
+                              ? matchingResult.matched.length === 0
+                              : (matchingResult.totalOmniSmg === 0 && parsedRows.length === 0))
+                        }
+                        className="px-5 py-2.5 rounded-xl bg-[#0F2744] hover:bg-[#1A365D] text-white font-bold text-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 shadow-xs transition"
+                      >
+                        {importing ? (
+                          <>
+                            <RefreshCw className="w-4 h-4 animate-spin" />
+                            <span>Menginjeksi...</span>
+                          </>
+                        ) : (
+                          <>
+                            <FileUp className="w-4 h-4" />
+                            <span>
+                              {(() => {
+                                const count = injectSelection === 'sop_digilive_balanced'
+                                  ? (matchingResult.sopBalanced?.length || 0)
+                                  : injectSelection === 'matched_only'
+                                    ? matchingResult.matched.length
+                                    : (matchingResult.totalOmniSmg || parsedRows.length);
+                                const label = injectSelection === 'sop_digilive_balanced'
+                                  ? 'SOP Digilive 50/50'
+                                  : injectSelection === 'matched_only'
+                                    ? 'Matched'
+                                    : 'Semua SMG';
+                                return count > 0
+                                  ? `Injeksi ${count.toLocaleString('id-ID')} Tiket (${label})`
+                                  : 'Mulai Injeksi';
+                              })()}
+                            </span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>,
+              document.body
+            )}
+
+            {/* 1.1 Modal SPV: Monitoring Tiket Bad Rating (Omni & iChat) */}
+            {spvBadRatingModalOpen && createPortal(
+              <div className="fixed inset-0 top-0 left-0 right-0 bottom-0 w-screen h-screen min-h-[100dvh] z-[99999] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/75 backdrop-blur-xs animate-in fade-in duration-150">
+                <div className="bg-white rounded-t-3xl sm:rounded-3xl max-w-5xl w-full max-h-[94dvh] sm:max-h-[92vh] shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
+                  {/* Modal Header */}
+                  <div className="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between shrink-0 bg-white">
+                    <div className="flex items-center gap-2.5">
+                      <div className="p-2.5 rounded-2xl bg-amber-50 text-amber-800 border border-amber-200 shadow-2xs">
+                        <Ban className="w-5 h-5 text-amber-700" />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <h3 className="font-bold text-slate-900 text-sm sm:text-base">
+                            Monitoring Tiket Bad Rating (Omni & iChat)
+                          </h3>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
+                            Supervisor Mutu
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          Tiket Low CSAT yang dieliminasi dari sampling QA untuk pemantauan tindak lanjut dan penandaan evaluasi CSO.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSpvBadRatingModalOpen(false)}
+                      className="p-2 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer transition"
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
+                  </div>
+
+                  {/* Modal Body */}
+                  <div className="p-4 sm:p-6 overflow-y-auto space-y-4 flex-1">
+                    {/* KPI Metrics */}
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                      <div className="p-3 bg-white rounded-xl border border-slate-200 shadow-2xs">
+                        <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Total Bad Rating</span>
+                        <div className="text-lg font-black text-slate-900 mt-0.5">{spvBadRatingStats.total_all || 0}</div>
+                        <span className="text-[9.5px] text-slate-400">Omni & iChat</span>
+                      </div>
+                      <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 shadow-2xs">
+                        <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider block">Teridentifikasi di QA</span>
+                        <div className="text-lg font-black text-emerald-900 mt-0.5">{spvBadRatingStats.total_matched || 0}</div>
+                        <span className="text-[9.5px] text-emerald-700 font-medium">Masuk Catatan Evaluasi</span>
+                      </div>
+                      <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 shadow-2xs">
+                        <span className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">Belum Disampling</span>
+                        <div className="text-lg font-black text-slate-800 mt-0.5">{spvBadRatingStats.total_unmatched || 0}</div>
+                        <span className="text-[9.5px] text-slate-400">Dieleminasi Otomatis</span>
+                      </div>
+                      <div className="p-3 bg-purple-50 rounded-xl border border-purple-200 shadow-2xs">
+                        <span className="text-[10px] font-bold text-purple-800 uppercase tracking-wider block">Bad Rating Omni</span>
+                        <div className="text-lg font-black text-purple-900 mt-0.5">{spvBadRatingStats.total_omni || 0}</div>
+                        <span className="text-[9.5px] text-purple-700">Kanal Omni</span>
+                      </div>
+                      <div className="p-3 bg-sky-50 rounded-xl border border-sky-200 shadow-2xs">
+                        <span className="text-[10px] font-bold text-sky-800 uppercase tracking-wider block">Bad Rating iChat</span>
+                        <div className="text-lg font-black text-sky-900 mt-0.5">{spvBadRatingStats.total_ichat || 0}</div>
+                        <span className="text-[9.5px] text-sky-700">Live Chat MyIcon+</span>
+                      </div>
+                    </div>
+
+                    {/* Filter Toolbar */}
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 p-3 bg-slate-50 rounded-xl border border-slate-200">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold text-slate-700">Filter Kanal:</span>
+                        <select
+                          value={spvBadRatingChannelFilter}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setSpvBadRatingChannelFilter(val);
+                            fetchSpvBadRatingTickets(val, spvBadRatingSearch);
+                          }}
+                          className="p-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold focus:ring-1 focus:ring-amber-500 focus:outline-hidden"
+                        >
+                          <option value="ALL">Semua Kanal</option>
+                          <option value="OMNI">Omni</option>
+                          <option value="ICHAT">iChat</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => fetchSpvBadRatingTickets(spvBadRatingChannelFilter, spvBadRatingSearch)}
+                          className="p-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-bold cursor-pointer transition flex items-center gap-1 shadow-2xs"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${spvBadRatingLoading ? 'animate-spin text-amber-600' : ''}`} />
+                          <span>Segarkan</span>
+                        </button>
+                      </div>
+
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          placeholder="Cari tiket / agent / transaksi..."
+                          value={spvBadRatingSearch}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setSpvBadRatingSearch(val);
+                            fetchSpvBadRatingTickets(spvBadRatingChannelFilter, val);
+                          }}
+                          className="pl-8 pr-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs focus:ring-1 focus:ring-amber-500 focus:outline-hidden w-full sm:w-64"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Bad Rating Table */}
+                    <div className="bg-white rounded-xl border border-slate-200 max-h-80 overflow-y-auto overflow-x-auto shadow-2xs">
+                      <table className="w-full text-[11px] text-left border-collapse">
+                        <thead className="bg-slate-100 text-slate-800 sticky top-0 z-20 font-bold border-b border-slate-300">
+                          <tr>
+                            <th className="py-2.5 px-3 text-center whitespace-nowrap w-10">No</th>
+                            <th className="py-2.5 px-3 whitespace-nowrap min-w-[130px]">ID Tiket / Ref</th>
+                            <th className="py-2.5 px-3 whitespace-nowrap min-w-[140px]">No Transaksi / IDPEL</th>
+                            <th className="py-2.5 px-3 whitespace-nowrap min-w-[110px]">Kanal</th>
+                            <th className="py-2.5 px-3 whitespace-nowrap min-w-[150px]">Nama CSO (Agent)</th>
+                            <th className="py-2.5 px-3 text-center whitespace-nowrap min-w-[90px]">CSAT Rating</th>
+                            <th className="py-2.5 px-3 whitespace-nowrap min-w-[200px]">Alasan Bad Rating</th>
+                            <th className="py-2.5 px-3 text-center whitespace-nowrap min-w-[130px]">Status Sampling QA</th>
+                            <th className="py-2.5 px-3 whitespace-nowrap min-w-[140px]">Evaluator QA</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 font-medium bg-white">
+                          {spvBadRatingLoading ? (
+                            <tr>
+                              <td colSpan="9" className="py-12 text-center text-slate-400">
+                                <RefreshCw className="w-5 h-5 animate-spin mx-auto mb-1.5 text-amber-600" />
+                                <span>Memuat data tiket Bad Rating...</span>
+                              </td>
+                            </tr>
+                          ) : spvBadRatingList.length === 0 ? (
+                            <tr>
+                              <td colSpan="9" className="py-10 text-center text-slate-400">
+                                Belum ada data tiket Bad Rating yang tercatat atau cocok dengan pencarian.
+                              </td>
+                            </tr>
+                          ) : (
+                            spvBadRatingList.map((item, idx) => (
+                              <tr key={item.id || idx} className="hover:bg-amber-50/40 transition">
+                                <td className="py-2 px-3 text-center text-slate-400 whitespace-nowrap">{idx + 1}</td>
+                                <td className="py-2 px-3 font-mono font-bold text-slate-900 whitespace-nowrap">
+                                  <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200">
+                                    #{item.ticket_id || '-'}
+                                  </span>
+                                </td>
+                                <td className="py-2 px-3 font-mono text-slate-700 whitespace-nowrap">
+                                  {item.no_transaksi || item.customer_idpel || '-'}
+                                </td>
+                                <td className="py-2 px-3 whitespace-nowrap">
+                                  <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${item.channel === 'ICHAT'
+                                    ? 'bg-sky-100 text-sky-800 border border-sky-300'
+                                    : 'bg-purple-100 text-purple-800 border border-purple-300'
+                                    }`}>
+                                    {item.channel}
+                                  </span>
+                                </td>
+                                <td className="py-2 px-3 font-bold text-slate-800 whitespace-nowrap">
+                                  {item.agent_name || '-'}
+                                </td>
+                                <td className="py-2 px-3 text-center whitespace-nowrap">
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300">
+                                    ★ {item.csat_rating || '1'}
+                                  </span>
+                                </td>
+                                <td className="py-2 px-3 text-slate-600 min-w-[200px]">
+                                  <div className="truncate max-w-[260px]" title={item.reason || item.notes}>
+                                    {item.reason || item.notes || 'Low CSAT'}
+                                  </div>
+                                </td>
+                                <td className="py-2 px-3 text-center whitespace-nowrap">
+                                  {item.is_matched ? (
+                                    <span className="px-2 py-0.5 rounded-full text-[9.5px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
+                                      Teridentifikasi di QA
+                                    </span>
+                                  ) : (
+                                    <span className="px-2 py-0.5 rounded-full text-[9.5px] font-medium bg-slate-100 text-slate-600 border border-slate-200">
+                                      Dieleminasi (Belum Sampling)
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="py-2 px-3 text-slate-700 whitespace-nowrap">
+                                  {item.qa_evaluator || '-'}
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  {/* Modal Footer */}
+                  <div className="p-4 sm:p-5 border-t border-slate-100 flex items-center justify-between shrink-0 bg-white">
+                    <span className="text-xs text-slate-500">
+                      Total <strong>{spvBadRatingList.length}</strong> tiket ditampilkan
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSpvBadRatingModalOpen(false)}
+                      className="btn-primary px-5 py-2 rounded-xl text-xs font-bold cursor-pointer"
+                    >
+                      Tutup
+                    </button>
+                  </div>
+                </div>
+              </div>,
+              document.body
+            )}
+
+            {/* 2. Modal Selesaikan Penilaian (Complete Modal) */}
+            {actionModal?.type === 'complete' && createPortal(
+              <div className="fixed inset-0 top-0 left-0 right-0 bottom-0 w-screen h-screen min-h-[100dvh] z-[99999] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/75 backdrop-blur-xs animate-in fade-in duration-150">
+                <div className="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full shadow-2xl border border-slate-200 flex flex-col overflow-hidden max-h-[92dvh] sm:max-h-[90vh]">
+                  <div className="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between shrink-0 bg-white">
+                    <div>
+                      <span className="text-[10px] font-bold text-emerald-700 uppercase tracking-wider">Input Observasi Mutu</span>
+                      <h3 className="font-black text-slate-900 text-sm">
+                        Penilaian Tiket #{actionModal.ticket.ticket_id}
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActionModal(null)}
+                      className="p-1 rounded-lg text-slate-400 hover:text-slate-600 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <form onSubmit={handleCompleteSubmit} className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3.5">
+                    <div className="p-3 bg-slate-50 rounded-2xl border border-slate-200 text-xs space-y-1">
+                      <div className="flex justify-between">
+                        <span className="text-slate-500">CSO:</span>
+                        <strong className="text-slate-900">{actionModal.ticket.agent_name} (NIK: {actionModal.ticket.agent_nik})</strong>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-500">Saluran:</span>
+                        <strong className="text-slate-900">{actionModal.ticket.channel}</strong>
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-xs font-bold text-slate-800">
+                          Skor CA (Customer Assurance):
+                        </label>
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="number"
+                            min="0"
+                            max="100"
+                            step="0.5"
+                            value={completeForm.score_ca}
+                            onChange={(e) => setCompleteForm({ ...completeForm, score_ca: parseFloat(e.target.value) || 0 })}
+                            className="w-16 p-1 text-right font-black text-xs text-blue-700 border border-slate-300 rounded-lg focus:ring-1 focus:ring-blue-600"
+                          />
+                          <span className="text-xs font-bold text-slate-600">%</span>
+                        </div>
+                      </div>
+                      <input
+                        type="range"
+                        min="0"
+                        max="100"
+                        step="0.5"
+                        value={completeForm.score_ca}
+                        onChange={(e) => setCompleteForm({ ...completeForm, score_ca: parseFloat(e.target.value) || 0 })}
+                        className="w-full accent-emerald-600 cursor-pointer"
+                      />
+                      <div className="flex justify-between text-[10px] text-slate-500 font-semibold mt-0.5">
+                        <span>0%</span>
+                        <span className="text-emerald-700 font-bold">Target Mutu: 85.0%</span>
+                        <span>100%</span>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-800 mb-1">
+                        First Contact Resolution (FCR) - Target: 100%
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setCompleteForm({ ...completeForm, fcr: 'YA' })}
+                          className={`py-2 px-3 rounded-xl border text-xs font-extrabold flex items-center justify-center gap-1.5 transition cursor-pointer ${completeForm.fcr === 'YA'
+                            ? 'bg-emerald-50 border-emerald-500 text-emerald-900 ring-2 ring-emerald-500/20'
+                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                            }`}
+                        >
+                          <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          <span>YA (Tuntas)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCompleteForm({ ...completeForm, fcr: 'TIDAK' })}
+                          className={`py-2 px-3 rounded-xl border text-xs font-extrabold flex items-center justify-center gap-1.5 transition cursor-pointer ${completeForm.fcr === 'TIDAK'
+                            ? 'bg-rose-50 border-rose-500 text-rose-900 ring-2 ring-rose-500/20'
+                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                            }`}
+                        >
+                          <XCircle className="w-3.5 h-3.5 text-rose-600" />
+                          <span>TIDAK (Follow Up)</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-800 mb-1">
+                        Catatan Evaluasi / Feedback Mutu (Opsional)
+                      </label>
+                      <textarea
+                        rows="2"
+                        placeholder="Keterangan interaksi atau area perbaikan..."
+                        value={completeForm.notes}
+                        onChange={(e) => setCompleteForm({ ...completeForm, notes: e.target.value })}
+                        className="w-full p-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                      ></textarea>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                      <button
+                        type="button"
+                        onClick={() => setActionModal(null)}
+                        className="px-3 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={submittingAction}
+                        className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black shadow-md flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        {submittingAction ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                        <span>Simpan Penilaian</span>
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              </div>,
+              document.body
+            )}
+
+            {/* 3. Modal Skip Tiket */}
+            {actionModal?.type === 'skip' && createPortal(
+              <div className="fixed inset-0 top-0 left-0 right-0 bottom-0 w-screen h-screen min-h-[100dvh] z-[99999] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/75 backdrop-blur-xs animate-in fade-in duration-150">
+                <div className="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full shadow-2xl border border-slate-200 flex flex-col overflow-hidden max-h-[92dvh] sm:max-h-[90vh]">
+                  <div className="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between shrink-0 bg-white">
+                    <div>
+                      <span className="text-[10px] font-bold text-amber-700 uppercase tracking-wider">Skip Workflow</span>
+                      <h3 className="font-extrabold text-slate-900 text-sm">
+                        Lewati Tiket #{actionModal.ticket.ticket_id}
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActionModal(null)}
+                      className="p-1 rounded-lg text-slate-400 hover:text-slate-600 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <form onSubmit={handleSkipSubmit} className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3.5">
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      Pilih alasan kenapa tiket ini tidak dapat dievaluasi secara valid:
+                    </p>
+
+                    <div className="space-y-2">
+                      {[
+                        'Recording Kosong / Silent Call',
+                        'Salah Routing Saluran Mutu / Non-Evaluable',
+                        'Duplikasi Tiket / Repeated Sampling',
+                        'Durasi Call < 10 Detik / Abandoned',
+                        'Lainnya'
+                      ].map((reason) => (
+                        <label
+                          key={reason}
+                          className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-xs font-semibold cursor-pointer transition ${skipReason === reason
+                            ? 'bg-amber-50 border-amber-400 text-slate-900 ring-1 ring-amber-400'
+                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                            }`}
+                        >
+                          <input
+                            type="radio"
+                            name="skip_reason"
+                            value={reason}
+                            checked={skipReason === reason}
+                            onChange={() => setSkipReason(reason)}
+                            className="accent-amber-600"
+                          />
+                          <span>{reason}</span>
+                        </label>
+                      ))}
+                    </div>
+
+                    {skipReason === 'Lainnya' && (
+                      <input
+                        type="text"
+                        placeholder="Tuliskan alasan lainnya..."
+                        value={customSkipReason}
+                        onChange={(e) => setCustomSkipReason(e.target.value)}
+                        className="w-full p-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                      />
+                    )}
+
+                    <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                      <button
+                        type="button"
+                        onClick={() => setActionModal(null)}
+                        className="px-3 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={submittingAction}
+                        className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black shadow-md flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        {submittingAction ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : null}
+                        <span>Konfirmasi Skip</span>
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              </div>,
+              document.body
+            )}
+
+            {/* 4. Modal Reassign Tiket */}
+            {actionModal?.type === 'reassign' && createPortal(
+              <div className="fixed inset-0 top-0 left-0 right-0 bottom-0 w-screen h-screen min-h-[100dvh] z-[99999] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/75 backdrop-blur-xs animate-in fade-in duration-150">
+                <div className="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full shadow-2xl border border-slate-200 flex flex-col overflow-hidden max-h-[92dvh] sm:max-h-[90vh]">
+                  <div className="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between shrink-0 bg-white">
+                    <div>
+                      <span className="text-[10px] font-bold text-purple-700 uppercase tracking-wider">Supervisor Action</span>
+                      <h3 className="font-extrabold text-slate-900 text-sm">
+                        Pindahkan Tiket #{actionModal.ticket.ticket_id}
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActionModal(null)}
+                      className="p-1 rounded-lg text-slate-400 hover:text-slate-600 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <form onSubmit={handleReassignSubmit} className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3.5">
+                    <div className="p-3 bg-purple-50/50 rounded-2xl border border-purple-200 text-xs space-y-1">
+                      <div className="flex justify-between">
+                        <span className="text-slate-500">Evaluator Saat Ini:</span>
+                        <strong className="text-purple-900">{actionModal.ticket.evaluator_name}</strong>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-800 mb-1">
+                        Pindahkan ke Evaluator Tujuan:
+                      </label>
+                      <select
+                        value={reassignForm.to_evaluator}
+                        onChange={(e) => setReassignForm({ ...reassignForm, to_evaluator: e.target.value })}
+                        className="w-full p-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:ring-2 focus:ring-purple-500 focus:outline-none"
+                        required
+                      >
+                        <option value="">-- Pilih QA Evaluator --</option>
+                        {qaEvaluatorOptions.filter(o => o.value !== 'all' && o.value !== actionModal.ticket.evaluator_name).map(o => (
+                          <option key={o.value} value={o.value}>{o.label}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-800 mb-1">
+                        Alasan Pemindahan / Catatan Supervisor:
+                      </label>
+                      <textarea
+                        rows="2"
+                        placeholder="Kelebihan beban kerja, perataan kuota, cuti..."
+                        value={reassignForm.reason}
+                        onChange={(e) => setReassignForm({ ...reassignForm, reason: e.target.value })}
+                        className="w-full p-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:ring-2 focus:ring-purple-500 focus:outline-none"
+                        required
+                      ></textarea>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                      <button
+                        type="button"
+                        onClick={() => setActionModal(null)}
+                        className="px-3 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={submittingAction}
+                        className="px-4 py-2 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-black shadow-md flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        {submittingAction ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <ArrowRightLeft className="w-3.5 h-3.5" />}
+                        <span>Pindahkan Tiket</span>
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              </div>,
+              document.body
+            )}
+
+            {/* 5. Modal Penarikan & Rollback Data (Recall & Rollback Modal - Supervisor Only) */}
+            {recallModalOpen && isSupervisor && createPortal(
+              <div className="fixed inset-0 top-0 left-0 right-0 bottom-0 w-screen h-screen min-h-[100dvh] z-[99999] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/75 backdrop-blur-xs animate-in fade-in duration-150">
+                <div className="bg-white rounded-t-3xl sm:rounded-3xl max-w-2xl w-full shadow-2xl border border-slate-200 flex flex-col overflow-hidden max-h-[92dvh] sm:max-h-[90vh]">
+                  {/* Modal Header */}
+                  <div className="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between shrink-0 bg-white">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-8 h-8 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center border border-rose-200 shrink-0">
+                        <RotateCcw className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h3 className="font-extrabold text-slate-900 text-sm sm:text-base">
+                          Tarik Antrean & Rollback Data
+                        </h3>
+                        <p className="text-[11px] text-slate-500">
+                          Kelola penarikan tiket dari antrean QA Evaluator atau rollback berkas impor Excel
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setRecallModalOpen(false)}
+                      className="p-1 rounded-lg text-slate-400 hover:text-slate-600 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Modal Sub-Tabs */}
+                  <div className="flex border-b border-slate-200 bg-slate-50 px-4 sm:px-5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setRecallActiveTab('recall_queue')}
+                      className={`py-2.5 px-3 text-xs font-bold border-b-2 flex items-center gap-1.5 transition cursor-pointer ${recallActiveTab === 'recall_queue'
+                        ? 'border-rose-600 text-rose-700 bg-white'
+                        : 'border-transparent text-slate-500 hover:text-slate-800'
+                        }`}
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Tarik Antrean Sampling</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRecallActiveTab('import_batches');
+                        fetchImportBatches();
+                      }}
+                      className={`py-2.5 px-3 text-xs font-bold border-b-2 flex items-center gap-1.5 transition cursor-pointer ${recallActiveTab === 'import_batches'
+                        ? 'border-rose-600 text-rose-700 bg-white'
+                        : 'border-transparent text-slate-500 hover:text-slate-800'
+                        }`}
+                    >
+                      <History className="w-3.5 h-3.5" />
+                      <span>Riwayat Berkas & Rollback Batch</span>
+                      {importBatchesList.length > 0 && (
+                        <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-rose-100 text-rose-800 font-mono">
+                          {importBatchesList.length}
+                        </span>
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Modal Body */}
+                  <div className="flex-1 overflow-y-auto p-4 sm:p-5">
+                    {recallActiveTab === 'recall_queue' ? (
+                      <form onSubmit={handleRecallQueueSubmit} className="space-y-4">
+                        <div>
+                          <label className="block text-xs font-bold text-slate-800 mb-2">
+                            Pilih Mode Penarikan Data (Periode {selectedMonth}):
+                          </label>
+
+                          <div className="space-y-2.5">
+                            {/* Option 1: Assigned Only */}
+                            <label
+                              className={`block p-3 rounded-2xl border transition cursor-pointer ${recallMode === 'assigned_only'
+                                ? 'bg-blue-50/70 border-blue-500 ring-2 ring-blue-500/20'
+                                : 'bg-white border-slate-200 hover:bg-slate-50'
+                                }`}
+                            >
+                              <div className="flex items-start gap-2.5">
+                                <input
+                                  type="radio"
+                                  name="recall_mode"
+                                  value="assigned_only"
+                                  checked={recallMode === 'assigned_only'}
+                                  onChange={() => setRecallMode('assigned_only')}
+                                  className="mt-0.5 accent-blue-600"
+                                />
+                                <div className="space-y-1">
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <strong className="text-xs font-bold text-slate-900">
+                                      Tarik Tiket Belum Dinilai Saja (ASSIGNED / IN PROGRESS)
+                                    </strong>
+                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                                      Rekomendasi
+                                    </span>
+                                  </div>
+                                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                                    Menarik kembali tiket yang belum selesai dinilai dari antrean QA Evaluator. Tiket yang sudah selesai dinilai (COMPLETED) <strong>tetap aman dan tersimpan</strong>.
+                                  </p>
+                                </div>
+                              </div>
+                            </label>
+
+                            {/* Option 2: All Sampling */}
+                            <label
+                              className={`block p-3 rounded-2xl border transition cursor-pointer ${recallMode === 'all_sampling'
+                                ? 'bg-amber-50/70 border-amber-500 ring-2 ring-amber-500/20'
+                                : 'bg-white border-slate-200 hover:bg-slate-50'
+                                }`}
+                            >
+                              <div className="flex items-start gap-2.5">
+                                <input
+                                  type="radio"
+                                  name="recall_mode"
+                                  value="all_sampling"
+                                  checked={recallMode === 'all_sampling'}
+                                  onChange={() => setRecallMode('all_sampling')}
+                                  className="mt-0.5 accent-amber-600"
+                                />
+                                <div className="space-y-1">
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <strong className="text-xs font-bold text-slate-900">
+                                      Kosongkan Antrean Belum Dinilai Periode Ini
+                                    </strong>
+                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800">
+                                      Reset Antrean Aktif
+                                    </span>
+                                  </div>
+                                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                                    Menarik seluruh tiket yang belum selesai dinilai untuk bulan {selectedMonth}. Seluruh tiket yang sudah dinilai QA (COMPLETED) <strong>tetap aman dan tersimpan</strong>.
+                                  </p>
+                                </div>
+                              </div>
+                            </label>
+
+                            {/* Option 3: Wipe Raw + Sampling */}
+                            <label
+                              className={`block p-3 rounded-2xl border transition cursor-pointer ${recallMode === 'wipe_imported_data'
+                                ? 'bg-rose-50/70 border-rose-500 ring-2 ring-rose-500/20'
+                                : 'bg-white border-slate-200 hover:bg-slate-50'
+                                }`}
+                            >
+                              <div className="flex items-start gap-2.5">
+                                <input
+                                  type="radio"
+                                  name="recall_mode"
+                                  value="wipe_imported_data"
+                                  checked={recallMode === 'wipe_imported_data'}
+                                  onChange={() => setRecallMode('wipe_imported_data')}
+                                  className="mt-0.5 accent-rose-600"
+                                />
+                                <div className="space-y-1">
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <strong className="text-xs font-bold text-slate-900">
+                                      Tarik Antrean & Bersihkan Cadangan Mentah Impor
+                                    </strong>
+                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800">
+                                      Bersihkan Cadangan Mentah
+                                    </span>
+                                  </div>
+                                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                                    Menarik tiket yang belum dinilai dan membersihkan pool cadangan mentah CRM periode {selectedMonth}. Seluruh histori pengerjaan QA (COMPLETED) dan skor evaluasi <strong>tidak akan pernah terhapus</strong>.
+                                  </p>
+                                </div>
+                              </div>
+                            </label>
+                          </div>
+                        </div>
+
+                        {/* Additional Scope Filter */}
+                        <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl space-y-3">
+                          <span className="text-[11px] font-bold text-slate-700 block">
+                            Batasi Cakupan Penarikan (Opsional):
+                          </span>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <div>
+                              <label className="block text-[11px] text-slate-500 mb-1">Filter Saluran:</label>
+                              <select
+                                value={recallChannel}
+                                onChange={(e) => setRecallChannel(e.target.value)}
+                                className="w-full p-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:ring-2 focus:ring-rose-500 focus:outline-none"
+                              >
+                                {CANONICAL_CHANNEL_OPTIONS.map((o) => (
+                                  <option key={o.value} value={o.value}>{o.label}</option>
+                                ))}
+                              </select>
+                            </div>
+
+                            <div>
+                              <label className="block text-[11px] text-slate-500 mb-1">Filter QA Evaluator:</label>
+                              <select
+                                value={recallEvaluator}
+                                onChange={(e) => setRecallEvaluator(e.target.value)}
+                                className="w-full p-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:ring-2 focus:ring-rose-500 focus:outline-none"
+                              >
+                                {qaEvaluatorOptions.map((o) => (
+                                  <option key={o.value} value={o.value}>{o.label}</option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                          <button
+                            type="button"
+                            onClick={() => setRecallModalOpen(false)}
+                            className="px-3.5 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                          >
+                            Batal
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={recallingQueue}
+                            className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black shadow-md flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          >
+                            {recallingQueue ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />}
+                            <span>Konfirmasi Tarik Data</span>
+                          </button>
+                        </div>
+                      </form>
+                    ) : (
+                      <div className="space-y-3">
+                        <div className="p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs text-slate-600 leading-relaxed">
+                          Setiap berkas Excel (<em>ListTicketingRetail</em> / <em>QSF</em>) yang disetor oleh Supervisor tercatat di bawah ini. Anda dapat menarik dan menghapus satu berkas tertentu beserta tiket sampling yang dibentuk darinya.
+                        </div>
+
+                        {loadingBatches ? (
+                          <div className="py-12 text-center text-slate-500">
+                            <RefreshCw className="w-5 h-5 text-rose-600 animate-spin mx-auto mb-2" />
+                            <p className="text-xs font-semibold">Memuat riwayat berkas impor...</p>
+                          </div>
+                        ) : importBatchesList.length === 0 ? (
+                          <div className="py-12 text-center text-slate-400">
+                            <FileSpreadsheet className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+                            <p className="text-xs font-bold text-slate-700">Belum ada riwayat berkas impor</p>
+                            <p className="text-[11px] text-slate-400">Berkas yang disetor oleh Supervisor akan muncul di sini.</p>
+                          </div>
+                        ) : (
+                          <div className="space-y-2.5">
+                            {importBatchesList.map((batch) => (
+                              <div
+                                key={batch.id}
+                                className="p-3.5 bg-white border border-slate-200 rounded-2xl shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:border-slate-300 transition"
+                              >
+                                <div className="space-y-1 min-w-0 flex-1">
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
+                                    <strong className="text-xs font-bold text-slate-900 truncate">
+                                      {batch.file_name}
+                                    </strong>
+                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                                      {batch.channel || 'Inbound'}
+                                    </span>
+                                  </div>
+
+                                  <div className="flex items-center gap-3 text-[11px] text-slate-500 flex-wrap">
+                                    <span>Waktu: <strong>{batch.created_at}</strong></span>
+                                    <span>•</span>
+                                    <span>Uploader: <strong>{batch.uploader_name}</strong></span>
+                                    <span>•</span>
+                                    <span>Total Baris: <strong>{batch.total_rows}</strong></span>
+                                    <span>•</span>
+                                    <span className="text-emerald-700 font-semibold">Asesmen: {batch.assessment_count}</span>
+                                  </div>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  onClick={() => handleRollbackBatch(batch)}
+                                  disabled={rollingBackBatchId === batch.id}
+                                  className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs border border-rose-200 flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0 disabled:opacity-50"
+                                  title="Tarik & Rollback Berkas Ini"
+                                >
+                                  {rollingBackBatchId === batch.id ? (
+                                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-rose-600" />
+                                  ) : (
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>Tarik Berkas Ini</span>
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        <div className="flex justify-end pt-3 border-t border-slate-100">
+                          <button
+                            type="button"
+                            onClick={() => setRecallModalOpen(false)}
+                            className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                          >
+                            Tutup
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>,
+              document.body
+            )}
+
+            {/* 5. MODAL TAMBAH TIKET SPV (RULE 1 & RULE 3: BATAS WAKTU 1 HARI) */}
+            {showExtraQuotaModal && isSupervisor && createPortal(
+              <div className="fixed inset-0 top-0 left-0 right-0 bottom-0 w-screen h-screen min-h-[100dvh] z-[99999] flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs animate-in fade-in duration-150">
+                <div className="bg-white rounded-3xl max-w-xl w-full shadow-2xl border border-slate-200 flex flex-col overflow-hidden max-h-[92vh]">
+                  {/* Header */}
+                  <div className="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between shrink-0 bg-white">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-900 flex items-center justify-center flex-shrink-0">
+                        <Sparkles className="w-5 h-5 text-amber-600" />
+                      </div>
+                      <div>
+                        <h3 className="font-black text-slate-900 text-sm">
+                          Akses Tambah Tiket Supervisor
+                        </h3>
+                        <p className="text-[11px] text-slate-500">
+                          Batas Waktu: <strong>1 Hari (24 Jam)</strong> • Periode: <strong className="font-mono">{selectedMonth}</strong>
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowExtraQuotaModal(false)}
+                      className="p-1 rounded-lg text-slate-400 hover:text-slate-600 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Sub-tab Switcher */}
+                  <div className="flex items-center gap-1 border-b border-slate-200 bg-slate-50 px-4 pt-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setExtraQuotaActiveTab('requests')}
+                      className={`px-3 py-2 text-xs font-bold border-b-2 transition flex items-center gap-1.5 cursor-pointer ${extraQuotaActiveTab === 'requests'
+                        ? 'border-amber-500 text-amber-900 bg-white rounded-t-lg'
+                        : 'border-transparent text-slate-500 hover:text-slate-800'
+                        }`}
+                    >
+                      <Inbox className="w-3.5 h-3.5" />
+                      <span>Permintaan QA</span>
+                      <span className="px-1.5 py-0.2 rounded text-[10px] bg-amber-100 text-amber-900 font-mono font-bold">
+                        {pendingQuotaRequests.filter(r => r.status === 'PENDING').length}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExtraQuotaActiveTab('manual');
+                        fetchDeficitAnalysis(extraQuotaTargetQa || undefined);
+                      }}
+                      className={`px-3 py-2 text-xs font-bold border-b-2 transition flex items-center gap-1.5 cursor-pointer ${extraQuotaActiveTab === 'manual'
+                        ? 'border-amber-500 text-amber-900 bg-white rounded-t-lg'
+                        : 'border-transparent text-slate-500 hover:text-slate-800'
+                        }`}
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Beri Kuota Manual</span>
+                    </button>
+                  </div>
+
+                  {/* Content Area */}
+                  <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+                    {/* Alert 1-Day Validity Notice */}
+                    <div className="p-3 bg-amber-50 border border-amber-200 rounded-2xl space-y-1">
+                      <div className="text-[11px] font-bold text-amber-950 flex items-center gap-1.5">
+                        <Clock className="w-3.5 h-3.5 text-amber-600 flex-shrink-0" />
+                        <span>Ketentuan Masa Berlaku:</span>
+                      </div>
+                      <p className="text-[10px] text-amber-900 leading-relaxed">
+                        Tiket tambahan yang diberikan memiliki masa aktif <strong>1 hari (24 Jam)</strong>. Jika tidak selesai dinilai dalam 24 jam, tiket tambahan yang berlebih akan kedaluwarsa.
+                      </p>
+                    </div>
+
+                    {/* Live Raw Pool Status in Extra Quota Modal */}
+                    <div className="p-3 bg-slate-50 border border-slate-200 rounded-2xl flex items-center justify-between text-xs">
+                      <div className="flex items-center gap-2">
+                        <Database className="w-4 h-4 text-blue-700" />
+                        <span className="text-slate-700 font-medium">Sisa Tiket Mentah Cadangan (Pool):</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-black text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-md border border-emerald-200 text-xs">
+                          {(deficitAnalysis?.total_pool_available ?? bucketData?.stats?.raw_buffer_remaining ?? 0).toLocaleString('id-ID')} Tiket
+                        </span>
+                        <span className="text-[10px] text-slate-400">
+                          (Total: {(bucketData?.stats?.raw_total_imported || 0).toLocaleString('id-ID')})
+                        </span>
+                      </div>
+                    </div>
+
+                    {extraQuotaActiveTab === 'requests' ? (
+                      <div className="space-y-3">
+                        {loadingQuotaRequests ? (
+                          <div className="py-10 text-center text-slate-500 space-y-2">
+                            <RefreshCw className="w-5 h-5 text-amber-600 animate-spin mx-auto" />
+                            <p className="text-xs">Memuat daftar permintaan kuota...</p>
+                          </div>
+                        ) : pendingQuotaRequests.length === 0 ? (
+                          <div className="py-10 text-center text-slate-400 space-y-1">
+                            <Inbox className="w-8 h-8 text-slate-300 mx-auto" />
+                            <p className="text-xs font-bold text-slate-700">Tidak ada permintaan tambahan kuota</p>
+                            <p className="text-[11px] text-slate-400">
+                              Evaluator QA dapat mengajukan penambahan tiket dari lembar kerja sampling.
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="space-y-2.5">
+                            {pendingQuotaRequests.map((req) => (
+                              <div
+                                key={req.id}
+                                className="p-3.5 bg-white border border-slate-200 rounded-2xl shadow-2xs space-y-2"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-bold text-slate-900 text-xs">{req.evaluator_name}</span>
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-900 font-mono">
+                                      +{req.requested_count} Tiket
+                                    </span>
+                                  </div>
+                                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${req.status === 'APPROVED'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : req.status === 'REJECTED'
+                                      ? 'bg-rose-100 text-rose-800'
+                                      : 'bg-amber-100 text-amber-800 animate-pulse'
+                                    }`}>
+                                    {req.status}
+                                  </span>
+                                </div>
+
+                                <p className="text-xs text-slate-600 bg-slate-50 p-2 rounded-xl">
+                                  "{req.reason}"
+                                </p>
+
+                                <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100 text-[11px] text-slate-400">
+                                  <span>Diajukan: {req.created_at}</span>
+                                  {req.status === 'PENDING' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleApproveQuotaRequest(req)}
+                                      disabled={grantingQuota}
+                                      className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs flex items-center gap-1 cursor-pointer transition active:scale-95 disabled:opacity-50"
+                                    >
+                                      {grantingQuota ? <RefreshCw className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                                      <span>Setujui (+{req.requested_count} Tiket)</span>
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <form onSubmit={handleGrantExtraQuotaSubmit} className="space-y-3.5 text-xs">
+                        {/* 1. Select QA Evaluator */}
+                        <div>
+                          <label className="block font-bold text-slate-800 mb-1">
+                            Pilih QA Evaluator Penerima:
+                          </label>
+                          <CustomSelect
+                            value={extraQuotaTargetQa}
+                            onChange={(e) => handleSelectTargetQa(e.target.value)}
+                            options={qaEvaluatorOptions.filter(o => o.value !== 'all')}
+                            className="w-full"
+                            buttonClassName="bg-white border-slate-300 py-2 text-xs font-bold"
+                            placeholder="-- Pilih QA Evaluator --"
+                          />
+                        </div>
+
+                        {/* 2. Live Deficit & Balance Breakdown for Selected QA */}
+                        {(() => {
+                          if (!extraQuotaTargetQa) return null;
+                          const currentQaDeficit = deficitAnalysis?.evaluators?.find(
+                              (e) => e.evaluator_name?.toUpperCase() === extraQuotaTargetQa?.toUpperCase()
+                            ) || deficitAnalysis?.selected_qa_analysis;
+
+                          if (!currentQaDeficit) return null;
+
+                          return (
+                            <div className="p-3 bg-slate-50 border border-slate-200 rounded-2xl space-y-2.5">
+                              <div className="flex items-center justify-between flex-wrap gap-2">
+                                <div className="flex items-center gap-2">
+                                  <span className="font-black text-slate-900 text-xs">
+                                    {currentQaDeficit.evaluator_name}
+                                  </span>
+                                  {currentQaDeficit.is_deficit ? (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-100 text-rose-800 border border-rose-200 flex items-center gap-1 font-mono">
+                                      <AlertCircle className="w-3 h-3 text-rose-600 shrink-0" />
+                                      Defisit {currentQaDeficit.deficit_count} Tiket ({currentQaDeficit.total_today}/{currentQaDeficit.target_today})
+                                    </span>
+                                  ) : (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 flex items-center gap-1">
+                                      <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
+                                      Kuota Seimbang ({currentQaDeficit.total_today}/{currentQaDeficit.target_today})
+                                    </span>
+                                  )}
+                                </div>
+
+                                {currentQaDeficit.is_deficit && currentQaDeficit.recommended_category && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleApplyDeficitMitigation(currentQaDeficit)}
+                                    className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 font-black text-[11px] shadow-2xs transition cursor-pointer flex items-center gap-1 active:scale-95"
+                                    title="Satu klik isi otomatis kategori & kuota rekomendasi"
+                                  >
+                                    <Zap className="w-3.5 h-3.5 text-slate-950 fill-current shrink-0" />
+                                    <span>⚡ Auto-Set: +{currentQaDeficit.recommended_count} {currentQaDeficit.recommended_category}</span>
+                                  </button>
+                                )}
+                              </div>
+
+                              {/* Progress per Category */}
+                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                                {[
+                                  { key: 'INFORMASI', label: 'Informasi', color: 'indigo' },
+                                  { key: 'GANGGUAN', label: 'Gangguan', color: 'rose' },
+                                  { key: 'KELUHAN', label: 'Keluhan', color: 'purple' },
+                                  { key: 'PERMOHONAN', label: 'Permohonan', color: 'emerald' },
+                                ].map(cat => {
+                                  const curr = currentQaDeficit.current_categories?.[cat.key] || 0;
+                                  const tgt = currentQaDeficit.target_categories?.[cat.key] || 0;
+                                  const isShort = curr < tgt;
+                                  const poolCount = deficitAnalysis?.pool_availability?.[cat.key] ?? 0;
+                                  return (
+                                    <div
+                                      key={cat.key}
+                                      className={`p-2 rounded-xl border text-[11px] transition ${isShort
+                                        ? 'bg-amber-50/80 border-amber-300 ring-1 ring-amber-300/40'
+                                        : 'bg-white border-slate-200'
+                                        }`}
+                                    >
+                                      <div className="flex items-center justify-between font-bold">
+                                        <span className="text-slate-700">{cat.label}</span>
+                                        <span className={`font-mono text-xs ${isShort ? 'text-amber-900 font-black' : 'text-slate-800'}`}>
+                                          {curr} / {tgt}
+                                        </span>
+                                      </div>
+                                      <div className="flex items-center justify-between text-[10px] mt-1 pt-1 border-t border-slate-100 text-slate-500">
+                                        <span>Pool:</span>
+                                        <span className={`font-mono font-semibold ${poolCount === 0 ? 'text-rose-600 font-bold' : 'text-emerald-700'}`}>
+                                          {poolCount.toLocaleString('id-ID')}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+
+                              {currentQaDeficit.explanation && (
+                                <div className="text-[10px] text-slate-600 bg-white p-2 rounded-xl border border-slate-200 leading-relaxed">
+                                  💡 <strong>Analisis Sistem:</strong> {currentQaDeficit.explanation}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
+
+                        {/* 4. Target Kategori Tiket (Mitigasi Presisi Tiket Dummy & Defisit) */}
+                        <div>
+                          <div className="flex items-center justify-between mb-1.5">
+                            <label className="block font-bold text-slate-800">
+                              Target Kategori Tiket (Bisa Ceklis Multi-Kategori):
+                            </label>
+                            <span className="text-[10px] text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200 font-bold flex items-center gap-1">
+                              <Check className="w-3 h-3 text-blue-600" />
+                              <span>Multi-Kategori Aktif</span>
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 mb-1.5">
+                            {[
+                              { id: 'all', label: '🌐 Semua Kategori', desc: 'Otomatis berimbang', activeBg: 'bg-slate-100 text-slate-900 border-slate-700' },
+                              { id: 'INFORMASI', label: '🟣 Informasi', desc: 'Produk, tagihan, info', activeBg: 'bg-indigo-50 text-indigo-950 border-indigo-600' },
+                              { id: 'GANGGUAN', label: '🔴 Gangguan', desc: 'LOS, teknis, lambat', activeBg: 'bg-rose-50 text-rose-950 border-rose-600' },
+                              { id: 'KELUHAN', label: '🟣 Keluhan', desc: 'Komplain, SLA lambat', activeBg: 'bg-purple-50 text-purple-950 border-purple-600' },
+                              { id: 'PERMOHONAN', label: '🟢 Permohonan', desc: 'Pasang baru, mutasi', activeBg: 'bg-emerald-50 text-emerald-950 border-emerald-600' },
+                            ].map((cat) => {
+                              const currentQa = extraQuotaTargetQa ? (
+                                deficitAnalysis?.evaluators?.find(
+                                  (e) => e.evaluator_name?.toUpperCase() === extraQuotaTargetQa?.toUpperCase()
+                                ) || deficitAnalysis?.selected_qa_analysis
+                              ) : null;
+                              const curr = currentQa?.current_categories?.[cat.id];
+                              const tgt = currentQa?.target_categories?.[cat.id];
+                              const isDeficitCat = curr !== undefined && tgt !== undefined && curr < tgt;
+                              const isRecommended = currentQa?.recommended_category === cat.id;
+                              const isSelected = extraQuotaCategories.includes(cat.id);
+                              const poolCount = cat.id === 'all'
+                                ? (deficitAnalysis?.total_pool_available ?? deficitAnalysis?.pool_availability?.TOTAL ?? bucketData?.stats?.raw_buffer_remaining ?? 0)
+                                : (deficitAnalysis?.pool_availability?.[cat.id] ?? deficitAnalysis?.pool_availability?.[cat.id?.toUpperCase()] ?? 0);
+
+                              return (
+                                <button
+                                  key={cat.id}
+                                  type="button"
+                                  onClick={() => handleToggleCategory(cat.id)}
+                                  className={`p-2 rounded-xl text-left border transition cursor-pointer flex flex-col justify-between relative ${isSelected
+                                    ? `${cat.activeBg} ring-2 ring-blue-500/40 shadow-xs font-black`
+                                    : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-700'
+                                    }`}
+                                >
+                                  {isRecommended && (
+                                    <span className="absolute -top-1.5 -right-1.5 px-1.5 py-0.2 bg-amber-500 text-slate-950 font-black text-[9px] rounded-full shadow-2xs">
+                                      ⚡ Rekomendasi
+                                    </span>
+                                  )}
+                                  <div>
+                                    <div className="flex items-center justify-between gap-1 mb-0.5">
+                                      <div className="flex items-center gap-1.5 min-w-0">
+                                        <div className={`w-4 h-4 rounded border flex items-center justify-center transition shrink-0 ${
+                                          isSelected
+                                            ? 'bg-blue-600 border-blue-600 text-white shadow-2xs'
+                                            : 'border-slate-300 bg-white hover:border-slate-400'
+                                        }`}>
+                                          {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                                        </div>
+                                        <span className="font-bold text-xs leading-tight truncate">{cat.label}</span>
+                                      </div>
+                                      {curr !== undefined && tgt !== undefined && (
+                                        <span className={`font-mono text-[10px] px-1 py-0.2 rounded font-bold shrink-0 ${isDeficitCat ? 'bg-amber-100 text-amber-900 border border-amber-300' : 'bg-slate-100 text-slate-600'
+                                          }`}>
+                                          {curr}/{tgt}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <span className="text-[10px] text-slate-500 block truncate pl-5 mt-0.5">{cat.desc}</span>
+                                  </div>
+
+                                  <div className="mt-1 pt-1 border-t border-slate-100 flex items-center justify-between text-[9px] pl-5">
+                                    <span className="text-slate-400">Stok Pool:</span>
+                                    <span className={`font-mono font-bold ${loadingDeficitAnalysis ? 'text-slate-400 animate-pulse text-[10px]' : poolCount === 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                                      {loadingDeficitAnalysis ? 'Memuat...' : poolCount === 0 ? '0 (Habis)' : poolCount.toLocaleString('id-ID')}
+                                    </span>
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          <p className="text-[10px] text-slate-500 leading-relaxed">
+                            {!extraQuotaCategories.includes('all') ? (
+                              <span className="text-blue-700 font-medium">
+                                ✓ Tiket yang dialokasikan dipastikan <strong>hanya berkategori: {extraQuotaCategories.join(', ')}</strong> dari pool cadangan ({extraQuotaCategories.length > 1 ? `dialokasikan seimbang per kategori: ±${Math.floor((parseInt(extraQuotaCount, 10) || 1) / extraQuotaCategories.length)} tiket/kategori` : 'dialokasikan 100% presisi'}, otomatis memfilter dan mengecualikan tiket dummy).
+                              </span>
+                            ) : (
+                              <span>✓ Tiket akan dialokasikan secara berimbang dari seluruh kategori transaksi mentah cadangan.</span>
+                            )}
+                          </p>
+                        </div>
+
+                        <div>
+                          <label className="block font-bold text-slate-800 mb-1">
+                            Jumlah Tambahan Tiket:
+                          </label>
+                          <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 mb-2">
+                            {[1, 2, 5, 10, 15, 20].map((num) => (
+                              <button
+                                key={num}
+                                type="button"
+                                onClick={() => setExtraQuotaCount(num)}
+                                className={`py-1.5 rounded-lg font-mono font-bold text-xs border transition cursor-pointer ${extraQuotaCount === num
+                                  ? 'bg-[#0F2744] text-white border-[#0F2744]'
+                                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                                  }`}
+                              >
+                                +{num} Tiket
+                              </button>
+                            ))}
+                          </div>
+                          <input
+                            type="number"
+                            min="1"
+                            max="50"
+                            value={extraQuotaCount}
+                            onChange={(e) => setExtraQuotaCount(e.target.value)}
+                            className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-bold"
+                            placeholder="Atau ketik jumlah tiket..."
+                            required
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block font-bold text-slate-800 mb-1">
+                            Alasan Tambahan Kuota:
+                          </label>
+                          <textarea
+                            value={extraQuotaReason}
+                            onChange={(e) => setExtraQuotaReason(e.target.value)}
+                            placeholder="Ketik alasan pemberian kuota sampling ekstra..."
+                            rows={2}
+                            className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs"
+                            required
+                          />
+                        </div>
+
+                        <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200">
+                          <button
+                            type="button"
+                            onClick={() => setShowExtraQuotaModal(false)}
+                            className="btn-secondary py-1.5 px-4 text-xs cursor-pointer"
+                          >
+                            Batal
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={grantingQuota || !extraQuotaTargetQa || extraQuotaCount <= 0}
+                            className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs transition cursor-pointer active:scale-95 shadow-2xs flex items-center gap-1.5 border border-amber-600 disabled:opacity-50"
+                          >
+                            {grantingQuota ? (
+                              <>
+                                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                                <span>Memproses...</span>
+                              </>
+                            ) : (
+                              <>
+                                <Sparkles className="w-3.5 h-3.5" />
+                                <span>
+                                  {!extraQuotaCategories.includes('all')
+                                    ? `Beri +${extraQuotaCount} Tiket (${extraQuotaCategories.join(' & ')}) (Valid 24 Jam)`
+                                    : `Beri +${extraQuotaCount} Tiket (Valid 24 Jam)`}
+                                </span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                </div>
+              </div>,
+              document.body
+            )}
+            {/* 6. MODAL DISTRIBUSI HARIAN & KUSTOMISASI KOMPOSISI PER BULAN */}
+            {showDailyDistModal && isSupervisor && createPortal(
+              <div className="fixed inset-0 top-0 left-0 right-0 bottom-0 w-screen h-screen min-h-[100dvh] z-[99999] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/75 backdrop-blur-xs animate-in fade-in duration-150">
+                <div className="bg-white rounded-t-3xl sm:rounded-3xl max-w-xl w-full shadow-2xl border border-slate-200 flex flex-col overflow-hidden max-h-[92dvh] sm:max-h-[90vh]">
+                  {/* Modal Header */}
+                  <div className="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between shrink-0 bg-white">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center border border-blue-200 shrink-0">
+                        <SlidersHorizontal className="w-5 h-5 text-blue-600" />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <h3 className="font-extrabold text-slate-900 text-sm sm:text-base">
+                            Distribusi Sampling Harian ({dailyTotalPerQa} Tiket / QA)
+                          </h3>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-blue-100 text-blue-800 border border-blue-200">
+                            {compositionTab === 'kategori' ? '4 Kategori' : compositionTab === 'non_achieve' ? 'Non Achieve' : '7 Layanan Baku'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          Kustomisasi komposisi 7 Layanan & 4 Kategori per QA • Periode <strong className="font-mono">{selectedMonth}</strong>
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowDailyDistModal(false)}
+                      disabled={distributingDaily}
+                      className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer disabled:opacity-40"
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
+                  </div>
+
+                  {/* Modal Body */}
+                  <form onSubmit={handleExecuteDailyDistribution} className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+                    {/* Info Card Banner */}
+                    <div className="p-3 bg-blue-50/70 border border-blue-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="flex items-start gap-2 text-xs text-blue-950 font-medium">
+                        <Info className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+                        <div>
+                          <span>
+                            <strong>Skema Default Baru (14/Hari • 145 Under-Team/2-Week):</strong> Digilive (MyIcon) <strong>10/hr</strong> + Inbound <strong>3/hr</strong> (=13 Bucket) + <strong>1/hr DM/Sosmed</strong> (2W Awal Tgl 1–15 Full DM, 2W Akhir Tgl 16–Akhir Full Sosmed).
+                          </span>
+                          <span className="block text-[10.5px] text-blue-800/80 mt-0.5">
+                            Total 161 CSO / 11 HK: <strong>Email</strong> masuk Under-Team (kondisional max 1/hr, wajib min 1x s/d Tgl 15), <strong>BO &amp; OB</strong> di luar Under-Team 145 (kondisional max 1/hr jika diupload).
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleResetCompositionToDefault}
+                        className="px-2.5 py-1 rounded-lg bg-white hover:bg-blue-100/50 text-blue-800 border border-blue-200 text-[11px] font-bold shrink-0 transition cursor-pointer shadow-2xs self-end sm:self-center"
+                        title="Kembalikan ke Standar Default Baru (14 Bucket: 10 Digilive + 3 Inbound + 1 DM/Sosmed + Kondisional Email)"
+                      >
+                        Reset Standar (14)
+                      </button>
+                    </div>
+
+                    {/* Preset Cepat Pilihan SPV */}
+                    <div className="p-3 rounded-2xl bg-slate-50/80 border border-slate-200/80 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold text-slate-700">Preset Cepat:</span>
+                        {compositionSaving ? (
+                          <span className="text-[10px] text-blue-600 font-semibold flex items-center gap-1 animate-pulse">
+                            <RefreshCw className="w-3 h-3 animate-spin" /> Menyimpan...
+                          </span>
+                        ) : (
+                          <span className="text-[10px] text-emerald-600 font-semibold flex items-center gap-1">
+                            <Check className="w-3 h-3" /> Tersimpan Otomatis
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        {[
+                          { total: 14, title: '⭐ 14 Tiket', sub: 'Default (10+3+1 DM/Sos)' },
+                          { total: 13, title: '13 Tiket Base', sub: '10 Digilive + 3 Inbound' },
+                          { total: 15, title: '15 Tiket', sub: 'Target Ekstra' },
+                          { total: 20, title: '20 Tiket', sub: 'Volume Maksimal' },
+                        ].map((preset) => {
+                          const isActive = dailyTotalPerQa === preset.total;
+                          return (
+                            <button
+                              key={preset.total}
+                              type="button"
+                              onClick={() => handleApplyPresetQuota(preset.total)}
+                              className={`px-2.5 py-2 rounded-xl text-left cursor-pointer transition border flex flex-col justify-center ${
+                                isActive
+                                  ? 'bg-blue-600 text-white border-blue-600 shadow-sm ring-2 ring-blue-300/70'
+                                  : 'bg-white hover:bg-slate-100/80 text-slate-700 border-slate-200 hover:border-slate-300'
+                              }`}
+                            >
+                              <span className="text-xs font-extrabold leading-tight">{preset.title}</span>
+                              <span className={`text-[10px] mt-0.5 leading-tight truncate ${isActive ? 'text-blue-100 font-semibold' : 'text-slate-500 font-medium'}`}>
+                                {preset.sub}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Sub-tab: 7 Layanan vs 4 Kategori vs Non Achieve */}
+                    <div className="space-y-2.5 pt-1">
+                      <div className="flex items-center border-b border-slate-200 overflow-x-auto scrollbar-none gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setCompositionTab('layanan')}
+                          className={`pb-2 px-2.5 text-[11.5px] font-bold transition border-b-2 flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${compositionTab === 'layanan'
+                            ? 'border-blue-600 text-blue-700'
+                            : 'border-transparent text-slate-500 hover:text-slate-700'
+                            }`}
+                        >
+                          <Globe className="w-3.5 h-3.5 shrink-0" />
+                          <span>7 Layanan ({dailyServiceTotal} Tiket)</span>
+                          <span className="px-1.5 py-0.5 rounded-full text-[9px] bg-blue-100 text-blue-700 font-mono font-extrabold">Default</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCompositionTab('kategori')}
+                          className={`pb-2 px-2.5 text-[11.5px] font-bold transition border-b-2 flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${compositionTab === 'kategori'
+                            ? 'border-indigo-600 text-indigo-700'
+                            : 'border-transparent text-slate-500 hover:text-slate-700'
+                            }`}
+                        >
+                          <Tag className="w-3.5 h-3.5 shrink-0" />
+                          <span>4 Kategori ({dailyCategoryTotal} Tiket)</span>
+                          {totalSelectedSubCount > 0 && (
+                            <span className="px-1.5 py-0.5 rounded-full text-[9px] bg-indigo-100 text-indigo-700 font-mono font-extrabold">
+                              {totalSelectedSubCount} Sub
+                            </span>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCompositionTab('non_achieve')}
+                          className={`pb-2 px-2.5 text-[11.5px] font-bold transition border-b-2 flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${compositionTab === 'non_achieve'
+                            ? 'border-amber-600 text-amber-800 bg-amber-50/40'
+                            : 'border-transparent text-slate-500 hover:text-slate-700'
+                            }`}
+                        >
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                          <span>Non Achieve</span>
+                          <span className={`px-1.5 py-0.5 rounded-full text-[9px] font-mono font-extrabold ${qaExceptionsInDist.length > 0
+                            ? 'bg-amber-500 text-white'
+                            : 'bg-amber-100 text-amber-800'
+                            }`}>
+                            {qaExceptionsInDist.length > 0 ? `${qaExceptionsInDist.length} Dipilih` : `${(subCategoryReport?.summary?.unachieved_qa_count || 0)} QA`}
+                          </span>
+                        </button>
+                      </div>
+
+                      {compositionTab !== 'non_achieve' && dailyServiceTotal !== dailyCategoryTotal && (
+                        <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2 text-xs">
+                          <div className="flex items-center gap-1.5 text-amber-900 font-medium">
+                            <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                            <span>Total 7 Layanan ({dailyServiceTotal} tiket) berbeda dengan Total 4 Kategori ({dailyCategoryTotal} tiket).</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (compositionTab === 'kategori') {
+                                setDailyServiceComposition(prev => harmonizeServiceComposition(dailyCategoryTotal, prev));
+                                showToast(`7 Layanan disinkronkan ke ${dailyCategoryTotal} tiket.`);
+                              } else {
+                                setDailyComposition(prev => harmonizeCategoryComposition(dailyServiceTotal, prev));
+                                showToast(`4 Kategori disinkronkan ke ${dailyServiceTotal} tiket.`);
+                              }
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-[11px] transition cursor-pointer shadow-2xs shrink-0"
+                          >
+                            {compositionTab === 'kategori' ? `Sinkronkan 7 Layanan (${dailyCategoryTotal} Tiket)` : `Sinkronkan 4 Kategori (${dailyServiceTotal} Tiket)`}
+                          </button>
+                        </div>
+                      )}
+
+                      {compositionTab === 'layanan' ? (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          {/* 1. INBOUND */}
+                          <div className="p-2.5 rounded-2xl border border-sky-200 bg-sky-50/40 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="w-2 h-2 rounded-full bg-sky-500 shrink-0"></span>
+                                <strong className="text-xs font-bold text-slate-900 truncate">1. INBOUND</strong>
+                              </div>
+                              <p className="text-[10px] text-slate-500 truncate">Telepon 123 • 3/hr Nama Beda</p>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleStepService('INBOUND', -1)}
+                                className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
+                              >
+                                -
+                              </button>
+                              <input
+                                type="number"
+                                min="0"
+                                max="50"
+                                value={dailyServiceComposition.INBOUND ?? 3}
+                                onChange={(e) => handleServiceChange('INBOUND', e.target.value)}
+                                className="w-11 h-7 text-center font-mono font-bold text-xs bg-white border border-sky-300 rounded-lg focus:ring-1 focus:ring-sky-500 focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleStepService('INBOUND', 1)}
+                                className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
+                              >
+                                +
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* 2. EMAIL */}
+                          <div className="p-2.5 rounded-2xl border border-violet-200 bg-violet-50/40 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="w-2 h-2 rounded-full bg-violet-500 shrink-0"></span>
+                                <strong className="text-xs font-bold text-slate-900 truncate">2. EMAIL</strong>
+                                <span className="px-1.5 py-0.2 rounded text-[8.5px] font-bold bg-violet-100 text-violet-800 shrink-0">Kondisional 1/hr</span>
+                              </div>
+                              <p className="text-[10px] text-slate-500 truncate">Under-Team • Sebar Hari ≤ Tgl 15</p>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleStepService('EMAIL', -1)}
+                                className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
+                              >
+                                -
+                              </button>
+                              <input
+                                type="number"
+                                min="0"
+                                max="50"
+                                value={dailyServiceComposition.EMAIL ?? 1}
+                                onChange={(e) => handleServiceChange('EMAIL', e.target.value)}
+                                className="w-11 h-7 text-center font-mono font-bold text-xs bg-white border border-violet-300 rounded-lg focus:ring-1 focus:ring-violet-500 focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleStepService('EMAIL', 1)}
+                                className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
+                              >
+                                +
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* 3. DIGI DM */}
+                          <div className="p-2.5 rounded-2xl border border-cyan-200 bg-cyan-50/40 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="w-2 h-2 rounded-full bg-cyan-500 shrink-0"></span>
+                                <strong className="text-xs font-bold text-slate-900 truncate">3. DIGI DM</strong>
+                                <span className="px-1.5 py-0.2 rounded text-[8.5px] font-bold bg-cyan-100 text-cyan-800 shrink-0">2W Awal</span>
+                              </div>
+                              <p className="text-[10px] text-slate-500 truncate">Tgl 1–15 Full DM • 1/hr Nama Beda</p>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleStepService('DIGI DM', -1)}
+                                className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
+                              >
+                                -
+                              </button>
+                              <input
+                                type="number"
+                                min="0"
+                                max="50"
+                                value={dailyServiceComposition['DIGI DM'] ?? 2}
+                                onChange={(e) => handleServiceChange('DIGI DM', e.target.value)}
+                                className="w-11 h-7 text-center font-mono font-bold text-xs bg-white border border-cyan-300 rounded-lg focus:ring-1 focus:ring-cyan-500 focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleStepService('DIGI DM', 1)}
+                                className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
+                              >
+                                +
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* 4. SOSMED */}
+                          <div className="p-2.5 rounded-2xl border border-pink-200 bg-pink-50/40 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="w-2 h-2 rounded-full bg-pink-500 shrink-0"></span>
+                                <strong className="text-xs font-bold text-slate-900 truncate">4. SOSMED</strong>
+                                <span className="px-1.5 py-0.2 rounded text-[8.5px] font-bold bg-pink-100 text-pink-800 shrink-0">2W Akhir</span>
+                              </div>
+                              <p className="text-[10px] text-slate-500 truncate">Tgl 16–Akhir Full Sosmed • 1/hr</p>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleStepService('SOSMED', -1)}
+                                className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
+                              >
+                                -
+                              </button>
+                              <input
+                                type="number"
+                                min="0"
+                                max="50"
+                                value={dailyServiceComposition.SOSMED ?? 2}
+                                onChange={(e) => handleServiceChange('SOSMED', e.target.value)}
+                                className="w-11 h-7 text-center font-mono font-bold text-xs bg-white border border-pink-300 rounded-lg focus:ring-1 focus:ring-pink-500 focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleStepService('SOSMED', 1)}
+                                className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
+                              >
+                                +
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* 5. MYICON */}
+                          <div className="p-2.5 rounded-2xl border border-emerald-200 bg-emerald-50/40 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
+                                <strong className="text-xs font-bold text-slate-900 truncate">5. MYICON</strong>
+                                <span className="px-1.5 py-0.2 rounded text-[8.5px] font-bold bg-emerald-100 text-emerald-800 shrink-0">10/hari</span>
+                              </div>
+                              <p className="text-[10px] text-slate-500 truncate">Digilive iChat • 10 Nama Beda/hr</p>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleStepService('MYICON', -1)}
+                                className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
+                              >
+                                -
+                              </button>
+                              <input
+                                type="number"
+                                min="0"
+                                max="50"
+                                value={dailyServiceComposition.MYICON ?? 2}
+                                onChange={(e) => handleServiceChange('MYICON', e.target.value)}
+                                className="w-11 h-7 text-center font-mono font-bold text-xs bg-white border border-emerald-300 rounded-lg focus:ring-1 focus:ring-emerald-500 focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleStepService('MYICON', 1)}
+                                className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
+                              >
+                                +
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* 6. OUTBOND */}
+                          <div className="p-2.5 rounded-2xl border border-amber-200 bg-amber-50/40 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0"></span>
+                                <strong className="text-xs font-bold text-slate-900 truncate">6. OUTBOND</strong>
+                              </div>
+                              <p className="text-[10px] text-slate-500 truncate">Panggilan Keluar OBC</p>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleStepService('OUTBOND', -1)}
+                                className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
+                              >
+                                -
+                              </button>
+                              <input
+                                type="number"
+                                min="0"
+                                max="50"
+                                value={dailyServiceComposition.OUTBOND ?? 2}
+                                onChange={(e) => handleServiceChange('OUTBOND', e.target.value)}
+                                className="w-11 h-7 text-center font-mono font-bold text-xs bg-white border border-amber-300 rounded-lg focus:ring-1 focus:ring-amber-500 focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleStepService('OUTBOND', 1)}
+                                className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
+                              >
+                                +
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* 7. BACK OFFICE */}
+                          <div className="p-2.5 rounded-2xl border border-indigo-200 bg-indigo-50/40 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="w-2 h-2 rounded-full bg-indigo-500 shrink-0"></span>
+                                <strong className="text-xs font-bold text-slate-900 truncate">7. BACK OFFICE</strong>
+                              </div>
+                              <p className="text-[10px] text-slate-500 truncate">Penanganan Tiket Eskalasi BO</p>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleStepService('BACK OFFICE', -1)}
+                                className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
+                              >
+                                -
+                              </button>
+                              <input
+                                type="number"
+                                min="0"
+                                max="50"
+                                value={dailyServiceComposition['BACK OFFICE'] ?? 2}
+                                onChange={(e) => handleServiceChange('BACK OFFICE', e.target.value)}
+                                className="w-11 h-7 text-center font-mono font-bold text-xs bg-white border border-indigo-300 rounded-lg focus:ring-1 focus:ring-indigo-500 focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleStepService('BACK OFFICE', 1)}
+                                className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
+                              >
+                                +
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Ringkasan Total 7 Layanan (Penyeimbang Grid 4x2) */}
+                          <div className="p-2.5 rounded-2xl border border-dashed border-slate-300 bg-slate-50/80 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className={`w-2 h-2 rounded-full shrink-0 ${dailyServiceTotal === dailyCategoryTotal ? 'bg-emerald-500' : 'bg-amber-500'}`}></span>
+                                <strong className="text-xs font-bold text-slate-800 truncate">Total 7 Layanan</strong>
+                              </div>
+                              <p className="text-[10px] text-slate-500 truncate">
+                                {dailyServiceTotal === dailyCategoryTotal
+                                  ? 'Sinkron dengan 4 Kategori'
+                                  : `Selisih dgn 4 Kategori (${dailyCategoryTotal})`}
+                              </p>
+                            </div>
+                            <span className={`px-2.5 py-1 rounded-xl font-mono font-extrabold text-xs border shrink-0 ${dailyServiceTotal === dailyCategoryTotal
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-amber-50 text-amber-700 border-amber-200'
+                              }`}>
+                              {dailyServiceTotal} Tiket
+                            </span>
+                          </div>
+                        </div>
+                      ) : compositionTab === 'kategori' ? (
+                        <div className="space-y-2.5">
+                          <div className="flex items-center justify-between px-1 text-[10.5px] text-slate-500 flex-wrap gap-1.5">
+                            <span>💡 Klik pada kartu kategori di bawah untuk membuka <strong>pop-up ceklis Sub-Kategori</strong> (terisolasi per kategori).</span>
+                            {totalSelectedSubCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setSelectedSubCategories({ ...EMPTY_SUB_CAT_MAP })}
+                                className="text-rose-600 font-bold hover:underline cursor-pointer shrink-0 ml-2"
+                              >
+                                Reset Semua ({totalSelectedSubCount})
+                              </button>
+                            )}
+                          </div>
+
+                          {/* Kontrol Mode Filter Sub-Kategori & Cakupan Layanan */}
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <div className="p-2 rounded-xl bg-indigo-50/70 border border-indigo-200 flex items-center justify-between gap-2">
+                              <span className="text-[10.5px] font-bold text-indigo-950 shrink-0">Filter Sub-Kat:</span>
+                              <div className="inline-flex rounded-lg bg-white border border-indigo-200 p-0.5 text-[10px] font-bold">
+                                <button
+                                  type="button"
+                                  onClick={() => setStrictSubCategory(true)}
+                                  className={`px-2 py-0.5 rounded-md transition cursor-pointer ${strictSubCategory ? 'bg-indigo-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'}`}
+                                  title="Hanya ambil tiket yang sub-kategorinya dicentang"
+                                >
+                                  Ketat
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setStrictSubCategory(false)}
+                                  className={`px-2 py-0.5 rounded-md transition cursor-pointer ${!strictSubCategory ? 'bg-indigo-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'}`}
+                                  title="Utamakan ceklis dulu, isi sisa jika sub-kat tercentang habis"
+                                >
+                                  Prioritas
+                                </button>
+                              </div>
+                            </div>
+                            <div className="p-2 rounded-xl bg-blue-50/70 border border-blue-200 flex items-center justify-between gap-2">
+                              <span className="text-[10.5px] font-bold text-blue-950 shrink-0">Cakupan Layanan:</span>
+                              <div className="inline-flex rounded-lg bg-white border border-blue-200 p-0.5 text-[10px] font-bold">
+                                <button
+                                  type="button"
+                                  onClick={() => setRespectServiceInCategory(true)}
+                                  className={`px-2 py-0.5 rounded-md transition cursor-pointer ${respectServiceInCategory ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'}`}
+                                  title="Patuhi batas kuota pada tab 7 Layanan (mis. 3 Inbound, 1 Email, 7 Myicon)"
+                                >
+                                  Ikuti 7 Layanan
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setRespectServiceInCategory(false)}
+                                  className={`px-2 py-0.5 rounded-md transition cursor-pointer ${!respectServiceInCategory ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'}`}
+                                  title="Buka semua layanan (Myicon, Inbound, Email, Sosmed, Digi DM, BO) untuk memenuhi kategori & sub-kategori"
+                                >
+                                  Semua Layanan
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            {[
+                              {
+                                key: 'INFORMASI',
+                                label: 'Informasi',
+                                desc: 'Produk, tagihan, info',
+                                dot: 'bg-indigo-500',
+                                box: 'border-indigo-200 bg-indigo-50/30 hover:border-indigo-400 hover:bg-indigo-50/60',
+                                inputBorder: 'border-indigo-300 focus:ring-indigo-500',
+                                badge: 'bg-indigo-100 text-indigo-800',
+                                chip: 'bg-indigo-600/10 text-indigo-800 border-indigo-200',
+                              },
+                              {
+                                key: 'GANGGUAN',
+                                label: 'Gangguan',
+                                desc: 'LOS, lambat, teknis',
+                                dot: 'bg-rose-500',
+                                box: 'border-rose-200 bg-rose-50/30 hover:border-rose-400 hover:bg-rose-50/60',
+                                inputBorder: 'border-rose-300 focus:ring-rose-500',
+                                badge: 'bg-rose-100 text-rose-800',
+                                chip: 'bg-rose-600/10 text-rose-800 border-rose-200',
+                              },
+                              {
+                                key: 'KELUHAN',
+                                label: 'Keluhan',
+                                desc: 'Komplain, SLA lambat',
+                                dot: 'bg-purple-500',
+                                box: 'border-purple-200 bg-purple-50/30 hover:border-purple-400 hover:bg-purple-50/60',
+                                inputBorder: 'border-purple-300 focus:ring-purple-500',
+                                badge: 'bg-purple-100 text-purple-800',
+                                chip: 'bg-purple-600/10 text-purple-800 border-purple-200',
+                              },
+                              {
+                                key: 'PERMOHONAN',
+                                label: 'Permohonan',
+                                desc: 'Pasang baru, mutasi',
+                                dot: 'bg-emerald-500',
+                                box: 'border-emerald-200 bg-emerald-50/30 hover:border-emerald-400 hover:bg-emerald-50/60',
+                                inputBorder: 'border-emerald-300 focus:ring-emerald-500',
+                                badge: 'bg-emerald-100 text-emerald-800',
+                                chip: 'bg-emerald-600/10 text-emerald-800 border-emerald-200',
+                              },
+                            ].map((cat) => {
+                              const checkedList = selectedSubCategories[cat.key] || [];
+                              const checkedInCat = checkedList.length;
+                              return (
+                                <div
+                                  key={cat.key}
+                                  onClick={() => {
+                                    setSubCatChecklistFilter('');
+                                    setSubCategoryPopupCat(cat.key);
+                                  }}
+                                  className={`p-3 rounded-2xl border ${cat.box} flex flex-col justify-between gap-2 cursor-pointer transition shadow-2xs`}
+                                  title={`Klik untuk pilih sub-kategori ${cat.label}`}
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <div className="min-w-0">
+                                      <div className="flex items-center gap-1.5">
+                                        <span className={`w-2.5 h-2.5 rounded-full ${cat.dot} shrink-0`}></span>
+                                        <strong className="text-xs font-bold text-slate-900">{cat.label}</strong>
+                                      </div>
+                                      <p className="text-[10px] text-slate-500 mt-0.5">{cat.desc}</p>
+                                    </div>
+                                    <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleStepComposition(cat.key, -1)}
+                                        className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
+                                      >
+                                        -
+                                      </button>
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        max="50"
+                                        value={dailyComposition[cat.key]}
+                                        onChange={(e) => handleCompositionChange(cat.key, e.target.value)}
+                                        className={`w-12 h-7 text-center font-mono font-bold text-xs bg-white border ${cat.inputBorder} rounded-lg focus:ring-1 focus:outline-none`}
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() => handleStepComposition(cat.key, 1)}
+                                        className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
+                                      >
+                                        +
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  <div className="flex items-center gap-1 flex-wrap pt-1 border-t border-slate-200/60">
+                                    <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-bold ${checkedInCat > 0 ? cat.badge : 'bg-white/80 text-slate-600 border border-slate-200'}`}>
+                                      {checkedInCat > 0 ? `✓ ${checkedInCat} Sub-Kat Dipilih` : 'Pilih Sub-Kategori ▾'}
+                                    </span>
+                                    {(Number(dailyComposition[cat.key]) || 0) === 0 && checkedInCat > 0 && (
+                                      <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-bold">
+                                        Kuota 0 (Diabaikan)
+                                      </span>
+                                    )}
+                                    {checkedList.slice(0, 2).map((subItem) => (
+                                      <span key={subItem} className={`px-1.5 py-0.5 rounded border text-[9px] font-semibold truncate max-w-[95px] ${cat.chip}`} title={subItem}>
+                                        {subItem}
+                                      </span>
+                                    ))}
+                                    {checkedInCat > 2 && (
+                                      <span className="text-[9px] font-bold text-slate-500">+{checkedInCat - 2}</span>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ) : (
+                        /* TAB 3: NON ACHIEVE (Pengecualian Distribusi QA Belum Achieve) */
+                        <div className="p-3.5 bg-amber-50/60 border border-amber-200 rounded-2xl space-y-3">
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <div>
+                              <label className="text-xs font-bold text-amber-950 flex items-center gap-1.5">
+                                <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                                <span>Pengecualian Distribusi QA (Belum Achieve Kategori)</span>
+                              </label>
+                              <span className="text-[10px] text-amber-900 block">
+                                Centang QA yang belum achieve agar sistem memprioritaskan sub-kategori yang masih kurang untuk QA tersebut.
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const list = (subCategoryReport?.qa_matrix || [])
+                                    .filter(m => !m.is_all_achieved)
+                                    .map(m => m.evaluator_name);
+                                  setQaExceptionsInDist(list);
+                                }}
+                                className="px-2 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-bold cursor-pointer"
+                              >
+                                Centang Belum Achieve
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setQaExceptionsInDist([])}
+                                className="px-2 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 text-[10px] font-bold hover:bg-amber-100 cursor-pointer"
+                              >
+                                Reset
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto pr-1">
+                            {((subCategoryReport?.qa_matrix || []).length > 0
+                              ? subCategoryReport.qa_matrix
+                              : (qaRosterData?.evaluators || []).map(ev => ({ evaluator_name: ev.evaluator_name, unachieved_count: 0, unachieved_items: [], is_all_achieved: true }))
+                            ).map((qaItem) => {
+                              const qaName = qaItem.evaluator_name;
+                              const unachievedCount = qaItem.unachieved_count || 0;
+                              const isEx = qaExceptionsInDist.includes(qaName);
+                              const missingLabels = (qaItem.unachieved_items || []).slice(0, 3).map(u => `${u.label} (-${u.gap})`).join(', ');
+                              return (
+                                <label
+                                  key={qaName}
+                                  className={`flex items-start gap-2 p-2.5 rounded-xl border text-[10.5px] cursor-pointer transition ${isEx
+                                    ? 'bg-amber-600 text-white border-amber-700 shadow-2xs'
+                                    : 'bg-white text-slate-800 border-amber-200 hover:bg-amber-50'
+                                    }`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={isEx}
+                                    onChange={() => setQaExceptionsInDist(prev => isEx ? prev.filter(x => x !== qaName) : [...prev, qaName])}
+                                    className="mt-0.5 rounded accent-amber-700 shrink-0"
+                                  />
+                                  <div className="min-w-0 leading-tight flex-1">
+                                    <div className="flex items-center justify-between gap-1">
+                                      <span className="truncate font-bold">{qaName}</span>
+                                      <span className={`text-[9.5px] shrink-0 font-bold px-1.5 py-0.5 rounded ${isEx
+                                        ? 'bg-amber-700 text-amber-50'
+                                        : unachievedCount > 0
+                                          ? 'bg-rose-100 text-rose-700'
+                                          : 'bg-emerald-100 text-emerald-700'
+                                        }`}>
+                                        {unachievedCount > 0 ? `Kurang ${unachievedCount} Sub-Kat` : '✓ Achieve'}
+                                      </span>
+                                    </div>
+                                    {missingLabels && (
+                                      <span className={`text-[9.5px] block mt-1 truncate ${isEx ? 'text-amber-100' : 'text-slate-500'}`} title={missingLabels}>
+                                        {missingLabels}{qaItem.unachieved_items.length > 3 ? ` +${qaItem.unachieved_items.length - 3} lagi` : ''}
+                                      </span>
+                                    )}
+                                  </div>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Filter Lanjutan Distribusi (CSO Cap, Klaster, Mode Sub-Kategori Aktif) */}
+                    <div className="p-3 bg-slate-50/90 border border-slate-200 rounded-2xl space-y-2.5">
+                      <div className="flex items-center justify-between flex-wrap gap-2">
+                        <span className="text-[11px] font-bold text-slate-800 flex items-center gap-1.5">
+                          <SlidersHorizontal className="w-3.5 h-3.5 text-blue-600" />
+                          Filter Kontrol Distribusi
+                        </span>
+                        {totalSelectedSubCount > 0 && (
+                          <div className="flex items-center gap-1.5 text-[10px]">
+                            <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-bold">
+                              {totalSelectedSubCount} Sub-Kat Aktif
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setStrictSubCategory(prev => !prev)}
+                              className={`px-2 py-0.5 rounded-full font-bold cursor-pointer border transition ${strictSubCategory
+                                ? 'bg-indigo-600 text-white border-indigo-700'
+                                : 'bg-amber-50 text-amber-900 border-amber-300'
+                                }`}
+                              title="Klik untuk ganti antara Mode Ketat (hanya sub-kat tercentang) atau Prioritas"
+                            >
+                              {strictSubCategory ? 'Mode: Ketat (Wajib Ceklis)' : 'Mode: Prioritas (Isi Sisa)'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[10.5px]">
+                        <div className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-2.5 py-1.5">
+                          <span className="font-semibold text-slate-700">Maks CSO/QA:</span>
+                          <select
+                            value={distCsoModeOverride}
+                            onChange={(e) => setDistCsoModeOverride(e.target.value)}
+                            className="bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 text-[10.5px] font-bold text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                          >
+                            <option value="">Otomatis (Ikuti Week)</option>
+                            <option value="1">Ketat 1x / CSO</option>
+                            <option value="2">Izinkan s/d 2x / CSO</option>
+                          </select>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-2.5 py-1.5">
+                          <span className="font-semibold text-slate-700">Klaster QA:</span>
+                          <select
+                            value={strictCluster ? 'strict' : 'priority'}
+                            onChange={(e) => setStrictCluster(e.target.value === 'strict')}
+                            className="bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 text-[10.5px] font-bold text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                          >
+                            <option value="priority">Prioritas Klaster (Fleksibel)</option>
+                            <option value="strict">Ketat Klaster QA Saja</option>
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* QA Readiness Switcher Panel (Rule 2: Shift Lifecycle Tracking) */}
+                    <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <UserCheck className="w-4 h-4 text-emerald-700" />
+                          <label className="text-xs font-bold text-slate-900">
+                            Kesiapan QA Bertugas ({dailyTargetDate}):
+                          </label>
+                        </div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                            {activeDutyCount} Ready (On Duty)
+                          </span>
+                          {(qaRosterData?.summary?.standby_qas_count ?? 0) > 0 && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
+                              {qaRosterData.summary.standby_qas_count} Standby
+                            </span>
+                          )}
+                          {(qaRosterData?.summary?.end_shift_qas_count ?? 0) > 0 && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-100 text-purple-900">
+                              {qaRosterData.summary.end_shift_qas_count} End Shift
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* 8 QA Mini Toggle Buttons */}
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        {(qaRosterData?.evaluators || []).map((evaluator) => {
+                          const status = evaluator.today_status || 'STANDBY';
+                          const isDuty = evaluator.today_is_ready && (status === 'ON_DUTY');
+                          const isStandby = status === 'STANDBY';
+                          const isEndShift = status === 'END_SHIFT';
+                          const isToggling = togglingQaReadiness === evaluator.evaluator_name;
+
+                          let statusLabel = '⚪ Off Day';
+                          let labelClass = 'text-slate-400';
+                          let buttonClass = 'bg-white border-slate-200 text-slate-500 hover:bg-slate-100 opacity-70';
+
+                          if (isDuty) {
+                            statusLabel = '🟢 On Duty';
+                            labelClass = 'text-emerald-700';
+                            buttonClass = 'bg-emerald-50/90 border-emerald-300 text-emerald-950 ring-1 ring-emerald-500/20';
+                          } else if (isStandby) {
+                            statusLabel = '⏳ Standby';
+                            labelClass = 'text-amber-700';
+                            buttonClass = 'bg-amber-50/70 border-amber-300 text-amber-950 ring-1 ring-amber-500/20';
+                          } else if (isEndShift) {
+                            statusLabel = '🏁 End Shift';
+                            labelClass = 'text-purple-700';
+                            buttonClass = 'bg-purple-50/70 border-purple-300 text-purple-950 ring-1 ring-purple-500/20';
+                          }
+
+                        return (
+                        <button
+                          key={evaluator.evaluator_name}
+                          type="button"
+                          onClick={() => handleToggleQaReadiness(evaluator.evaluator_name, evaluator.today_status, dailyTargetDate)}
+                          disabled={isToggling}
+                          className={`p-2 rounded-xl border text-left transition cursor-pointer flex items-center justify-between gap-1 shadow-2xs ${buttonClass}`}
+                          title={`Klik untuk ubah status ${evaluator.evaluator_name}`}
+                        >
+                          <div className="min-w-0 pr-1">
+                            <span className="text-[10px] font-bold block truncate">{evaluator.evaluator_name.split(' ')[0]}</span>
+                            <span className={`text-[9px] font-semibold block ${labelClass}`}>
+                              {statusLabel}
+                            </span>
+                          </div>
+                          {isToggling ? (
+                            <RefreshCw className="w-3 h-3 animate-spin shrink-0 text-slate-400" />
+                          ) : isDuty ? (
+                            <ToggleRight className="w-4 h-4 text-emerald-600 shrink-0" />
+                          ) : (
+                            <ToggleLeft className="w-4 h-4 text-slate-400 shrink-0" />
+                          )}
+                        </button>
+                        );
+                  })}
+                      </div>
+
+                      <div className={`p-2.5 rounded-xl text-[10.5px] leading-relaxed border ${activeDutyCount < (qaRosterData?.summary?.total_qa_evaluators || 8)
+                        ? 'bg-amber-50/90 border-amber-200 text-amber-950'
+                        : 'bg-emerald-50/90 border-emerald-200 text-emerald-950'
+                        }`}>
+                        {activeDutyCount < (qaRosterData?.summary?.total_qa_evaluators || 8) ? (
+                          <span>
+                            💡 <strong>Logic JIT Aktif:</strong> Saat ini tiket HANYA dialokasikan ke <strong>{activeDutyCount} QA On Duty</strong> ({activeDutyCount} × {dailyTotalPerQa} = <strong>{dailyTotalSite} Tiket</strong>). QA yang berstatus Standby / Shift Siang <strong>tidak dipaksakan menerima tiket sekarang</strong>. Saat mereka bertugas dan On Duty di jam shift-nya, sistem otomatis mengalokasikan {dailyTotalPerQa} tiket secara Just-In-Time.
+                          </span>
+                        ) : (
+                          <span>
+                            ✓ <strong>Seluruh QA On Duty ({activeDutyCount} Orang):</strong> Sebanyak <strong>{dailyTotalSite} Tiket</strong> akan dibagi rata ke semua evaluator ({dailyTotalPerQa} tiket/QA).
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Total Summary Row */}
+                    <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl flex items-center justify-between flex-wrap gap-2 text-xs">
+                      <div className="space-y-0.5">
+                        <span className="text-slate-500 text-[11px] block">Kalkulasi Alokasi Tiket Hari Ini:</span>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <strong className="text-sm font-black text-slate-900 font-mono">
+                            {dailyTotalPerQa} Tiket / QA
+                          </strong>
+                          <span className="text-slate-400">×</span>
+                          <strong className="text-xs font-bold text-emerald-700 font-mono">
+                            {activeDutyCount} QA On Duty
+                          </strong>
+                          <span className="text-slate-400">=</span>
+                          <strong className="text-sm font-black text-blue-700 font-mono">
+                            {dailyTotalSite} Tiket Site Hari Ini
+                          </strong>
+                        </div>
+                      </div>
+                      <div className="text-right text-[11px] text-slate-500">
+                        <span>Target Tanggal: <strong className="font-mono">{dailyTargetDate}</strong></span>
+                      </div>
+                    </div>
+
+                    {/* Target Date & Clear Options */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-800 mb-1">
+                          Target Tanggal Distribusi:
+                        </label>
+                        <input
+                          type="date"
+                          value={dailyTargetDate}
+                          onChange={(e) => {
+                            const newDate = e.target.value;
+                            setDailyTargetDate(newDate);
+                            fetchQaRoster(newDate);
+                            if (icrmRows.length > 0 || omniRows.length > 0 || ichatRows.length > 0) {
+                              executeTriMatching(icrmRows, omniRows, ichatRows, omniBadRatingRows, ichatBadRatingRows, realMonitEliminationKeys, newDate);
+                            }
+                          }}
+                          className="w-full p-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-900 focus:ring-1 focus:ring-blue-500 focus:outline-none"
+                          required
+                        />
+                        {siteSummary?.latest_pool_transaction_date && (
+                          <div className="mt-1.5 flex items-center justify-between gap-1 text-[10.5px] text-blue-800 bg-blue-50/80 p-2 rounded-xl border border-blue-200">
+                            <span className="truncate">📦 Transaksi Pool: <strong>{siteSummary.latest_pool_transaction_date}</strong></span>
+                            {siteSummary?.suggested_distribution_date && dailyTargetDate !== siteSummary.suggested_distribution_date && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDailyTargetDate(siteSummary.suggested_distribution_date);
+                                  fetchQaRoster(siteSummary.suggested_distribution_date);
+                                }}
+                                className="px-2 py-0.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-bold text-[10px] shrink-0 cursor-pointer shadow-2xs"
+                              >
+                                Sinkron H-1 ({siteSummary.suggested_distribution_date})
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        <span className="text-[10px] text-slate-500 block mt-1 leading-snug">
+                          📅 <strong>Aturan Baku KETAT H-1:</strong> Transaksi wajib bertanggal H-1 (Senin toleransi Jumat H-3, Sabtu H-2, Minggu H-1). Transaksi hari ini atau terpaut lampau otomatis dieliminasi.
+                        </span>
+                      </div>
+
+                      <div className="flex items-center">
+                        <label className="flex items-start gap-2 p-2 bg-slate-50/70 border border-slate-200 rounded-xl cursor-pointer w-full hover:bg-slate-50 transition">
+                          <input
+                            type="checkbox"
+                            checked={dailyClearExisting}
+                            onChange={(e) => setDailyClearExisting(e.target.checked)}
+                            className="mt-0.5 rounded text-blue-600 accent-blue-600"
+                          />
+                          <div className="text-[11px] leading-tight">
+                            <strong className="text-slate-900 block font-semibold">Timpa Antrean Hari Ini</strong>
+                            <span className="text-slate-500 text-[10px]">Bersihkan tiket ASSIGNED pada tanggal ini sebelum membagi.</span>
+                          </div>
+                        </label>
+                      </div>
+                    </div>
+
+                    {/* Rolling 30 Days Rule Notice */}
+                    <div className="p-3 bg-slate-100/70 border border-slate-200 rounded-2xl text-[10.5px] text-slate-600 space-y-1">
+                      <div className="font-bold text-slate-800 flex items-center gap-1.5">
+                        <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        <span>Aturan Distribusi Otomatis yang Diterapkan:</span>
+                      </div>
+                      <ul className="list-disc list-inside space-y-0.5 text-slate-600 pl-1">
+                        <li><strong>Kebijakan CSO:</strong> 1x Wajib, 2x Opsional (jika mode week diizinkan), <strong>3x Mutlak Dilarang</strong>.</li>
+                        <li><strong>Klastering A, B, C, D per Week:</strong> CSO yang sudah achieve di kluster QA tersebut otomatis <strong>di-ignore</strong>.</li>
+                        <li>Anti-duplikasi ID Tiket & sinkronisasi 7 Layanan Baku tetap menjadi acuan.</li>
+                      </ul>
+                    </div>
+
+                    {/* Action Buttons */}
+                    <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => setShowDailyDistModal(false)}
+                        disabled={distributingDaily}
+                        className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer disabled:opacity-50"
+                        title="Tutup jendela (komposisi tetap tersimpan otomatis)"
+                      >
+                        Tutup
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            localStorage.setItem(`digiqa_daily_comp_${selectedMonth}`, JSON.stringify(dailyComposition));
+                            localStorage.setItem(`digiqa_daily_svc_comp_${selectedMonth}`, JSON.stringify(dailyServiceComposition));
+                            await api.saveSamplingComposition(selectedMonth, dailyComposition, dailyServiceComposition, selectedSubCategories, getCompExtraOptions());
+                            showToast(`Komposisi ${dailyTotalPerQa} tiket/QA (7 Layanan Baku) periode ${selectedMonth} berhasil disimpan.`);
+                          } catch (e) {
+                            showToast(`Komposisi ${dailyTotalPerQa} tiket/QA tersimpan.`);
+                          }
+                          setShowDailyDistModal(false);
+                        }}
+                        disabled={distributingDaily}
+                        className="px-3.5 py-2 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                        title="Simpan komposisi kuota tanpa menjalankan distribusi sekarang"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        <span>Simpan Komposisi</span>
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={distributingDaily || dailyTotalPerQa <= 0}
+                        className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-black text-xs shadow-md flex items-center justify-center gap-2 cursor-pointer transition active:scale-95 disabled:opacity-50"
+                      >
+                        {distributingDaily ? (
+                          <>
+                            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                            <span>Memproses Distribusi...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Play className="w-3.5 h-3.5 fill-white" />
+                            <span>Jalankan Distribusi ({dailyTotalPerQa} Tiket/QA)</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              </div>,
+              document.body
+            )}
+
+            {/* =================================================================== */}
+            {/* MODAL UPLOAD BAD RATING / LOW CSAT (Revision Item 8)               */}
+            {/* =================================================================== */}
+            {showBadRatingModal && createPortal(
+              <div className="fixed inset-0 top-0 left-0 right-0 bottom-0 w-screen h-screen min-h-[100dvh] z-[99999] flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs">
+                <div className="corp-card w-full max-w-2xl p-5 sm:p-6 space-y-4 animate-in fade-in zoom-in-95 bg-white shadow-2xl max-h-[92vh] overflow-y-auto">
+                  <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-10 h-10 rounded-xl bg-rose-100 text-rose-700 border border-rose-300 flex items-center justify-center flex-shrink-0">
+                        <Star className="w-5 h-5 fill-rose-600 text-rose-600" />
+                      </div>
+                      <div>
+                        <h3 className="text-sm font-black text-slate-900">
+                          Upload & Distribusi Data Bad Rating (Low CSAT)
+                        </h3>
+                        <p className="text-[11px] text-slate-500">
+                          Periode: <strong className="text-slate-800">{selectedMonth}</strong> • Distribusi Prioritas Tinggi ke Antrean QA
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowBadRatingModal(false)}
+                      className="p-1 rounded text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Template Download & Column Guide Box */}
+                  <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <div className="text-[11.5px] font-bold text-slate-900 flex items-center gap-1.5">
+                          <FileSpreadsheet className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+                          <span>Format Acuan Template Excel:</span>
+                        </div>
+                        <p className="text-[10.5px] text-slate-500 mt-0.5">
+                          Gunakan template standar dengan kolom: <code className="bg-slate-200/80 px-1 py-0.5 rounded text-[10px] font-bold text-slate-800">User, Agent, Rating, Channel, Advice, Ticket Number, Date</code>
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleDownloadBadRatingTemplate}
+                        className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer transition flex-shrink-0"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Unduh Template (.xlsx)</span>
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 text-[9.5px]">
+                      <span className="font-semibold text-slate-500">Struktur Kolom:</span>
+                      <span className="px-1.5 py-0.5 bg-white border border-slate-200 rounded font-mono font-bold text-slate-700">User</span>
+                      <span className="px-1.5 py-0.5 bg-white border border-slate-200 rounded font-mono font-bold text-slate-700">Agent</span>
+                      <span className="px-1.5 py-0.5 bg-white border border-slate-200 rounded font-mono font-bold text-rose-700">Rating (1-5)</span>
+                      <span className="px-1.5 py-0.5 bg-white border border-slate-200 rounded font-mono font-bold text-slate-700">Channel</span>
+                      <span className="px-1.5 py-0.5 bg-white border border-slate-200 rounded font-mono font-bold text-slate-700">Advice (Keluhan)</span>
+                      <span className="px-1.5 py-0.5 bg-white border border-slate-200 rounded font-mono font-bold text-blue-700">Ticket Number</span>
+                      <span className="px-1.5 py-0.5 bg-white border border-slate-200 rounded font-mono font-bold text-slate-700">Date</span>
+                    </div>
+                  </div>
+
+                  <form onSubmit={handleUploadBadRatingSubmit} className="space-y-4 text-xs">
+                    {/* File Dropzone */}
+                    <div>
+                      <label className="block font-bold text-slate-800 mb-1.5">
+                        Pilih File Data Bad Rating:
+                      </label>
+                      <input
+                        type="file"
+                        ref={badRatingFileInputRef}
+                        onChange={handleBadRatingFileChange}
+                        accept=".xlsx,.xls,.csv"
+                        className="hidden"
+                      />
+                      <div
+                        onClick={() => badRatingFileInputRef.current?.click()}
+                        className={`border-2 border-dashed rounded-xl p-5 text-center cursor-pointer transition ${badRatingFile ? 'border-emerald-400 bg-emerald-50/20' : 'border-slate-300 hover:border-slate-400 bg-slate-50/50'
+                          }`}
+                      >
+                        <Upload className="w-7 h-7 text-slate-400 mx-auto mb-1.5" />
+                        {badRatingFileName ? (
+                          <div className="space-y-1">
+                            <p className="font-black text-slate-900 text-xs">{badRatingFileName}</p>
+                            <p className="text-[10px] text-emerald-700 font-bold">✓ File terpilih dan siap dianalisis</p>
+                          </div>
+                        ) : (
+                          <div className="space-y-0.5">
+                            <p className="font-bold text-slate-800 text-xs">Klik untuk memilih file Excel (.xlsx / .csv)</p>
+                            <p className="text-[10px] text-slate-400">File akan otomatis dipetakan sesuai template DATA BADRATTING</p>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Summary Stats Badges */}
+                    {badRatingStats.total > 0 && (
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-center">
+                          <span className="text-[10px] text-slate-500 block font-semibold uppercase">Total Baris</span>
+                          <strong className="text-sm font-black text-slate-800 font-mono">{badRatingStats.total}</strong>
+                        </div>
+                        <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-center">
+                          <span className="text-[10px] text-rose-700 block font-semibold uppercase">Rating 1 - 2 (Bad)</span>
+                          <strong className="text-sm font-black text-rose-700 font-mono">{badRatingStats.bad}</strong>
+                        </div>
+                        <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-center">
+                          <span className="text-[10px] text-amber-700 block font-semibold uppercase">Rating 3 (Neutral)</span>
+                          <strong className="text-sm font-black text-amber-700 font-mono">{badRatingStats.neutral}</strong>
+                        </div>
+                        <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl text-center">
+                          <span className="text-[10px] text-emerald-700 block font-semibold uppercase">Rating 4 - 5 (Good)</span>
+                          <strong className="text-sm font-black text-emerald-700 font-mono">{badRatingStats.good}</strong>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Import Options & Filtering */}
+                    {badRatingParsedRows.length > 0 && (
+                      <div className="p-3 bg-slate-50/80 border border-slate-200 rounded-xl space-y-2.5">
+                        <div className="font-bold text-slate-800 text-[11px]">Opsi Impor &amp; Distribusi:</div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <label className={`flex items-start gap-2 p-2.5 rounded-lg border cursor-pointer transition ${badRatingFilter === 'low_only' ? 'bg-rose-50/70 border-rose-300' : 'bg-white border-slate-200'}`}>
+                            <input
+                              type="radio"
+                              name="bad_rating_filter"
+                              value="low_only"
+                              checked={badRatingFilter === 'low_only'}
+                              onChange={(e) => setBadRatingFilter(e.target.value)}
+                              className="mt-0.5 text-rose-600 accent-rose-600"
+                            />
+                            <div className="text-[10.5px] leading-tight">
+                              <strong className="text-slate-900 block font-bold">Hanya Bad Rating (Rating 1 - 2)</strong>
+                              <span className="text-slate-500 text-[9.5px]">Filter otomatis hanya {badRatingStats.bad + badRatingStats.neutral} transaksi bermasalah (Rekomendasi QA).</span>
+                            </div>
+                          </label>
+
+                          <label className={`flex items-start gap-2 p-2.5 rounded-lg border cursor-pointer transition ${badRatingFilter === 'all' ? 'bg-blue-50/70 border-blue-300' : 'bg-white border-slate-200'}`}>
+                            <input
+                              type="radio"
+                              name="bad_rating_filter"
+                              value="all"
+                              checked={badRatingFilter === 'all'}
+                              onChange={(e) => setBadRatingFilter(e.target.value)}
+                              className="mt-0.5 text-blue-600 accent-blue-600"
+                            />
+                            <div className="text-[10.5px] leading-tight">
+                              <strong className="text-slate-900 block font-bold">Impor Semua ({badRatingStats.total} Baris)</strong>
+                              <span className="text-slate-500 text-[9.5px]">Termasuk transaksi rating 4-5 yang ada di file.</span>
+                            </div>
+                          </label>
+                        </div>
+
+                        <div className="flex items-center gap-2 pt-1">
+                          <label className="flex items-center gap-2 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={badRatingAutoDistribute}
+                              onChange={(e) => setBadRatingAutoDistribute(e.target.checked)}
+                              className="rounded text-rose-600 accent-rose-600"
+                            />
+                            <span className="text-[11px] font-semibold text-slate-700">
+                              Distribusikan otomatis secara seimbang ke antrean QA yang aktif/standby
+                            </span>
+                          </label>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Preview Rows */}
+                    {badRatingParsedRows.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="font-bold text-slate-700">Preview Data ({Math.min(5, badRatingParsedRows.length)} dari {badRatingParsedRows.length} baris):</span>
+                        </div>
+                        <div className="border border-slate-200 rounded-xl overflow-x-auto max-h-48">
+                          <table className="w-full text-[10px] text-left">
+                            <thead className="bg-slate-100 text-slate-700 font-bold uppercase sticky top-0">
+                              <tr>
+                                <th className="p-2 border-b border-slate-200">No. Tiket</th>
+                                <th className="p-2 border-b border-slate-200">Pelanggan (User)</th>
+                                <th className="p-2 border-b border-slate-200">Agent</th>
+                                <th className="p-2 border-b border-slate-200 text-center">Rating</th>
+                                <th className="p-2 border-b border-slate-200">Kanal</th>
+                                <th className="p-2 border-b border-slate-200">Saran / Keluhan</th>
+                                <th className="p-2 border-b border-slate-200">Tanggal</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 font-sans">
+                              {badRatingParsedRows.slice(0, 5).map((row, rIdx) => (
+                                <tr key={rIdx} className="hover:bg-slate-50/50">
+                                  <td className="p-2 text-blue-700 font-mono font-bold">{row['Ticket Number']}</td>
+                                  <td className="p-2 text-slate-800 font-medium max-w-[120px] truncate">{row['User']}</td>
+                                  <td className="p-2 text-slate-900 font-semibold max-w-[140px] truncate">{row['Agent']}</td>
+                                  <td className="p-2 text-center">
+                                    <span className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold ${row.Rating <= 2 ? 'bg-rose-100 text-rose-700' : (row.Rating === 3 ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700')
+                                      }`}>
+                                      <Star className="w-2.5 h-2.5 fill-current" />
+                                      <span>{row.Rating}</span>
+                                    </span>
+                                  </td>
+                                  <td className="p-2 text-slate-600">{row['Channel']}</td>
+                                  <td className="p-2 text-slate-600 max-w-[160px] truncate" title={row['Advice']}>{row['Advice'] || '-'}</td>
+                                  <td className="p-2 text-slate-500 font-mono text-[9px]">{row['Date']}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Action Buttons */}
+                    <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200">
+                      <button
+                        type="button"
+                        onClick={() => setShowBadRatingModal(false)}
+                        className="btn-secondary py-2 px-4 text-xs cursor-pointer"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={badRatingUploading || badRatingParsedRows.length === 0}
+                        className="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs transition cursor-pointer active:scale-95 shadow-2xs flex items-center gap-1.5 disabled:opacity-50"
+                      >
+                        {badRatingUploading ? (
+                          <>
+                            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                            <span>Mengunggah & Mendistribusikan...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Zap className="w-3.5 h-3.5 fill-white" />
+                            <span>Upload & Distribusikan ({badRatingFilter === 'low_only' ? badRatingStats.bad + badRatingStats.neutral : badRatingStats.total} Tiket)</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              </div>,
+              document.body
+            )}
+
+            {/* =================================================================== */}
+            {/* MODAL SETTING TARGET KUOTA MINGGUAN W1-W5 + KOMPOSISI CSO & AKUMULASI */}
+            {/* =================================================================== */}
+            {showWeeklyTargetsModal && createPortal(
+              <div className="fixed inset-0 top-0 left-0 right-0 bottom-0 w-screen h-screen min-h-[100dvh] z-[99999] flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs">
+                <div className="corp-card w-full max-w-2xl p-5 sm:p-6 space-y-4 animate-in fade-in zoom-in-95 bg-white shadow-2xl max-h-[92vh] overflow-y-auto">
+                  <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-9 h-9 rounded-xl bg-purple-100 text-purple-700 border border-purple-300 flex items-center justify-center flex-shrink-0">
+                        <SlidersHorizontal className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h3 className="text-sm font-black text-slate-900">
+                          Setting Target Mingguan (W1–W4/W5), Komposisi CSO & Akumulasi
+                        </h3>
+                        <p className="text-[11px] text-slate-500">
+                          Periode: <strong className="text-slate-800">{selectedMonth}</strong> • Target Q-Apps: <strong className="text-slate-900 font-mono">{weeklyCsoPolicy?.target_per_qa || 290} Tiket / QA</strong> ({weeklyCsoPolicy?.under_team_per_2w || 145} Under-Team × 2)
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowWeeklyTargetsModal(false)}
+                      className="p-1 rounded text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <form onSubmit={handleSaveWeeklyTargets} className="space-y-4 text-xs">
+                    {/* Kebijakan Sampling Per CSO & Skema Under-Team 145 */}
+                    <div className="p-3 bg-purple-50 border border-purple-200 rounded-xl space-y-2">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="text-[11px] font-bold text-purple-950 flex items-center gap-1.5">
+                          <Target className="w-3.5 h-3.5 text-purple-600 flex-shrink-0" />
+                          <span>Skema Sampling Under-Team 145 Q-Apps (2W Awal + 2W Akhir = 290/QA)</span>
+                        </div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setWeeklyTargets({ w1: 75, w2: 70, w3: 75, w4: 70, w5: 0, cso_modes: { w1: 1, w2: 1, w3: 1, w4: 1, w5: 1 } });
+                              setWeeklyCsoPolicy(p => ({ ...p, target_per_qa: 290, under_team_per_2w: 145, mandatory_per_cso: 1, optional_max_per_cso: 2, forbid_third: true }));
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-purple-600 text-white font-bold text-[10px] hover:bg-purple-700 cursor-pointer shrink-0"
+                          >
+                            ⭐ Preset Default 290 (145 × 2)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setWeeklyTargets({ w1: 81, w2: 80, w3: 81, w4: 80, w5: 0, cso_modes: { w1: 1, w2: 1, w3: 1, w4: 1, w5: 1 } });
+                              setWeeklyCsoPolicy(p => ({ ...p, target_per_qa: 322, under_team_per_2w: 145, mandatory_per_cso: 1, optional_max_per_cso: 2, forbid_third: true }));
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-white border border-purple-300 text-purple-800 font-bold text-[10px] hover:bg-purple-100 cursor-pointer shrink-0"
+                          >
+                            Preset Full 322 (161 × 2)
+                          </button>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10.5px]">
+                        <div className="p-2 bg-white rounded-lg border border-emerald-200 text-emerald-900 font-semibold text-center">
+                          <strong>DIGILIVE: 10/hr</strong><br />
+                          <span className="text-[9.5px] text-emerald-700">104 CSO × 1x/2-Week</span>
+                        </div>
+                        <div className="p-2 bg-white rounded-lg border border-sky-200 text-sky-900 font-semibold text-center">
+                          <strong>INBOUND: 3/hr</strong><br />
+                          <span className="text-[9.5px] text-sky-700">28 CSO × 1x/2-Week</span>
+                        </div>
+                        <div className="p-2 bg-white rounded-lg border border-pink-200 text-pink-900 font-semibold text-center">
+                          <strong>DM/SOSMED: 1/hr</strong><br />
+                          <span className="text-[9.5px] text-pink-700">2W Awal DM • 2W Akhir Sosmed</span>
+                        </div>
+                        <div className="p-2 bg-white rounded-lg border border-amber-200 text-amber-900 font-semibold text-center">
+                          <strong>EMAIL / BO / OB</strong><br />
+                          <span className="text-[9.5px] text-amber-700">Kondisional Sebar ≤ Tgl 15</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Tabel W1-W5 dengan Mode CSO & Kolom Akumulasi */}
+                    <div className="border border-slate-200 rounded-xl overflow-hidden">
+                      <table className="w-full text-left text-xs border-collapse">
+                        <thead>
+                          <tr className="bg-slate-50 text-slate-600 border-b border-slate-200 text-[10px] uppercase font-bold">
+                            <th className="py-2 px-3">Pekan</th>
+                            <th className="py-2 px-3">Komposisi Sampling / CSO</th>
+                            <th className="py-2 px-3 text-center">Target Week</th>
+                            <th className="py-2 px-3 text-center bg-purple-50/50">Akumulasi Target</th>
+                            <th className="py-2 px-3 text-center bg-emerald-50/50">Realisasi / Akumulasi</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {(() => {
+                            const weeks = [
+                              { key: 'w1', label: 'Week 1 (W1)', range: 'Tgl 1–7' },
+                              { key: 'w2', label: 'Week 2 (W2)', range: 'Tgl 8–14' },
+                              { key: 'w3', label: 'Week 3 (W3)', range: 'Tgl 15–21' },
+                              { key: 'w4', label: 'Week 4 (W4)', range: 'Tgl 22–28' },
+                              { key: 'w5', label: 'Week 5 (W5)', range: 'Tgl 29–Akhir' },
+                            ];
+                            let runningTarget = 0;
+                            let runningActual = 0;
+                            return weeks.map(({ key, label, range }) => {
+                              const tVal = Number(weeklyTargets[key]) || 0;
+                              const aVal = Number(weeklyActuals[key]) || 0;
+                              runningTarget += tVal;
+                              runningActual += aVal;
+                              const csoMode = Number(weeklyTargets.cso_modes?.[key] ?? (key === 'w1' || key === 'w2' ? 1 : 2));
+                              return (
+                                <tr key={key} className="hover:bg-slate-50/60">
+                                  <td className="py-2 px-3">
+                                    <strong className="text-slate-900 block">{label}</strong>
+                                    <span className="text-[10px] text-slate-400">{range}</span>
+                                  </td>
+                                  <td className="py-2 px-3">
+                                    <select
+                                      value={csoMode}
+                                      onChange={(e) => {
+                                        const m = parseInt(e.target.value, 10) === 2 ? 2 : 1;
+                                        setWeeklyTargets(prev => ({
+                                          ...prev,
+                                          cso_modes: { ...(prev.cso_modes || {}), [key]: m }
+                                        }));
+                                      }}
+                                      className="w-full p-1.5 bg-white border border-slate-300 rounded-lg text-[11px] font-bold text-slate-800 focus:ring-1 focus:ring-purple-500"
+                                    >
+                                      <option value={1}>1x Sampling / CSO (Wajib Saja)</option>
+                                      <option value={2}>1–2x Sampling / CSO (Opsional 2x)</option>
+                                    </select>
+                                  </td>
+                                  <td className="py-2 px-3 text-center">
+                                    <div className="inline-flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => setWeeklyTargets(prev => ({ ...prev, [key]: Math.max(0, (Number(prev[key]) || 0) - 5) }))}
+                                        className="w-6 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 font-bold text-slate-700 cursor-pointer"
+                                      >
+                                        -
+                                      </button>
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        max="280"
+                                        value={tVal}
+                                        onChange={(e) => {
+                                          const val = Math.max(0, parseInt(e.target.value, 10) || 0);
+                                          setWeeklyTargets(prev => ({ ...prev, [key]: val }));
+                                        }}
+                                        className="w-14 p-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-mono font-black text-center text-slate-900 focus:bg-white focus:ring-1 focus:ring-purple-600 focus:outline-none"
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() => setWeeklyTargets(prev => ({ ...prev, [key]: (Number(prev[key]) || 0) + 5 }))}
+                                        className="w-6 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 font-bold text-slate-700 cursor-pointer"
+                                      >
+                                        +
+                                      </button>
+                                    </div>
+                                  </td>
+                                  <td className="py-2 px-3 text-center bg-purple-50/30 font-mono font-black text-purple-900">
+                                    {runningTarget} Tiket
+                                  </td>
+                                  <td className="py-2 px-3 text-center bg-emerald-50/30 font-mono">
+                                    <span className="font-bold text-emerald-800">{aVal}</span>
+                                    <span className="text-slate-400 text-[10px] block">Akum: {runningActual} / {runningTarget}</span>
+                                  </td>
+                                </tr>
+                              );
+                            });
+                          })()}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* Total Calculation & Validation */}
+                    {(() => {
+                      const totalCalculated = (Number(weeklyTargets.w1) || 0) +
+                        (Number(weeklyTargets.w2) || 0) +
+                        (Number(weeklyTargets.w3) || 0) +
+                        (Number(weeklyTargets.w4) || 0) +
+                        (Number(weeklyTargets.w5) || 0);
+                      const targetGoal = Number(weeklyCsoPolicy?.target_per_qa) || 290;
+                      const isExactGoal = totalCalculated === 290 || totalCalculated === 322 || totalCalculated === 145 || totalCalculated === targetGoal;
+                      const externalCount = totalCalculated <= 290 ? Math.max(0, 322 - totalCalculated) : 0;
+
+                      return (
+                        <div className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs font-bold ${isExactGoal ? 'bg-emerald-50 border-emerald-300 text-emerald-950' : 'bg-amber-50 border-amber-300 text-amber-950'
+                          }`}>
+                          <div className="flex items-center gap-1.5">
+                            {isExactGoal ? <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" /> : <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />}
+                            <div>
+                              <span>Akumulasi Target Q-Apps W1–W5: <strong>{totalCalculated}</strong> / {targetGoal} Tiket</span>
+                              <span className="text-[10px] font-normal block">
+                                Under-Team Q-Apps: <strong>145</strong> (2W Awal) + <strong>145</strong> (2W Akhir) = <strong>290</strong> • Luar Q-Apps (BO &amp; OB kondisional): <strong>{externalCount}</strong>
+                              </span>
+                            </div>
+                          </div>
+                          <div className="font-mono text-sm shrink-0">
+                            <strong>{totalCalculated}</strong> Tiket/QA
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {/* Action Buttons */}
+                    <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200">
+                      <button
+                        type="button"
+                        onClick={() => setShowWeeklyTargetsModal(false)}
+                        className="btn-secondary py-1.5 px-4 text-xs cursor-pointer"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={savingWeeklyTargets}
+                        className="px-5 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs transition cursor-pointer active:scale-95 shadow-2xs flex items-center gap-1.5 disabled:opacity-50"
+                      >
+                        {savingWeeklyTargets ? (
+                          <>
+                            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                            <span>Menyimpan...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Save className="w-3.5 h-3.5" />
+                            <span>Simpan Target Mingguan</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              </div>,
+              document.body
+            )}
+
+            {/* =================================================================== */}
+            {/* MODAL CUSTOM KATEGORI & PENGECUALIAN DISTRIBUSI PER QA              */}
+            {/* =================================================================== */}
+            {customQaModal && createPortal(
+              <div className="fixed inset-0 top-0 left-0 right-0 bottom-0 w-screen h-screen min-h-[100dvh] z-[99999] flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs">
+                <div className="corp-card w-full max-w-lg p-5 sm:p-6 space-y-4 animate-in fade-in zoom-in-95 bg-white shadow-2xl max-h-[90vh] overflow-y-auto">
+                  <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+                    <div>
+                      <h3 className="text-sm font-black text-slate-900">
+                        Custom Kategori & Pengecualian Distribusi QA
+                      </h3>
+                      <p className="text-[11px] text-slate-500">
+                        QA Evaluator: <strong className="text-indigo-700">{customQaModal.evaluator_name}</strong>
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setCustomQaModal(null)}
+                      className="p-1 rounded text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <form onSubmit={handleSaveCustomQaRule} className="space-y-4 text-xs">
+                    <label className="flex items-start gap-2.5 p-3 rounded-xl border border-amber-300 bg-amber-50/70 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={customQaModal.exclude_from_default}
+                        onChange={(e) => setCustomQaModal(prev => ({ ...prev, exclude_from_default: e.target.checked }))}
+                        className="mt-0.5 rounded accent-amber-600"
+                      />
+                      <div>
+                        <strong className="text-amber-950 block">Aktifkan Pengecualian Distribusi (Mode Kejar Kategori Belum Achieve)</strong>
+                        <span className="text-[10.5px] text-amber-900">Jika dicentang, distribusi harian akan mengabaikan komposisi standar 5+5 untuk QA ini dan fokus mengejar kategori/sub-kategori di bawah ini.</span>
+                      </div>
+                    </label>
+
+                    {/* Unachieved Suggestions */}
+                    {(customQaModal.unachieved_items || []).length > 0 && (
+                      <div className="p-3 rounded-xl bg-rose-50/60 border border-rose-200 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-bold text-rose-900">Sub-Kategori Belum Achieve ({customQaModal.unachieved_items.length}):</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const kws = customQaModal.unachieved_items.map(u => u.keyword);
+                              setCustomQaModal(prev => ({
+                                ...prev,
+                                exclude_from_default: true,
+                                custom_sub_categories: Array.from(new Set(kws)),
+                              }));
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-[10px] cursor-pointer"
+                          >
+                            ⚡ Auto-Isi Semua Yang Kurang
+                          </button>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {customQaModal.unachieved_items.map((u, idx) => (
+                            <span key={idx} className="px-2 py-0.5 rounded bg-white border border-rose-200 text-rose-800 text-[10px] font-semibold">
+                              {u.label} (Kurang {u.gap})
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Pilih Sub-Kategori Custom */}
+                    <div className="space-y-1.5">
+                      <label className="font-bold text-slate-800 block">Sub-Kategori Target Custom untuk QA Ini:</label>
+                      <div className="max-h-40 overflow-y-auto p-2.5 border border-slate-200 rounded-xl bg-slate-50 flex flex-wrap gap-1.5">
+                        {Array.from(new Set([
+                          ...(subCategoryOptions.INFORMASI || []),
+                          ...(subCategoryOptions.KELUHAN || []),
+                          ...(customQaModal.unachieved_items || []).map(u => u.keyword),
+                        ])).map((subName) => {
+                          const selected = (customQaModal.custom_sub_categories || []).includes(subName);
+                          return (
+                            <label
+                              key={subName}
+                              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10.5px] font-semibold cursor-pointer ${selected
+                                ? 'bg-indigo-600 text-white border-indigo-600'
+                                : 'bg-white text-slate-700 border-slate-200'
+                                }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={selected}
+                                onChange={() => setCustomQaModal(prev => ({
+                                  ...prev,
+                                  custom_sub_categories: selected
+                                    ? (prev.custom_sub_categories || []).filter(s => s !== subName)
+                                    : [...(prev.custom_sub_categories || []), subName],
+                                }))}
+                                className="hidden"
+                              />
+                              <span>{selected ? '✓ ' : ''}{subName}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200">
+                      <button
+                        type="button"
+                        onClick={() => setCustomQaModal(null)}
+                        className="btn-secondary py-1.5 px-4 text-xs cursor-pointer"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={savingSubCatRules}
+                        className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        <span>{savingSubCatRules ? 'Menyimpan...' : 'Simpan Pengecualian QA'}</span>
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              </div>,
+              document.body
+            )}
+
+            {/* =================================================================== */}
+            {/* POP-UP PILIH SUB-KATEGORI (SAAT KARTU KATEGORI DIKLIK)              */}
+            {/* =================================================================== */}
+            {subCategoryPopupCat && createPortal(
+              <div
+                className="fixed inset-0 top-0 left-0 right-0 bottom-0 w-screen h-screen min-h-[100dvh] z-[100000] flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs animate-in fade-in duration-150"
+                onClick={() => setSubCategoryPopupCat(null)}
+              >
+                <div
+                  className="bg-white rounded-2xl w-full max-w-lg p-5 space-y-4 shadow-2xl border border-slate-200 max-h-[88vh] flex flex-col"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-center justify-between border-b border-slate-200 pb-3 shrink-0">
+                    <div className="flex items-center gap-2.5">
+                      <div className={`w-9 h-9 rounded-xl flex items-center justify-center border shrink-0 ${subCategoryPopupCat === 'INFORMASI'
+                        ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                        : subCategoryPopupCat === 'KELUHAN'
+                          ? 'bg-purple-50 text-purple-700 border-purple-200'
+                          : subCategoryPopupCat === 'GANGGUAN'
+                            ? 'bg-rose-50 text-rose-700 border-rose-200'
+                            : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        }`}>
+                        <Tag className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h3 className="text-sm font-black text-slate-900">
+                          Ceklis Sub-Kategori: {subCategoryPopupCat}
+                        </h3>
+                        <p className="text-[11px] text-slate-500">
+                          Pilih sub-kategori yang akan diprioritaskan saat distribusi kategori {subCategoryPopupCat}.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSubCategoryPopupCat(null)}
+                      className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Quick Actions & Search */}
+                  <div className="space-y-2.5 shrink-0">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {subCategoryPopupCat === 'INFORMASI' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const wajib = ['UBAH DATA', 'UPGRADE', 'DOWNGRADE', 'GANTI PASSWORD', 'GANTI NAMA SSID'];
+                              setSelectedSubCategories(prev => ({
+                                ...prev,
+                                INFORMASI: Array.from(new Set([...(prev.INFORMASI || []), ...wajib])),
+                              }));
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10.5px] font-bold cursor-pointer"
+                          >
+                            ⭐ Pilih Wajib Info (5)
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const catItems = subCategoryOptions[subCategoryPopupCat] || [];
+                            setSelectedSubCategories(prev => ({
+                              ...prev,
+                              [subCategoryPopupCat]: Array.from(new Set([...(prev[subCategoryPopupCat] || []), ...catItems])),
+                            }));
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[10.5px] font-bold cursor-pointer"
+                        >
+                          Pilih Semua {subCategoryPopupCat}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedSubCategories(prev => ({
+                              ...prev,
+                              [subCategoryPopupCat]: [],
+                            }));
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-600 text-[10.5px] font-bold cursor-pointer"
+                        >
+                          Reset {subCategoryPopupCat}
+                        </button>
+                      </div>
+                    </div>
+
+                    <input
+                      type="text"
+                      placeholder={`Cari sub-kategori ${subCategoryPopupCat}...`}
+                      value={subCatChecklistFilter}
+                      onChange={(e) => setSubCatChecklistFilter(e.target.value)}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                    />
+                  </div>
+
+                  {/* Checklist Items (Clean 2-Column Grid) */}
+                  <div className="flex-1 overflow-y-auto p-3 bg-slate-50 border border-slate-200 rounded-xl">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {(subCategoryOptions[subCategoryPopupCat] || [])
+                        .filter(s => !subCatChecklistFilter || s.toLowerCase().includes(subCatChecklistFilter.toLowerCase()))
+                        .map((subName) => {
+                          const currentCatSelections = selectedSubCategories[subCategoryPopupCat] || [];
+                          const isChecked = currentCatSelections.includes(subName);
+                          const isWajibInfo = subCategoryPopupCat === 'INFORMASI' && ['UBAH DATA', 'UPGRADE', 'DOWNGRADE', 'GANTI PASSWORD', 'GANTI NAMA SSID'].includes(subName);
+                          return (
+                            <label
+                              key={`${subCategoryPopupCat}_${subName}`}
+                              className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-[11px] font-semibold cursor-pointer transition ${isChecked
+                                ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                                : isWajibInfo
+                                  ? 'bg-indigo-50/60 text-indigo-950 border-indigo-200 hover:border-indigo-400'
+                                  : 'bg-white text-slate-700 border-slate-200 hover:border-indigo-300'
+                                }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={() => setSelectedSubCategories(prev => {
+                                  const cur = prev[subCategoryPopupCat] || [];
+                                  return {
+                                    ...prev,
+                                    [subCategoryPopupCat]: isChecked ? cur.filter(x => x !== subName) : [...cur, subName],
+                                  };
+                                })}
+                                className="hidden"
+                              />
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 text-[10px] font-black ${isChecked
+                                  ? 'bg-white text-indigo-600 border-white'
+                                  : 'bg-white text-transparent border-slate-300'
+                                  }`}>
+                                  ✓
+                                </span>
+                                <span className="truncate" title={subName}>{subName}</span>
+                              </div>
+                              {isWajibInfo && (
+                                <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold shrink-0 ${isChecked
+                                  ? 'bg-indigo-500 text-white'
+                                  : 'bg-indigo-100 text-indigo-700'
+                                  }`}>
+                                  Wajib
+                                </span>
+                              )}
+                            </label>
+                          );
+                        })}
+                    </div>
+                    {(subCategoryOptions[subCategoryPopupCat] || []).filter(s => !subCatChecklistFilter || s.toLowerCase().includes(subCatChecklistFilter.toLowerCase())).length === 0 && (
+                      <p className="text-xs text-slate-400 py-6 text-center w-full">Tidak ada sub-kategori yang cocok.</p>
+                    )}
+                  </div>
+
+                  {/* Strict Toggle & Footer */}
+                  <div className="space-y-3 shrink-0">
+                    <label className="flex items-center gap-2 text-[11px] text-slate-800 font-semibold cursor-pointer p-2.5 rounded-xl bg-indigo-50/70 border border-indigo-200">
+                      <input
+                        type="checkbox"
+                        checked={strictSubCategory}
+                        onChange={(e) => setStrictSubCategory(e.target.checked)}
+                        className="rounded text-indigo-600 accent-indigo-600"
+                      />
+                      <span>Mode Ketat: Hanya ambil tiket yang cocok dengan ceklis sub-kategori di atas (terisolasi per kategori yang tercentang).</span>
+                    </label>
+
+                    <div className="flex items-center justify-between pt-2 border-t border-slate-200">
+                      <span className="text-[11px] text-slate-500 font-semibold">
+                        Dipilih di {subCategoryPopupCat}: <strong className="text-indigo-700 font-mono">{(selectedSubCategories[subCategoryPopupCat] || []).length}</strong>
+                        <span className="text-slate-400 mx-1.5">•</span>
+                        Total semua kategori: <strong className="text-slate-800 font-mono">{totalSelectedSubCount}</strong>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSubCategoryPopupCat(null)}
+                        className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-2xs cursor-pointer transition"
+                      >
+                        Selesai & Terapkan
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>,
+              document.body
+            )}
+    </div>
+  );
+};
