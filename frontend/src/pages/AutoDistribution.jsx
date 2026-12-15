@@ -111,7 +111,6 @@ export const AutoDistribution = () => {
   const [bucketCategoryFilter, setBucketCategoryFilter] = useState('all');
   const [bucketSearch, setBucketSearch] = useState('');
   const [bucketPage, setBucketPage] = useState(1);
-  const [distributing, setDistributing] = useState(false);
 
   // Tab 2: Site Target Breakdown State
   const [siteSummary, setSiteSummary] = useState(null);
@@ -1479,28 +1478,6 @@ export const AutoDistribution = () => {
   // -------------------------------------------------------------------------
   // Handlers & Actions
   // -------------------------------------------------------------------------
-
-  const handleRunAutoDistribution = async () => {
-    setDistributing(true);
-    try {
-      const res = await api.distributeSamplingTickets(selectedMonth);
-      if (res?.success) {
-        showToast(res.message || 'Distribusi sampling berhasil.');
-        fetchBucketTickets(1);
-        if (activeTab === 'target_breakdown') {
-          fetchSiteSummary();
-          fetchCsoTargets();
-        }
-        window.dispatchEvent(new CustomEvent('digiqa:data_refresh'));
-      } else {
-        showToast(res?.message || 'Gagal distribusi sampling.', 'error');
-      }
-    } catch (e) {
-      showToast(e.response?.data?.message || e.message || 'Gagal distribusi sampling.', 'error');
-    } finally {
-      setDistributing(false);
-    }
-  };
 
   // Harmonisasi Komposisi manual (hanya saat tombol Sinkronkan diklik secara eksplisit)
   const harmonizeCategoryComposition = (targetTotal, currentComp) => {
@@ -6297,7 +6274,7 @@ export const AutoDistribution = () => {
 
             <div className="space-y-2 pt-2 border-t border-slate-100">
               {/* Row 1: Primary Distribution Actions */}
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 gap-2">
                 <button
                   type="button"
                   onClick={() => {
@@ -6312,17 +6289,6 @@ export const AutoDistribution = () => {
                 >
                   <Play className={`w-3.5 h-3.5 text-white fill-white ${distributingDaily ? 'animate-spin' : ''}`} />
                   <span className="truncate">{distributingDaily ? 'Membagi...' : `Distribusi Harian (${dailyTotalPerQa}/QA)`}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleRunAutoDistribution}
-                  disabled={distributing}
-                  className="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-xs transition cursor-pointer disabled:opacity-50"
-                  title={`Auto Distribusi Penuh (Target ${siteSummary?.target_per_evaluator || ((csoSummary?.under_team_count ?? siteSummary?.under_team_cso_count ?? 145) * 2)} Tiket)`}
-                >
-                  <Zap className={`w-3.5 h-3.5 text-amber-300 ${distributing ? 'animate-bounce' : ''}`} />
-                  <span className="truncate">{distributing ? 'Memproses...' : `Distribusi Penuh (${siteSummary?.target_per_evaluator || ((csoSummary?.under_team_count ?? siteSummary?.under_team_cso_count ?? 145) * 2)})`}</span>
                 </button>
               </div>
 
