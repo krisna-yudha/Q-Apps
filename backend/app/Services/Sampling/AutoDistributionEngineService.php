@@ -18,43 +18,95 @@ use Illuminate\Support\Facades\DB;
 class AutoDistributionEngineService
 {
     /**
-     * Daily Category Allocation Target per QA Evaluator
-     * Skema Aktif Q-Apps (11 Tiket / Hari): Keluhan 5 + Informasi 5 + Gangguan 1
+     * Daily Category Allocation Target per QA Evaluator (Default Skema 14 Tiket: Keluhan 6 + Informasi 6 + Gangguan 2)
      */
     public const DAILY_CATEGORY_TARGETS_BAKU = [
-        'INFORMASI'  => 5,
-        'GANGGUAN'   => 1,
-        'KELUHAN'    => 5,
+        'INFORMASI'  => 6,
+        'GANGGUAN'   => 2,
+        'KELUHAN'    => 6,
         'PERMOHONAN' => 0,
     ];
 
     /**
-     * Daily Service (Layanan) Bucket Capacity per QA Evaluator (Skema 197 / 19 Hari Kerja = 11 Tiket/Hari):
-     * - MYICON  : 7/hari (133 CSO x 1x = 133/bulan)
-     * - INBOUND : 3/hari (28 CSO x 2x = 56/bulan)
-     * - EMAIL   : 1/hari [Max 2 Bucket/Minggu] (4 CSO x 2x = 8/bulan)
-     * Layanan Luar Q-Apps (83/bulan = 16 BO + 16 OB + 51 Badrat Gangguan) disetel 0.
+     * Default Daily Service (Layanan) Bucket Capacity per QA Evaluator (Skema Default Baru):
+     * - Base Q-Apps 13 Bucket: MYICON (Digilive) = 10/hr + INBOUND = 3/hr
+     * - +1 DM/Sosmed di atasnya (Total Base = 14/hr): 2W Awal (tgl 1-15) Full DIGI DM, 2W Akhir (tgl 16-akhir) Full SOSMED
+     * - EMAIL: Masuk Under-Team 145, kondisional max 1/hari (dibagi hari, wajib min 1x <= tgl 15 & akhir bulan)
+     * - BACK OFFICE & OUTBOND: Di luar Under-Team 145, kondisional max 1/hari jika file diupload (wajib <= tgl 15 & akhir)
      */
     public const DAILY_SERVICE_TARGETS = [
         'INBOUND'     => 3,
-        'EMAIL'       => 1,
-        'DIGI DM'     => 0,
+        'EMAIL'       => 0,
+        'DIGI DM'     => 1,
         'SOSMED'      => 0,
-        'MYICON'      => 7,
+        'MYICON'      => 10,
         'OUTBOND'     => 0,
         'BACK OFFICE' => 0,
     ];
 
-    public const SERVICE_QUOTA_SCHEMA_197 = [
-        'MYICON'  => ['cso_count' => 133, 'max_per_cso' => 1, 'daily_cap' => 7, 'weekly_cap' => null, 'monthly_cap' => 133],
-        'EMAIL'   => ['cso_count' => 4,   'max_per_cso' => 2, 'daily_cap' => 1, 'weekly_cap' => 2,    'monthly_cap' => 8],
-        'INBOUND' => ['cso_count' => 28,  'max_per_cso' => 2, 'daily_cap' => 3, 'weekly_cap' => null, 'monthly_cap' => 56],
+    public const SERVICE_QUOTA_SCHEMA_DEFAULT = [
+        'MYICON'      => ['cso_count' => 104, 'max_per_2w' => 1, 'max_per_cso' => 2, 'daily_cap' => 10, 'conditional' => false, 'in_under_team' => true],
+        'INBOUND'     => ['cso_count' => 28,  'max_per_2w' => 1, 'max_per_cso' => 2, 'daily_cap' => 3,  'conditional' => false, 'in_under_team' => true],
+        'DIGI DM'     => ['cso_count' => 11,  'max_per_2w' => 1, 'max_per_cso' => 2, 'daily_cap' => 1,  'conditional' => false, 'in_under_team' => true, 'half_period' => '2w_awal'],
+        'SOSMED'      => ['cso_count' => 11,  'max_per_2w' => 1, 'max_per_cso' => 2, 'daily_cap' => 1,  'conditional' => false, 'in_under_team' => true, 'half_period' => '2w_akhir'],
+        'EMAIL'       => ['cso_count' => 4,   'max_per_2w' => 1, 'max_per_cso' => 2, 'daily_cap' => 1,  'conditional' => true,  'in_under_team' => true],
+        'BACK OFFICE' => ['cso_count' => 8,   'max_per_2w' => 1, 'max_per_cso' => 2, 'daily_cap' => 1,  'conditional' => true,  'in_under_team' => false],
+        'OUTBOND'     => ['cso_count' => 8,   'max_per_2w' => 1, 'max_per_cso' => 2, 'daily_cap' => 1,  'conditional' => true,  'in_under_team' => false],
     ];
 
-    public const DAILY_TOTAL_PER_QA = 11;
-    public const DAILY_TOTAL_PER_QA_BAKU = 11;
+    public const DAILY_TOTAL_PER_QA = 14;
+    public const DAILY_TOTAL_PER_QA_BAKU = 14;
     public const DAILY_CATEGORY_TARGETS = self::DAILY_CATEGORY_TARGETS_BAKU;
-    public const MAX_PER_AGENT_PER_QA_MONTHLY = 2; // Hard Cap Global: Max 2x (Myicon 1x, Email & Inbound 2x), 3x Dilarang
+    public const MAX_PER_AGENT_PER_QA_MONTHLY = 2; // Hard Cap Global: Max 2x/bln (1x di 2W Awal + 1x di 2W Akhir), 3x Dilarang
+
+    /**
+     * Resolve default daily service targets dynamically based on 2-week half period:
+     * 2W Awal (day <= 15): full DIGI DM (=1, SOSMED=0); 2W Akhir (day >= 16): full SOSMED (=1, DIGI DM=0).
+     */
+    public static function getDefaultServiceTargetsForDate(\Carbon\Carbon $date): array
+    {
+        $isFirstHalf = ((int)$date->day <= 15);
+        return [
+            'INBOUND'     => 3,
+            'EMAIL'       => 0,
+            'DIGI DM'     => $isFirstHalf ? 1 : 0,
+            'SOSMED'      => $isFirstHalf ? 0 : 1,
+            'MYICON'      => 10,
+            'OUTBOND'     => 0,
+            'BACK OFFICE' => 0,
+        ];
+    }
+
+    /**
+     * Detect whether stored/passed service targets represent any standard/legacy system default preset.
+     */
+    public static function isDefaultOrLegacyServicePreset(array $svc): bool
+    {
+        $inb = (int)($svc['INBOUND'] ?? -1);
+        $eml = (int)($svc['EMAIL'] ?? -1);
+        $dm  = (int)($svc['DIGI DM'] ?? ($svc['DIGI_DM'] ?? -1));
+        $soc = (int)($svc['SOSMED'] ?? ($svc['SOCMED'] ?? -1));
+        $myi = (int)($svc['MYICON'] ?? ($svc['MY ICON'] ?? -1));
+        $ob  = (int)($svc['OUTBOND'] ?? ($svc['OUTBOUND'] ?? -1));
+        $bo  = (int)($svc['BACK OFFICE'] ?? ($svc['BACK_OFFICE'] ?? -1));
+
+        // 1. New default preset (10 Myicon + 3 Inbound + 1 DM/Sosmed)
+        if ($myi === 10 && $inb === 3 && $eml === 0 && $ob === 0 && $bo === 0 && (($dm === 1 && $soc === 0) || ($dm === 0 && $soc === 1))) {
+            return true;
+        }
+        // 2. Old Skema 197 (7 Myicon + 3 Inbound + 1 Email)
+        if ($myi === 7 && $inb === 3 && $eml === 1 && $dm === 0 && $soc === 0 && $ob === 0 && $bo === 0) {
+            return true;
+        }
+        // 3. Old 10-ticket legacy default (2,1,2,1,2,1,1) or placeholder all-1s (1,1,1,1,1,1,1)
+        if ($myi === 2 && $inb === 2 && $eml === 1 && $dm === 2 && $soc === 1 && $ob === 1 && $bo === 1) {
+            return true;
+        }
+        if ($myi === 1 && $inb === 1 && $eml === 1 && $dm === 1 && $soc === 1 && $ob === 1 && $bo === 1) {
+            return true;
+        }
+        return false;
+    }
 
     /**
      * Resolve standardized sub-category name from raw assessment
@@ -671,7 +723,7 @@ class AutoDistributionEngineService
             return 'OUTBOND';
         }
 
-        // 3. Email incoming (Presisi Validasi Master NAKER: Email Outbound vs Email Inbound)
+        // 3. Email (CSO EMAIL pada service EMAIL_INBOUND / EMAIL_OUTBOUND di Master NAKER dipetakan sebagai EMAIL kecuali Outbound Call/Reguler)
         if ($rawChannel === 'Email' || str_contains($u, 'EMAIL') || str_contains($u, 'MAIL')) {
             if ($nakerCaches) {
                 $rawName = (string)($asm->agent_name ?? ($asm->agent?->name ?? ''));
@@ -679,8 +731,8 @@ class AutoDistributionEngineService
                 $cso = NakerVerificationService::classifyCso($rawName, $nik, $nakerCaches);
                 if (!empty($cso['employee'])) {
                     $asn = $nakerCaches['assignments']->get($cso['employee']->id) ?? null;
-                    $emSvcCode = strtoupper((string)($asn->service?->code ?? ''));
-                    if ($asn && (($emSvcCode === '' && $asn->service_id == 5) || str_contains($emSvcCode, 'OUTBOUND') || str_contains(strtoupper($asn->service?->name ?? ''), 'OUTBOUND'))) {
+                    $subSvc = strtoupper((string)($asn->sub_service ?? ''));
+                    if ($asn && $subSvc !== 'CSO EMAIL' && (str_contains($u, 'OUTBOUND REGULER') || str_contains($u, 'OUTBOND REGULER'))) {
                         return 'OUTBOND';
                     }
                 }
@@ -705,8 +757,11 @@ class AutoDistributionEngineService
             return 'INBOUND';
         }
 
-        // 5. Socmed (Social Media Comments & DM)
-        if ($rawChannel === 'Socmed' || str_contains($u, 'SOCMED') || str_contains($u, 'SOSMED') || str_contains($u, 'SOCIAL') || str_contains($u, 'INSTAGRAM')) {
+        // 5. Socmed & Omni DM: #OMNI (Tickets Summary) masuk ke DIGI DM, sedangkan iCRM Socmed non-OMNI masuk ke SOSMED
+        if ($rawChannel === 'Socmed' || str_contains($u, 'SOCMED') || str_contains($u, 'SOSMED') || str_contains($u, 'SOCIAL') || str_contains($u, 'INSTAGRAM') || str_contains($u, '#OMNI') || str_contains($u, 'SUMMARY')) {
+            if (str_contains($u, '#OMNI') || str_contains($u, 'TICKETS_SUMMARY') || str_contains($u, 'TICKET_SUMMARY') || !empty($asm->omni_ticket_id)) {
+                return 'DIGI DM';
+            }
             return 'SOSMED';
         }
 
@@ -969,9 +1024,11 @@ class AutoDistributionEngineService
             ];
         }
 
-        $isOmniOrSocmed = str_contains(strtolower((string)($cand->source_file ?? '')), 'summary')
-                       || str_contains(strtolower((string)($cand->source_file ?? '')), 'omni')
-                       || str_contains(strtoupper((string)($cand->hashtag ?? '')), '#OMNI')
+        $isOmniFileOrTag = !empty($cand->omni_ticket_id)
+                        || str_contains(strtolower((string)($cand->source_file ?? '')), 'summary')
+                        || str_contains(strtolower((string)($cand->source_file ?? '')), 'omni')
+                        || str_contains(strtoupper((string)($cand->hashtag ?? '')), '#OMNI');
+        $isOmniOrSocmed = $isOmniFileOrTag
                        || $ticketChannel === 'Socmed' || $ticketChannel === 'Digilive';
 
         if ($isOmniOrSocmed && !$validatedLayanan) {
@@ -982,15 +1039,16 @@ class AutoDistributionEngineService
             } elseif ($agentMasterChannel === 'Socmed' || $agentMasterChannel === 'Sosmed') {
                 $ticketChannel = 'Socmed';
                 $agentServiceId = $resolveSvcId('SOCMED', 3);
-                $validatedLayanan = 'SOSMED';
+                // Omni (Tickets Summary / #OMNI) diklasifikasikan sebagai DIGI DM (2W Awal), iCRM Socmed sebagai SOSMED (2W Akhir)
+                $validatedLayanan = $isOmniFileOrTag ? 'DIGI DM' : 'SOSMED';
             }
         }
 
         // ---------------------------------------------------------------------
         // 5. ATURAN SOCMED & BACK OFFICE
         // ---------------------------------------------------------------------
-        if ($ticketChannel === 'Socmed' && ($agentMasterChannel === 'Socmed' || $agentMasterChannel === 'Sosmed')) {
-            $validatedLayanan = 'SOSMED';
+        if ($ticketChannel === 'Socmed' && ($agentMasterChannel === 'Socmed' || $agentMasterChannel === 'Sosmed') && !$validatedLayanan) {
+            $validatedLayanan = $isOmniFileOrTag ? 'DIGI DM' : 'SOSMED';
         }
         if ($ticketChannel === 'Back Office' && $agentMasterChannel === 'Back Office') {
             $validatedLayanan = 'BACK OFFICE';
@@ -1073,8 +1131,18 @@ class AutoDistributionEngineService
         $period = SamplingTargetEngineService::getOrCreatePeriod($periodCode);
         SamplingTargetEngineService::generatePeriodTargets($periodCode);
 
-        // 1. Resolve service (layanan) composition targets (priority: passed custom -> saved period -> Skema 197 Bucket 11)
-        $serviceTargets = self::DAILY_SERVICE_TARGETS;
+        $targetDate = $dateStr ? Carbon::parse($dateStr) : now();
+        $targetDateString = $targetDate->format('Y-m-d');
+        $halfPeriodKey = SamplingTargetEngineService::getHalfPeriodKey($targetDate); // '2w_awal' (tgl 1-15) | '2w_akhir' (tgl 16-akhir)
+        $remainingWorkDaysInHalf = SamplingTargetEngineService::getRemainingWorkDaysInHalf($targetDate);
+
+        // 1. Resolve service (layanan) composition targets
+        // Default Skema Baru: 10 Digilive (MYICON) + 3 Inbound = 13 + 1 DM/Sosmed (2W Awal Full DM, 2W Akhir Full Sosmed) = 14/hr
+        // Email masuk Under-Team 145 (kondisional max 1/hr), BO & OB di luar Under-Team 145 (kondisional max 1/hr jika ada data).
+        $defaultSvcForDate = self::getDefaultServiceTargetsForDate($targetDate);
+        $serviceTargets = $defaultSvcForDate;
+        $isUsingDefaultServiceSchema = true;
+
         if (!empty($customServiceTargets)) {
             $cleanedSvc = [];
             foreach ($customServiceTargets as $k => $v) {
@@ -1082,27 +1150,41 @@ class AutoDistributionEngineService
             }
             $serviceTargets = [
                 'INBOUND'     => isset($cleanedSvc['INBOUND']) ? $cleanedSvc['INBOUND'] : 3,
-                'EMAIL'       => isset($cleanedSvc['EMAIL']) ? $cleanedSvc['EMAIL'] : 1,
-                'DIGI DM'     => isset($cleanedSvc['DIGI DM']) ? $cleanedSvc['DIGI DM'] : (isset($cleanedSvc['DIGI_DM']) ? $cleanedSvc['DIGI_DM'] : 0),
-                'SOSMED'      => isset($cleanedSvc['SOSMED']) ? $cleanedSvc['SOSMED'] : (isset($cleanedSvc['SOCMED']) ? $cleanedSvc['SOCMED'] : 0),
-                'MYICON'      => isset($cleanedSvc['MYICON']) ? $cleanedSvc['MYICON'] : (isset($cleanedSvc['MY ICON']) ? $cleanedSvc['MY ICON'] : 7),
+                'EMAIL'       => isset($cleanedSvc['EMAIL']) ? $cleanedSvc['EMAIL'] : 0,
+                'DIGI DM'     => isset($cleanedSvc['DIGI DM']) ? $cleanedSvc['DIGI DM'] : (isset($cleanedSvc['DIGI_DM']) ? $cleanedSvc['DIGI_DM'] : ($defaultSvcForDate['DIGI DM'] ?? 0)),
+                'SOSMED'      => isset($cleanedSvc['SOSMED']) ? $cleanedSvc['SOSMED'] : (isset($cleanedSvc['SOCMED']) ? $cleanedSvc['SOCMED'] : ($defaultSvcForDate['SOSMED'] ?? 0)),
+                'MYICON'      => isset($cleanedSvc['MYICON']) ? $cleanedSvc['MYICON'] : (isset($cleanedSvc['MY ICON']) ? $cleanedSvc['MY ICON'] : 10),
                 'OUTBOND'     => isset($cleanedSvc['OUTBOND']) ? $cleanedSvc['OUTBOND'] : (isset($cleanedSvc['OUTBOUND']) ? $cleanedSvc['OUTBOUND'] : 0),
                 'BACK OFFICE' => isset($cleanedSvc['BACK OFFICE']) ? $cleanedSvc['BACK OFFICE'] : (isset($cleanedSvc['BACK_OFFICE']) ? $cleanedSvc['BACK_OFFICE'] : 0),
             ];
+            if (self::isDefaultOrLegacyServicePreset($serviceTargets)) {
+                $serviceTargets = $defaultSvcForDate;
+                $isUsingDefaultServiceSchema = true;
+            } else {
+                $isUsingDefaultServiceSchema = false;
+            }
             $period->update(['daily_service_composition' => $serviceTargets]);
         } elseif (!empty($period->daily_service_composition) && is_array($period->daily_service_composition)) {
-            $serviceTargets = [
+            $savedSvc = [
                 'INBOUND'     => max(0, (int)($period->daily_service_composition['INBOUND'] ?? 3)),
-                'EMAIL'       => max(0, (int)($period->daily_service_composition['EMAIL'] ?? 1)),
+                'EMAIL'       => max(0, (int)($period->daily_service_composition['EMAIL'] ?? 0)),
                 'DIGI DM'     => max(0, (int)($period->daily_service_composition['DIGI DM'] ?? ($period->daily_service_composition['DIGI_DM'] ?? 0))),
                 'SOSMED'      => max(0, (int)($period->daily_service_composition['SOSMED'] ?? ($period->daily_service_composition['SOCMED'] ?? 0))),
-                'MYICON'      => max(0, (int)($period->daily_service_composition['MYICON'] ?? ($period->daily_service_composition['MY ICON'] ?? 7))),
+                'MYICON'      => max(0, (int)($period->daily_service_composition['MYICON'] ?? ($period->daily_service_composition['MY ICON'] ?? 10))),
                 'OUTBOND'     => max(0, (int)($period->daily_service_composition['OUTBOND'] ?? ($period->daily_service_composition['OUTBOUND'] ?? 0))),
                 'BACK OFFICE' => max(0, (int)($period->daily_service_composition['BACK OFFICE'] ?? ($period->daily_service_composition['BACK_OFFICE'] ?? 0))),
             ];
+            if (self::isDefaultOrLegacyServicePreset($savedSvc)) {
+                $serviceTargets = $defaultSvcForDate;
+                $isUsingDefaultServiceSchema = true;
+                $period->update(['daily_service_composition' => $serviceTargets]);
+            } else {
+                $serviceTargets = $savedSvc;
+                $isUsingDefaultServiceSchema = false;
+            }
         }
 
-        // 2. Resolve category composition targets (Default Skema Baru: Keluhan 5, Informasi 5, Gangguan 1, Permohonan 0)
+        // 2. Resolve category composition targets (Default Skema 14: Keluhan 6, Informasi 6, Gangguan 2, Permohonan 0)
         $categoryTargets = self::DAILY_CATEGORY_TARGETS;
         if (!empty($customCategoryTargets)) {
             $cleaned = [];
@@ -1110,41 +1192,42 @@ class AutoDistributionEngineService
                 $cleaned[strtoupper(trim((string)$k))] = max(0, (int)$v);
             }
             $categoryTargets = [
-                'INFORMASI'  => isset($cleaned['INFORMASI']) ? $cleaned['INFORMASI'] : 5,
-                'GANGGUAN'   => isset($cleaned['GANGGUAN']) ? $cleaned['GANGGUAN'] : 1,
-                'KELUHAN'    => isset($cleaned['KELUHAN']) ? $cleaned['KELUHAN'] : 5,
+                'INFORMASI'  => isset($cleaned['INFORMASI']) ? $cleaned['INFORMASI'] : 6,
+                'GANGGUAN'   => isset($cleaned['GANGGUAN']) ? $cleaned['GANGGUAN'] : 2,
+                'KELUHAN'    => isset($cleaned['KELUHAN']) ? $cleaned['KELUHAN'] : 6,
                 'PERMOHONAN' => isset($cleaned['PERMOHONAN']) ? $cleaned['PERMOHONAN'] : 0,
             ];
             $period->update(['daily_category_composition' => $categoryTargets]);
         } elseif (!empty($period->daily_category_composition) && is_array($period->daily_category_composition)) {
-            $categoryTargets = [
-                'INFORMASI'  => max(0, (int)($period->daily_category_composition['INFORMASI'] ?? 5)),
-                'GANGGUAN'   => max(0, (int)($period->daily_category_composition['GANGGUAN'] ?? 1)),
-                'KELUHAN'    => max(0, (int)($period->daily_category_composition['KELUHAN'] ?? 5)),
+            $savedCat = [
+                'INFORMASI'  => max(0, (int)($period->daily_category_composition['INFORMASI'] ?? 6)),
+                'GANGGUAN'   => max(0, (int)($period->daily_category_composition['GANGGUAN'] ?? 2)),
+                'KELUHAN'    => max(0, (int)($period->daily_category_composition['KELUHAN'] ?? 6)),
                 'PERMOHONAN' => max(0, (int)($period->daily_category_composition['PERMOHONAN'] ?? 0)),
             ];
+            $savedCatSum = array_sum($savedCat);
+            if ($isUsingDefaultServiceSchema && in_array($savedCatSum, [3, 10, 11, 15], true)) {
+                $categoryTargets = self::DAILY_CATEGORY_TARGETS;
+                $period->update(['daily_category_composition' => $categoryTargets]);
+            } else {
+                $categoryTargets = $savedCat;
+            }
         }
 
         $catSum = array_sum($categoryTargets);
         $svcSum = array_sum($serviceTargets);
 
-        // Deteksi Skema 197 (Myicon 1x, Email 2x max 2/minggu, Inbound 2x max 3/hari; BO & OB di luar Q-Apps)
-        $isScheme197 = (
-            ((int)($serviceTargets['BACK OFFICE'] ?? 0) === 0 && (int)($serviceTargets['OUTBOND'] ?? 0) === 0 && (int)($serviceTargets['MYICON'] ?? 0) >= 5)
-            || ((int)($period->weekly_quota_targets['total'] ?? ($period->cso_sampling_policy['target_per_qa'] ?? 0)) === 197)
-        );
+        $isDefaultUnderTeamMode = $isUsingDefaultServiceSchema || (($options['use_under_team_2w'] ?? true) && $activeMode === 'layanan');
 
-        // Penentuan total kuota harian per QA mengacu langsung pada mode aktif (layanan vs kategori)
+        // Penentuan total kuota dasar harian per QA (Default = 14: 10 MYICON + 3 INBOUND + 1 DM/Sosmed; + kondisional Email/BO/OB)
         if ($activeMode === 'layanan') {
             $dailyTotalPerQa = ($svcSum > 0) ? $svcSum : ($catSum > 0 ? $catSum : self::DAILY_TOTAL_PER_QA_BAKU);
         } else {
             $dailyTotalPerQa = ($catSum > 0) ? $catSum : ($svcSum > 0 ? $svcSum : self::DAILY_TOTAL_PER_QA_BAKU);
         }
 
-        $targetDate = $dateStr ? Carbon::parse($dateStr) : now();
-        $targetDateString = $targetDate->format('Y-m-d');
-
-        // Load Kluster A/B/C/D, Weekly CSO Mode (1x Wajib / 2x Opsional), Sub-Category Checklist, & QA Custom Exceptions
+        // Load Under-Team Q-Apps Roster (~145 CSO) + Kluster A/B/C/D (fallback kompatibilitas), Weekly CSO Mode, Checklist & Rules
+        $underTeamRoster = SamplingTargetEngineService::getUnderTeamRoster();
         $clusterData = SamplingTargetEngineService::getOrBuildCsoClusters($period);
         $agentClusterMap = $clusterData['agent_cluster_map'] ?? [];
         $activeWeekKey = SamplingTargetEngineService::getActiveWeekKey($targetDate);
@@ -1342,15 +1425,40 @@ class AutoDistributionEngineService
             SamplingAssignment::whereIn('id', $mismatchedAssignedIds)->update(['status' => 'CANCELLED']);
         }
 
-        // 2b. Fetch already assigned tickets in this period to enforce anti-duplicate & count per CSO identity per QA
+        // 2b. Fetch already assigned tickets in this period to enforce anti-duplicate & track per-QA 2-Week progress
+        $underTeamKeySet = [];
+        $underTeamByGroup = [
+            'DIGILIVE'    => [],
+            'INBOUND'     => [],
+            'DM_SOSMED'   => [],
+            'EMAIL'       => [],
+            'BACK OFFICE' => [],
+            'OUTBOND'     => [],
+        ];
+        foreach ($underTeamRoster['all_operational'] as $rosterAg) {
+            $agKeys = self::getCsoIdentityKeys($rosterAg->nik, $rosterAg->name, $rosterAg->id);
+            $g = $rosterAg->service_group ?? 'INBOUND';
+            if (!isset($underTeamByGroup[$g])) $underTeamByGroup[$g] = [];
+            $underTeamByGroup[$g][] = ['agent' => $rosterAg, 'keys' => $agKeys];
+            if (!in_array($g, ['BACK OFFICE', 'OUTBOND'], true)) {
+                foreach ($agKeys as $uk) {
+                    $underTeamKeySet[$uk] = true;
+                }
+            }
+        }
+
         $existingAssignments = SamplingAssignment::with(['assessment', 'agent'])->where('sampling_period_id', $period->id)->get();
         $assignedTicketIds = [];
         $assignedAssessmentIds = [];
-        $agentsAssignedToday = [];      // [ csoKey => count ]
-        $agentCountPerQa = [];          // [ qaName => [ csoKey => count ] ]
-        $csoOverallCount = [];          // [ csoKey => total_active_or_completed ]
+        $agentsAssignedToday = [];      // [ csoKey => global count today ] (soft penalty antar QA)
+        $qaAgentsAssignedToday = [];    // [ qaName => [ csoKey => count today ] ] (strict max 1/QA/hari)
+        $agentCountPerQa = [];          // [ qaName => [ csoKey => monthly count ] ]
+        $halfAgentCountPerQa = [];      // [ qaName => [ csoKey => half-period count (2w_awal / 2w_akhir) ] ]
+        $csoOverallCount = [];          // [ csoKey => monthly total active_or_completed ]
+        $csoHalfOverallCount = [];      // [ csoKey => 2-week period total active_or_completed ]
         $weeklyServiceCountPerQa = [];  // [ qaName => [ svc => count in activeWeekKey ] ]
         $monthlyServiceCountPerQa = []; // [ qaName => [ svc => count in month ] ]
+        $halfServiceDaysPerQa = [];     // [ qaName => [ svc => [ 'Y-m-d' => true ] ] ]
 
         foreach ($existingAssignments as $ea) {
             $qa = $ea->evaluator_name;
@@ -1391,18 +1499,35 @@ class AutoDistributionEngineService
                 if (!isset($agentCountPerQa[$qa])) {
                     $agentCountPerQa[$qa] = [];
                 }
+                if (!isset($halfAgentCountPerQa[$qa])) {
+                    $halfAgentCountPerQa[$qa] = [];
+                }
                 $csoKeyInc($agentCountPerQa[$qa], $csoKeys);
                 $csoKeyInc($csoOverallCount, $csoKeys);
 
                 $eaSvc = self::resolveLayanan($ea->assessment ?: $ea, $nakerCaches);
                 $monthlyServiceCountPerQa[$qa][$eaSvc] = ($monthlyServiceCountPerQa[$qa][$eaSvc] ?? 0) + 1;
+
+                $eaHalfKey = $ea->assigned_at ? SamplingTargetEngineService::getHalfPeriodKey($ea->assigned_at) : '2w_awal';
+                if ($eaHalfKey === $halfPeriodKey) {
+                    $csoKeyInc($halfAgentCountPerQa[$qa], $csoKeys);
+                    $csoKeyInc($csoHalfOverallCount, $csoKeys);
+                    if ($ea->assigned_at) {
+                        $halfServiceDaysPerQa[$qa][$eaSvc][$ea->assigned_at->format('Y-m-d')] = true;
+                    }
+                }
+
                 if ($ea->assigned_at && SamplingTargetEngineService::getActiveWeekKey($ea->assigned_at) === $activeWeekKey) {
                     $weeklyServiceCountPerQa[$qa][$eaSvc] = ($weeklyServiceCountPerQa[$qa][$eaSvc] ?? 0) + 1;
                 }
 
-                // Track CSOs who already have an assignment on targetDate across ALL QAs
+                // Track CSOs who already have an assignment on targetDate (per QA strictly + globally for balancing)
                 if ($ea->assigned_at && $ea->assigned_at->isSameDay($targetDateCarbon)) {
                     $csoKeyInc($agentsAssignedToday, $csoKeys);
+                    if (!isset($qaAgentsAssignedToday[$qa])) {
+                        $qaAgentsAssignedToday[$qa] = [];
+                    }
+                    $csoKeyInc($qaAgentsAssignedToday[$qa], $csoKeys);
                 }
             }
         }
@@ -1621,11 +1746,12 @@ class AutoDistributionEngineService
             throw new \Exception("Tiket transaksi mentah CRM yang memenuhi aturan tanggal harian (transaksi H-1 / maksimal {$allowedMaxPastDays} hari terakhir) belum tersedia di pool cadangan. Pastikan file tarikan CRM harian terbaru telah diunggah di Modul 7.");
         }
 
-        // Shuffle each fine-grained pool for fairness, then prioritize least-sampled CSOs in this period
+        // Shuffle each fine-grained pool for fairness, then prioritize least-sampled CSOs in active 2-week window first
         foreach ($categorizedServicePools as $cKey => $svcs) {
             foreach ($svcs as $sKey => $col) {
-                $categorizedServicePools[$cKey][$sKey] = $col->shuffle()->sortBy(function($cand) use ($resolveCsoKeys, $csoKeyMax, $csoOverallCount) {
-                    return $csoKeyMax($csoOverallCount, $resolveCsoKeys($cand));
+                $categorizedServicePools[$cKey][$sKey] = $col->shuffle()->sortBy(function($cand) use ($resolveCsoKeys, $csoKeyMax, $csoHalfOverallCount, $csoOverallCount) {
+                    $keys = $resolveCsoKeys($cand);
+                    return ($csoKeyMax($csoHalfOverallCount, $keys) * 100) + $csoKeyMax($csoOverallCount, $keys);
                 })->values();
             }
         }
@@ -1707,8 +1833,12 @@ class AutoDistributionEngineService
         $svcIdsByCode = $nakerCaches['services_by_code'] ?? [];
         $resolveCanonicalChannelInfo = function($layanan, $candidate) use ($svcIdsByCode) {
             return match ($layanan) {
-                'EMAIL' => ['Email', $svcIdsByCode['EMAIL_INBOUND'] ?? ($svcIdsByCode['EMAIL'] ?? ($candidate->validated_service_id ?? 4))],
-                'DIGI DM', 'MYICON' => ['Digilive', $svcIdsByCode['DIGILIVE'] ?? ($candidate->validated_service_id ?? 2)],
+                'EMAIL' => ['Email', $svcIdsByCode['EMAIL_INBOUND'] ?? ($svcIdsByCode['EMAIL_OUTBOUND'] ?? ($svcIdsByCode['EMAIL'] ?? ($candidate->validated_service_id ?? 4)))],
+                'MYICON' => ['Digilive', $svcIdsByCode['DIGILIVE'] ?? ($candidate->validated_service_id ?? 2)],
+                'DIGI DM' => [
+                    $candidate?->validated_channel ?: 'Digilive',
+                    $candidate?->validated_service_id ?? ($svcIdsByCode['SOCMED'] ?? ($svcIdsByCode['DIGILIVE'] ?? 2)),
+                ],
                 'SOSMED' => ['Socmed', $svcIdsByCode['SOCMED'] ?? ($candidate->validated_service_id ?? 3)],
                 'OUTBOND' => ['Outbound Call', $svcIdsByCode['OUTBOUND_CALL'] ?? ($candidate->validated_service_id ?? 6)],
                 'BACK OFFICE' => ['Back Office', $svcIdsByCode['BACK_OFFICE'] ?? ($candidate->validated_service_id ?? 7)],
@@ -1794,47 +1924,39 @@ class AutoDistributionEngineService
             return array_values(array_unique($missing));
         };
 
-        // Helper: Per-Service Bucket Capacity (Harian, Mingguan Email max 2/mgg, Bulanan 133/8/56) & Multiplier CSO
-        $getMaxCsoForService = function (string $svc) use ($isScheme197, $explicitCsoMode, $enforceServiceCaps): int {
+        // Helper: Per-Service Bucket Capacity (Default Skema 14: 10 MYICON + 3 INBOUND + 1 DM/Sosmed; Email/BO/OB kondisional)
+        $getMaxCsoForService = function (string $svc) use ($explicitCsoMode): int {
             if ($explicitCsoMode !== null) {
                 return $explicitCsoMode;
-            }
-            if ($isScheme197 && $enforceServiceCaps && isset(self::SERVICE_QUOTA_SCHEMA_197[$svc])) {
-                return (int)self::SERVICE_QUOTA_SCHEMA_197[$svc]['max_per_cso'];
             }
             return self::MAX_PER_AGENT_PER_QA_MONTHLY;
         };
 
         $canAssignServiceForQa = function (string $qaName, string $svc, bool $allowDailyFlex = false) use (
             &$serviceCountPerQa,
-            &$weeklyServiceCountPerQa,
-            &$monthlyServiceCountPerQa,
             $serviceTargets,
-            $isScheme197,
-            $enforceServiceCaps
+            $enforceServiceCaps,
+            $isUsingDefaultServiceSchema
         ): bool {
-            if ($enforceServiceCaps) {
+            if ($enforceServiceCaps && !$allowDailyFlex) {
                 $dailyCap = (int)($serviceTargets[$svc] ?? 0);
                 if ($dailyCap <= 0) {
                     return false;
                 }
-                if (!$allowDailyFlex && ($serviceCountPerQa[$qaName][$svc] ?? 0) >= $dailyCap) {
+                if (($serviceCountPerQa[$qaName][$svc] ?? 0) >= $dailyCap) {
                     return false;
                 }
-            }
-            if ($isScheme197 && isset(self::SERVICE_QUOTA_SCHEMA_197[$svc])) {
-                $rule = self::SERVICE_QUOTA_SCHEMA_197[$svc];
-                if ($rule['weekly_cap'] !== null && ($weeklyServiceCountPerQa[$qaName][$svc] ?? 0) >= (int)$rule['weekly_cap']) {
-                    return false;
-                }
-                if ($rule['monthly_cap'] !== null && ($monthlyServiceCountPerQa[$qaName][$svc] ?? 0) >= (int)$rule['monthly_cap']) {
-                    return false;
+                if ($isUsingDefaultServiceSchema && in_array($svc, ['DIGI DM', 'SOSMED'], true)) {
+                    $dmSocSum = ($serviceCountPerQa[$qaName]['DIGI DM'] ?? 0) + ($serviceCountPerQa[$qaName]['SOSMED'] ?? 0);
+                    if ($dmSocSum >= 1) {
+                        return false;
+                    }
                 }
             }
             return true;
         };
 
-        // Helper: Find best eligible candidate honoring Kluster A/B/C/D, Per-Service CSO Multiplier, Weekly/Monthly Caps, & Sub-Category Checklist
+        // Helper: Find best eligible candidate honoring Per-QA Under-Team 2-Week 1x rule, Per-QA Same-Day uniqueness, & Equity
         $findBestCandidate = function (
             string $qaName,
             array $allowedCategories,
@@ -1844,14 +1966,19 @@ class AutoDistributionEngineService
             bool $allowOptional2x,
             bool $allowCrossCluster,
             int $maxTodayPerAgent,
-            bool $allowDailyFlex = false
+            bool $allowDailyFlex = false,
+            bool $underTeamOnly = false
         ) use (
             &$categorizedServicePools,
             &$assignedTicketIds,
             &$assignedAssessmentIds,
             &$agentsAssignedToday,
+            &$qaAgentsAssignedToday,
             &$agentCountPerQa,
+            &$halfAgentCountPerQa,
             &$csoOverallCount,
+            &$csoHalfOverallCount,
+            $underTeamKeySet,
             $qaNames,
             $resolveAgentId,
             $resolveCsoKeys,
@@ -1859,15 +1986,14 @@ class AutoDistributionEngineService
             $agentClusterMap,
             $resolveQaCluster,
             $getMaxCsoForService,
-            $canAssignServiceForQa
+            $canAssignServiceForQa,
+            $isDefaultUnderTeamMode
         ) {
             $qaActiveCluster = $resolveQaCluster($qaName);
             $bestPick = null;
-            $bestRank = 999;
+            $bestScore = PHP_INT_MAX;
 
-            foreach ($allowedCategories as $cat) {
-                // Isolasi ceklis sub-kategori per kategori: jika $subCategoryChecklist berbentuk map per-kategori,
-                // ambil hanya checklist milik kategori $cat; jika berbentuk flat array (mis. Pengecualian QA), gunakan langsung.
+            foreach ($allowedCategories as $catIdx => $cat) {
                 $isScopedChecklist = array_key_exists('INFORMASI', $subCategoryChecklist)
                     || array_key_exists('GANGGUAN', $subCategoryChecklist)
                     || array_key_exists('KELUHAN', $subCategoryChecklist)
@@ -1895,15 +2021,33 @@ class AutoDistributionEngineService
                         $agId = $resolveAgentId($cand);
                         $csoKeys = $resolveCsoKeys($cand, $agId);
 
-                        // Anti-double sampling today per CSO identity (strict across NAME: & NIK:)
-                        if ($csoKeyMax($agentsAssignedToday, $csoKeys) >= $maxTodayPerAgent) continue;
+                        // Under-Team Filter: pastikan slot 145 Q-Apps hanya mengambil CSO Under-Team (diluar BO & OB)
+                        if ($underTeamOnly && !empty($underTeamKeySet)) {
+                            $inUnderTeam = false;
+                            foreach ($csoKeys as $ck) {
+                                if (isset($underTeamKeySet[$ck])) {
+                                    $inUnderTeam = true;
+                                    break;
+                                }
+                            }
+                            if (!$inUnderTeam) continue;
+                        }
 
-                        // Per-Service Cap: Myicon MAX 1x/CSO/QA; Email & Inbound MAX 2x/CSO/QA (3x mutlak dilarang)
+                        // Strict Same-Day Uniqueness PER QA (1 nama CSO max 1 tiket/hari pada bucket QA tsb)
+                        if ($csoKeyMax($qaAgentsAssignedToday[$qaName] ?? [], $csoKeys) >= $maxTodayPerAgent) continue;
+
+                        // Hard Monthly Cap (Max 2x/bln/QA)
                         $currentQaAgentCount = $csoKeyMax($agentCountPerQa[$qaName] ?? [], $csoKeys);
                         if ($currentQaAgentCount >= $svcMaxCso) continue;
 
-                        // Utamakan 1x lebih dulu kecuali mode 2x diizinkan untuk service yg mendukung 2x
-                        if (!$allowOptional2x && $currentQaAgentCount >= 1) continue;
+                        // Active 2-Week Window Cap: wajib mengacu ke CSO team QA yang BELUM ke-sampling 1x pada periode 2-week tsb
+                        $qaHalfCount = $csoKeyMax($halfAgentCountPerQa[$qaName] ?? [], $csoKeys);
+                        if ($isDefaultUnderTeamMode) {
+                            if (!$allowOptional2x && $qaHalfCount >= 1) continue;
+                            if ($allowOptional2x && $qaHalfCount >= 2) continue;
+                        } else {
+                            if (!$allowOptional2x && $currentQaAgentCount >= 1) continue;
+                        }
 
                         $csoDone = $csoKeyMax($csoOverallCount, $csoKeys);
                         if ($csoDone >= (count($qaNames) * $svcMaxCso)) continue;
@@ -1911,7 +2055,6 @@ class AutoDistributionEngineService
                         $inActiveCluster = ($qaActiveCluster === null) || (($agentClusterMap[$agId] ?? null) === $qaActiveCluster);
                         if (!$allowCrossCluster && !$inActiveCluster) continue;
 
-                        // Mode Ketat hanya mengikat kategori yang memiliki sub-kategori tercentang; kategori kosong checklist tetap bebas
                         $matchesSub = empty($catSubChecklist) ? true : self::matchesSubCategoryList($cand, $catSubChecklist);
                         if ($strictSubCat && !empty($catSubChecklist) && !$matchesSub) continue;
 
@@ -1922,51 +2065,26 @@ class AutoDistributionEngineService
                             'LIVECHAT', 'LIVE CHAT', 'BELUM TERKLASIFIKASI (ICRM)',
                         ], true);
 
-                        // Prioritaskan sub-kategori terpilih (#1) sebelum klaster/fallback jika kategori punya ceklis
-                        if (!empty($catSubChecklist)) {
-                            if ($matchesSub) {
-                                if ($currentQaAgentCount === 0 && $inActiveCluster) {
-                                    $rank = 1;
-                                } elseif ($currentQaAgentCount === 0) {
-                                    $rank = 2;
-                                } elseif ($inActiveCluster) {
-                                    $rank = 3;
-                                } else {
-                                    $rank = 4;
-                                }
-                            } else {
-                                if ($currentQaAgentCount === 0 && $inActiveCluster) {
-                                    $rank = 5;
-                                } elseif ($currentQaAgentCount === 0) {
-                                    $rank = 6;
-                                } elseif ($inActiveCluster) {
-                                    $rank = 7;
-                                } else {
-                                    $rank = 8;
-                                }
-                            }
-                        } else {
-                            if ($currentQaAgentCount === 0 && $inActiveCluster) {
-                                $rank = 1;
-                            } elseif ($currentQaAgentCount === 0) {
-                                $rank = 2;
-                            } elseif ($inActiveCluster) {
-                                $rank = 3;
-                            } else {
-                                $rank = 4;
-                            }
-                        }
+                        // Scoring prioritas adil & merata:
+                        // 1. Non-placeholder & kecocokan checklist sub-kategori
+                        // 2. CSO yang belum disentuh QA manapun hari ini (sebar merata lintas QA)
+                        // 3. CSO dengan jumlah sampling paling rendah di periode 2-week berjalan (hapus sampling terendah / pincang)
+                        // 4. Urutan kategori defisit + preferensi klaster
+                        $globalTodayCount = $csoKeyMax($agentsAssignedToday, $csoKeys);
+                        $overallHalf = $csoKeyMax($csoHalfOverallCount, $csoKeys);
+                        $score = 0;
+                        if ($isPlaceholderSub) $score += 200000;
+                        if (!empty($catSubChecklist) && !$matchesSub) $score += 100000;
+                        if ($qaHalfCount > 0) $score += ($qaHalfCount * 50000);
+                        $score += ($globalTodayCount * 10000);
+                        $score += (min($overallHalf, 50) * 100);
+                        $score += ($catIdx * 20);
+                        if (!$inActiveCluster) $score += 5;
 
-                        if ($isPlaceholderSub) {
-                            $rank += 8;
-                        } elseif (!empty($catSubChecklist) && !$matchesSub) {
-                            $rank += 2;
-                        }
-
-                        if ($rank < $bestRank) {
-                            $bestRank = $rank;
+                        if ($score < $bestScore) {
+                            $bestScore = $score;
                             $bestPick = [$cand, $cat, $svc, $idx];
-                            if ($rank === 1) {
+                            if ($score === 0) {
                                 return $bestPick;
                             }
                         }
@@ -1983,14 +2101,19 @@ class AutoDistributionEngineService
             &$assignedTicketIds,
             &$assignedAssessmentIds,
             &$agentsAssignedToday,
+            &$qaAgentsAssignedToday,
             &$csoOverallCount,
+            &$csoHalfOverallCount,
             &$agentCountPerQa,
+            &$halfAgentCountPerQa,
             &$serviceCountPerQa,
             &$weeklyServiceCountPerQa,
             &$monthlyServiceCountPerQa,
+            &$halfServiceDaysPerQa,
             &$allocatedPerQa,
             &$allocatedSubCategories,
             &$recordsToInsert,
+            $targetDateString,
             $resolveAgentId,
             $resolveCsoKeys,
             $csoKeyMax,
@@ -2014,11 +2137,23 @@ class AutoDistributionEngineService
             $assignedAssessmentIds[$foundCandidate->id] = true;
 
             $csoKeyInc($agentsAssignedToday, $csoKeys);
+            if (!isset($qaAgentsAssignedToday[$qaName])) {
+                $qaAgentsAssignedToday[$qaName] = [];
+            }
+            $csoKeyInc($qaAgentsAssignedToday[$qaName], $csoKeys);
+
             $csoKeyInc($csoOverallCount, $csoKeys);
+            $csoKeyInc($csoHalfOverallCount, $csoKeys);
             if (!isset($agentCountPerQa[$qaName])) {
                 $agentCountPerQa[$qaName] = [];
             }
             $csoKeyInc($agentCountPerQa[$qaName], $csoKeys);
+            if (!isset($halfAgentCountPerQa[$qaName])) {
+                $halfAgentCountPerQa[$qaName] = [];
+            }
+            $csoKeyInc($halfAgentCountPerQa[$qaName], $csoKeys);
+            $halfServiceDaysPerQa[$qaName][$foundLayanan][$targetDateString] = true;
+
             $qaCsoTotalNow = $csoKeyMax($agentCountPerQa[$qaName], $csoKeys);
             $serviceCountPerQa[$qaName][$foundLayanan] = ($serviceCountPerQa[$qaName][$foundLayanan] ?? 0) + 1;
             $weeklyServiceCountPerQa[$qaName][$foundLayanan] = ($weeklyServiceCountPerQa[$qaName][$foundLayanan] ?? 0) + 1;
@@ -2077,6 +2212,10 @@ class AutoDistributionEngineService
             ];
         };
 
+        $allowCrossClusterDefault = !$strictCluster || $isDefaultUnderTeamMode;
+        $allowOpt2xExplicit = ($explicitCsoMode !== null && $explicitCsoMode >= 2);
+        $baseUnderTeamOnly = $isDefaultUnderTeamMode;
+
         // FASE 0: Pengecualian Distribusi per QA (Prioritas Kejar Kategori / Sub-Kategori Belum Achieve)
         $exceptionQaNames = [];
         $allLayananList = ['MYICON', 'DIGI DM', 'INBOUND', 'EMAIL', 'SOSMED', 'OUTBOND', 'BACK OFFICE'];
@@ -2103,18 +2242,15 @@ class AutoDistributionEngineService
                     $allowedExCats = ['INFORMASI', 'KELUHAN', 'GANGGUAN', 'PERMOHONAN'];
                 }
 
-                $allow2xEx = $explicitCsoMode !== null ? ($explicitCsoMode >= 2) : ($weeklyCsoMode >= 2);
-                // Loop up to daily quota prioritizing unachieved sub-categories, 1x CSO first, then 2x optional (NEVER 3x)
+                $allow2xEx = $allowOpt2xExplicit;
+                // Loop up to daily quota prioritizing unachieved sub-categories, 1x CSO per 2-week first
                 while (($allocatedPerQa[$qaName]['TOTAL'] ?? 0) < $dailyTotalPerQa) {
-                    $picked = $findBestCandidate($qaName, $allowedExCats, $activeFase0Services, $customSubCats, true, false, false, 1);
-                    if (!$picked && !$strictCluster) {
-                        $picked = $findBestCandidate($qaName, $allowedExCats, $activeFase0Services, $customSubCats, true, false, true, 1);
+                    $picked = $findBestCandidate($qaName, $allowedExCats, $activeFase0Services, $customSubCats, true, false, $allowCrossClusterDefault, 1, false, $baseUnderTeamOnly);
+                    if (!$picked) {
+                        $picked = $findBestCandidate($qaName, $allowedExCats, $activeFase0Services, $customSubCats, false, false, $allowCrossClusterDefault, 1, false, $baseUnderTeamOnly);
                     }
                     if (!$picked && $allow2xEx) {
-                        $picked = $findBestCandidate($qaName, $allowedExCats, $activeFase0Services, $customSubCats, true, true, !$strictCluster, 1);
-                    }
-                    if (!$picked) {
-                        $picked = $findBestCandidate($qaName, $allowedExCats, $activeFase0Services, $customSubCats, false, $allow2xEx, !$strictCluster, 1);
+                        $picked = $findBestCandidate($qaName, $allowedExCats, $activeFase0Services, $customSubCats, false, true, $allowCrossClusterDefault, 1, false, $baseUnderTeamOnly);
                     }
 
                     if (!$picked) break;
@@ -2130,8 +2266,9 @@ class AutoDistributionEngineService
         if (empty($activeAllowedCategories)) {
             $activeAllowedCategories = ['INFORMASI', 'KELUHAN'];
         }
+        $allCategoriesFallback = array_values(array_unique(array_merge($activeAllowedCategories, ['KELUHAN', 'INFORMASI', 'GANGGUAN', 'PERMOHONAN'])));
 
-        // FASE 1: Distribusi Berimbang 7 Layanan Baku & Kategori Terpilih (plus Ceklis Sub-Kategori & Kluster Week)
+        // FASE 1: Distribusi Berimbang Bucket Dasar Harian (Default: 10 MYICON + 3 INBOUND + 1 DM/Sosmed = 14/QA)
         if ($activeMode === 'layanan') {
             $orderedLayananList = array_keys($serviceTargets);
             usort($orderedLayananList, fn($a, $b) => ($serviceTargets[$b] ?? 0) <=> ($serviceTargets[$a] ?? 0));
@@ -2144,38 +2281,39 @@ class AutoDistributionEngineService
 
                     foreach ($normalQaNames as $qaName) {
                         if (($serviceCountPerQa[$qaName][$svc] ?? 0) >= $svcTarget) continue;
+                        if ($isUsingDefaultServiceSchema && in_array($svc, ['DIGI DM', 'SOSMED'], true)) {
+                            $dmSocToday = ($serviceCountPerQa[$qaName]['DIGI DM'] ?? 0) + ($serviceCountPerQa[$qaName]['SOSMED'] ?? 0);
+                            if ($dmSocToday >= 1) continue;
+                        }
                         if ($allocatedPerQa[$qaName]['TOTAL'] >= $dailyTotalPerQa) continue;
 
-                        // Hanya ambil kategori yang kuotanya > 0 dan masih memiliki defisit kuota QA ini
+                        // Urutkan kategori dari defisit terbesar, lalu sertakan seluruh kategori fallback agar tidak memblokir CSO belum disampling
                         $candidateCats = [];
                         foreach ($activeAllowedCategories as $c) {
                             $cTarget = $categoryTargets[$c] ?? 0;
                             $cAlloc = $allocatedPerQa[$qaName][$c] ?? 0;
-                            if ($cAlloc < $cTarget) {
-                                $candidateCats[] = ['cat' => $c, 'deficit' => $cTarget - $cAlloc];
-                            }
+                            $candidateCats[] = ['cat' => $c, 'deficit' => $cTarget - $cAlloc];
                         }
                         usort($candidateCats, fn($a, $b) => $b['deficit'] <=> $a['deficit']);
-                        $orderedCats = array_map(fn($item) => $item['cat'], $candidateCats);
-                        if (empty($orderedCats)) {
-                            if ($svcSum > $catSum && ($allocatedPerQa[$qaName]['TOTAL'] ?? 0) >= $catSum) {
-                                $orderedCats = $activeAllowedCategories;
-                            } else {
-                                continue;
-                            }
-                        }
+                        $orderedCats = array_values(array_unique(array_merge(
+                            array_map(fn($item) => $item['cat'], $candidateCats),
+                            $allCategoriesFallback
+                        )));
 
-                        // Prioritas bertingkat sesuai pengaturan CSO & Klaster
-                        $allow2xForSvc = $explicitCsoMode !== null
-                            ? ($explicitCsoMode >= 2)
-                            : ($isScheme197 ? ($getMaxCsoForService($svc) >= 2) : ($weeklyCsoMode >= 2));
-
-                        $picked = $findBestCandidate($qaName, $orderedCats, [$svc], $selectedSubCategories, $strictSubCategory, false, false, 1);
-                        if (!$picked && !$strictCluster) {
-                            $picked = $findBestCandidate($qaName, $orderedCats, [$svc], $selectedSubCategories, $strictSubCategory, false, true, 1);
+                        // Pada Mode Layanan: utamakan CSO belum ke-sampling 1x di 2-week berjalan, fleksibel kategori agar tidak macet
+                        $picked = $findBestCandidate($qaName, $orderedCats, [$svc], $selectedSubCategories, $strictSubCategory, false, $allowCrossClusterDefault, 1, false, $baseUnderTeamOnly);
+                        // Jika strictSubCategory menghalangi CSO 1x yg tersisa di layanan tsb, longgarkan ceklis sub-kategori saja (tetap 1x/2-week)
+                        if (!$picked && $strictSubCategory) {
+                            $picked = $findBestCandidate($qaName, $orderedCats, [$svc], $selectedSubCategories, false, false, $allowCrossClusterDefault, 1, false, $baseUnderTeamOnly);
                         }
-                        if (!$picked && $allow2xForSvc) {
-                            $picked = $findBestCandidate($qaName, $orderedCats, [$svc], $selectedSubCategories, $strictSubCategory, true, !$strictCluster, 1);
+                        // Companion fallback khusus DM / Sosmed (jika 2W Awal DIGI DM kosong atau 2W Akhir iCRM SOSMED belum cukup 11 CSO)
+                        if (!$picked && $isUsingDefaultServiceSchema && in_array($svc, ['DIGI DM', 'SOSMED'], true)) {
+                            $companionSvc = ($svc === 'DIGI DM') ? 'SOSMED' : 'DIGI DM';
+                            $picked = $findBestCandidate($qaName, $orderedCats, [$companionSvc], $selectedSubCategories, false, false, $allowCrossClusterDefault, 1, true, $baseUnderTeamOnly);
+                        }
+                        // Hanya izinkan 2x jika SPV secara eksplisit memilih override 2x
+                        if (!$picked && $allowOpt2xExplicit) {
+                            $picked = $findBestCandidate($qaName, $orderedCats, [$svc], $selectedSubCategories, false, true, $allowCrossClusterDefault, 1, false, $baseUnderTeamOnly);
                         }
 
                         if ($picked) {
@@ -2186,7 +2324,7 @@ class AutoDistributionEngineService
                 }
             }
         } else {
-            // Mode Kategori: Hanya kategori dengan target > 0 (layanan mengikuti batas 7 Layanan jika diaktifkan, atau bebas semua layanan)
+            // Mode Kategori: Hanya kategori dengan target > 0 (tetap patuhi 1x/CSO per 2-Week Under-Team)
             foreach ($activeAllowedCategories as $cat) {
                 $catTarget = $categoryTargets[$cat] ?? 0;
                 if ($catTarget <= 0) continue;
@@ -2210,16 +2348,12 @@ class AutoDistributionEngineService
                             return ($serviceCountPerQa[$qaName][$s1] ?? 0) <=> ($serviceCountPerQa[$qaName][$s2] ?? 0);
                         });
 
-                        $allow2xCat = $explicitCsoMode !== null
-                            ? ($explicitCsoMode >= 2)
-                            : ($isScheme197 || ($weeklyCsoMode >= 2));
-
-                        $picked = $findBestCandidate($qaName, [$cat], $orderedServices, $selectedSubCategories, $strictSubCategory, false, false, 1);
-                        if (!$picked && !$strictCluster) {
-                            $picked = $findBestCandidate($qaName, [$cat], $orderedServices, $selectedSubCategories, $strictSubCategory, false, true, 1);
+                        $picked = $findBestCandidate($qaName, [$cat], $orderedServices, $selectedSubCategories, $strictSubCategory, false, $allowCrossClusterDefault, 1, false, $baseUnderTeamOnly);
+                        if (!$picked && $strictSubCategory) {
+                            $picked = $findBestCandidate($qaName, [$cat], $orderedServices, $selectedSubCategories, false, false, $allowCrossClusterDefault, 1, false, $baseUnderTeamOnly);
                         }
-                        if (!$picked && $allow2xCat) {
-                            $picked = $findBestCandidate($qaName, [$cat], $orderedServices, $selectedSubCategories, $strictSubCategory, true, !$strictCluster, 1);
+                        if (!$picked && $allowOpt2xExplicit) {
+                            $picked = $findBestCandidate($qaName, [$cat], $orderedServices, $selectedSubCategories, false, true, $allowCrossClusterDefault, 1, false, $baseUnderTeamOnly);
                         }
 
                         if ($picked) {
@@ -2231,26 +2365,107 @@ class AutoDistributionEngineService
             }
         }
 
-        // FASE 2: Safety Backfill (Menjaga ketat batas kuota Layanan, Kategori, & Ceklis Sub-Kategori; hanya melonggarkan klaster/2x jika diizinkan)
+        // FASE 1B: Layanan Kondisional Berbasis 2-Week (EMAIL di Under-Team; BACK OFFICE & OUTBOND diluar Under-Team jika ada di pool)
+        // Aturan wajib: min 1x s/d tgl 15 & akhir bulan, HARUS dibagi hari (max 1/hari per QA; tidak boleh selesai dalam 1 hari).
+        $conditionalAllocated = ['EMAIL' => 0, 'BACK OFFICE' => 0, 'OUTBOND' => 0];
+        if ($isDefaultUnderTeamMode) {
+            $condServiceList = ['EMAIL', 'BACK OFFICE', 'OUTBOND'];
+            $allCondCats = $allCategoriesFallback;
+
+            foreach ($condServiceList as $condSvc) {
+                // Lewati jika sudah diatur > 0 lewat slider FASE 1 secara eksplisit
+                if ((int)($serviceTargets[$condSvc] ?? 0) > 0) {
+                    continue;
+                }
+                // Untuk BO & OB, cek apakah pool hari ini benar-benar memiliki kandidat layanan tsb (karena normalnya dicari di luar Q-Apps)
+                $hasPoolForCondSvc = false;
+                foreach ($allCondCats as $cc) {
+                    if (!empty($categorizedServicePools[$cc][$condSvc]) && $categorizedServicePools[$cc][$condSvc]->isNotEmpty()) {
+                        $hasPoolForCondSvc = true;
+                        break;
+                    }
+                }
+                if (!$hasPoolForCondSvc) {
+                    continue;
+                }
+
+                $condUnderTeamOnly = ($condSvc === 'EMAIL');
+                $rosterGroupKey = ($condSvc === 'EMAIL') ? 'EMAIL' : $condSvc;
+                $rosterGroupMembers = $underTeamByGroup[$rosterGroupKey] ?? [];
+
+                foreach ($normalQaNames as $qaName) {
+                    $alreadyTodayCond = (int)($serviceCountPerQa[$qaName][$condSvc] ?? 0);
+                    if ($alreadyTodayCond >= 1) {
+                        continue;
+                    }
+
+                    // Hitung berapa CSO pada layanan kondisional tsb yang BELUM tersampling oleh QA ini di 2-week berjalan
+                    $unsampledCountForQa = 0;
+                    foreach ($rosterGroupMembers as $member) {
+                        if ($csoKeyMax($halfAgentCountPerQa[$qaName] ?? [], $member['keys']) === 0) {
+                            $unsampledCountForQa++;
+                        }
+                    }
+                    if (!empty($rosterGroupMembers) && $unsampledCountForQa === 0) {
+                        continue; // Semua CSO layanan ini sudah 1x di 2-week berjalan untuk QA ini
+                    }
+
+                    // Aturan sebar hari: normal ketat max 1/hari; hanya izinkan catch-up max 2 di hari kerja terakhir 2-week
+                    // apabila QA sudah memiliki >= 1 hari sebelumnya agar tidak pernah selesai dalam 1 hari.
+                    $priorDaysCount = count($halfServiceDaysPerQa[$qaName][$condSvc] ?? []);
+                    $dailyCondCap = ($remainingWorkDaysInHalf <= 1 && $priorDaysCount >= 1 && $unsampledCountForQa >= 2) ? 2 : 1;
+
+                    for ($cSlot = 1; $cSlot <= $dailyCondCap; $cSlot++) {
+                        $picked = $findBestCandidate(
+                            $qaName,
+                            $allCondCats,
+                            [$condSvc],
+                            [],
+                            false,
+                            false, // wajib hanya CSO yg belum 1x di 2-week berjalan
+                            true,
+                            1,
+                            true,  // bypass cap slider base 0 untuk slot kondisional
+                            $condUnderTeamOnly
+                        );
+                        if (!$picked) break;
+
+                        [$cand, $cat, $lay, $idx] = $picked;
+                        $tagNote = ($condSvc === 'EMAIL')
+                            ? 'Kondisional Email (Under-Team 1x/2-Week • Sebar Hari)'
+                            : "Kondisional {$condSvc} (Luar Under-Team • Sebar Hari)";
+                        $commitPick($qaName, $cand, $cat, $lay, $idx, $tagNote);
+                        $conditionalAllocated[$condSvc] = ($conditionalAllocated[$condSvc] ?? 0) + 1;
+                    }
+                }
+            }
+        }
+
+        // FASE 2: Safety Backfill untuk menjaga bucket dasar harian (14 tiket) dari CSO Under-Team yang BELUM ter-sampling 1x
         $activeServiceList = $enforceServiceCaps
             ? array_values(array_filter($allLayananList, fn($s) => (int)($serviceTargets[$s] ?? 0) > 0))
             : $allLayananList;
         if (empty($activeServiceList)) {
             $activeServiceList = $enforceServiceCaps ? [] : $allLayananList;
         }
+        $condCountForQa = fn(string $q): int => (int)($serviceCountPerQa[$q]['EMAIL'] ?? 0)
+            + ((int)($serviceTargets['BACK OFFICE'] ?? 0) === 0 ? (int)($serviceCountPerQa[$q]['BACK OFFICE'] ?? 0) : 0)
+            + ((int)($serviceTargets['OUTBOND'] ?? 0) === 0 ? (int)($serviceCountPerQa[$q]['OUTBOND'] ?? 0) : 0);
+
         for ($safetyPass = 1; $safetyPass <= 3; $safetyPass++) {
-            $allowCross = !$strictCluster && ($safetyPass >= 2);
-            $allowDailyFlex = false; // Patuhi kuota 7 Layanan secara ketat jika diaktifkan
-            $allowOpt2x = ($safetyPass >= 3) && ($explicitCsoMode !== null ? ($explicitCsoMode >= 2) : ($weeklyCsoMode >= 2 || ($isScheme197 && $enforceServiceCaps)));
-            $maxToday = 1; // Ketat: max 1 tiket per CSO per hari
+            $allowCross = $allowCrossClusterDefault || ($safetyPass >= 2);
+            $allowDailyFlex = false;
+            $allowOpt2x = $allowOpt2xExplicit && ($safetyPass >= 3);
+            $maxToday = 1; // Ketat: max 1 tiket per CSO per QA per hari
             $anyAssigned = false;
 
             foreach ($normalQaNames as $qaName) {
-                while ($allocatedPerQa[$qaName]['TOTAL'] < $dailyTotalPerQa) {
+                $baseAllocatedToday = ($allocatedPerQa[$qaName]['TOTAL'] ?? 0) - $condCountForQa($qaName);
+                while ($baseAllocatedToday < $dailyTotalPerQa) {
                     $deficitCats = array_values(array_filter($activeAllowedCategories, fn($c) => ($allocatedPerQa[$qaName][$c] ?? 0) < ($categoryTargets[$c] ?? 0)));
-                    $catsToTry = !empty($deficitCats)
-                        ? $deficitCats
-                        : (($enforceServiceCaps && $svcSum > $catSum && ($allocatedPerQa[$qaName]['TOTAL'] ?? 0) >= $catSum) ? $activeAllowedCategories : []);
+                    $catsToTry = ($activeMode === 'layanan')
+                        ? (!empty($deficitCats) ? array_values(array_unique(array_merge($deficitCats, $allCategoriesFallback))) : $allCategoriesFallback)
+                        : (!empty($deficitCats) ? $deficitCats : []);
                     if (empty($catsToTry)) break;
 
                     $eligibleSvcs = array_values(array_filter($activeServiceList, fn($s) => $canAssignServiceForQa($qaName, $s, $allowDailyFlex)));
@@ -2263,11 +2478,12 @@ class AutoDistributionEngineService
                         return ($serviceCountPerQa[$qaName][$s1] ?? 0) <=> ($serviceCountPerQa[$qaName][$s2] ?? 0);
                     });
 
-                    $picked = $findBestCandidate($qaName, $catsToTry, $eligibleSvcs, $selectedSubCategories, $strictSubCategory, $allowOpt2x, $allowCross, $maxToday, $allowDailyFlex);
+                    $picked = $findBestCandidate($qaName, $catsToTry, $eligibleSvcs, $selectedSubCategories, $strictSubCategory && $safetyPass === 1, $allowOpt2x, $allowCross, $maxToday, $allowDailyFlex, $baseUnderTeamOnly);
                     if (!$picked) break;
 
                     [$cand, $cat, $lay, $idx] = $picked;
                     $commitPick($qaName, $cand, $cat, $lay, $idx);
+                    $baseAllocatedToday++;
                     $anyAssigned = true;
                 }
             }
@@ -2385,34 +2601,39 @@ class AutoDistributionEngineService
         }
 
         return [
-            'period'                  => $periodCode,
-            'distribution_mode'       => 'CUSTOM_DAILY_SERVICE_AND_CATEGORY_QUOTA',
-            'active_mode'             => $activeMode,
-            'target_date'             => $targetDateString,
-            'active_week'             => $activeWeekKey,
-            'weekly_cso_mode'         => $weeklyCsoMode,
-            'strict_sub_category'     => $strictSubCategory,
-            'respect_service_targets' => $respectServiceTargets,
-            'strict_cluster'          => $strictCluster,
-            'exception_qas'           => array_keys($exceptionQaNames),
-            'selected_sub_categories' => $selectedSubCategories,
-            'allocated_sub_categories'=> $allocatedSubCategories,
-            'service_targets'         => $serviceTargets,
-            'category_targets'        => $categoryTargets,
-            'is_scheme_197'           => $isScheme197,
-            'service_weekly_usage'    => $weeklyServiceCountPerQa,
-            'service_monthly_usage'   => $monthlyServiceCountPerQa,
+            'period'                     => $periodCode,
+            'schema_mode'                => $isDefaultUnderTeamMode ? 'DEFAULT_145_2W' : 'CUSTOM',
+            'distribution_mode'          => 'CUSTOM_DAILY_SERVICE_AND_CATEGORY_QUOTA',
+            'active_mode'                => $activeMode,
+            'target_date'                => $targetDateString,
+            'half_period'                => $halfPeriodKey,
+            'remaining_work_days_in_half'=> $remainingWorkDaysInHalf,
+            'active_week'                => $activeWeekKey,
+            'weekly_cso_mode'            => $weeklyCsoMode,
+            'strict_sub_category'        => $strictSubCategory,
+            'respect_service_targets'    => $respectServiceTargets,
+            'strict_cluster'             => $strictCluster,
+            'exception_qas'              => array_keys($exceptionQaNames),
+            'selected_sub_categories'    => $selectedSubCategories,
+            'allocated_sub_categories'   => $allocatedSubCategories,
+            'service_targets'            => $serviceTargets,
+            'category_targets'           => $categoryTargets,
+            'is_default_145_2w'          => $isDefaultUnderTeamMode,
+            'conditional_allocated'      => $conditionalAllocated,
+            'service_weekly_usage'       => $weeklyServiceCountPerQa,
+            'service_monthly_usage'      => $monthlyServiceCountPerQa,
+            'under_team_count'           => $underTeamRoster['under_team_count'] ?? 145,
             'rules' => [
-                'service_targets'   => $serviceTargets,
-                'composition'       => $categoryTargets,
-                'total_per_qa'      => $dailyTotalPerQa,
-                'max_agent_per_qa'  => self::MAX_PER_AGENT_PER_QA_MONTHLY,
-                'cso_policy'        => ['mandatory' => 1, 'optional_max' => 2, 'forbid_third' => true],
-                'service_schema_197'=> self::SERVICE_QUOTA_SCHEMA_197,
+                'service_targets'        => $serviceTargets,
+                'composition'            => $categoryTargets,
+                'total_per_qa'           => $dailyTotalPerQa,
+                'max_agent_per_qa'       => self::MAX_PER_AGENT_PER_QA_MONTHLY,
+                'cso_policy'             => ['mandatory' => 1, 'optional_max' => 2, 'forbid_third' => true],
+                'service_schema_default' => self::SERVICE_QUOTA_SCHEMA_DEFAULT,
             ],
-            'total_inserted'        => count($recordsToInsert),
-            'qa_allocations'        => $allocatedPerQa,
-            'qa_service_allocations'=> $serviceCountPerQa,
+            'total_inserted'             => count($recordsToInsert),
+            'qa_allocations'             => $allocatedPerQa,
+            'qa_service_allocations'     => $serviceCountPerQa,
         ];
     }
 
@@ -2481,11 +2702,14 @@ class AutoDistributionEngineService
             $activeAgents = Agent::all();
         }
 
-        // Fetch already assigned tickets in this period & track CSO identities assigned today + monthly per evaluator
+        $halfPeriodKey = SamplingTargetEngineService::getHalfPeriodKey($targetDateCarbon);
+        // Fetch already assigned tickets in this period & track CSO identities assigned today + 2-week/monthly per evaluator
         $existingAssignments = SamplingAssignment::with(['assessment', 'agent'])->where('sampling_period_id', $period->id)->get();
         $assignedTicketIds = [];
         $assignedAssessmentIds = [];
         $agentsAssignedToday = [];
+        $qaAgentsAssignedToday = [];
+        $qaCsoHalfCounts = [];
         $qaCsoMonthlyCounts = [];
 
         $resolveExtraCsoKeys = function($obj, ?int $agId = null) use ($activeAgents): array {
@@ -2514,14 +2738,23 @@ class AutoDistributionEngineService
 
             if ($ea->status !== 'CANCELLED') {
                 $eaKeys = $resolveExtraCsoKeys($ea, $ea->agent_id);
+                $isSameQa = strcasecmp(trim((string)$ea->evaluator_name), trim((string)$evaluatorName)) === 0;
+                $isSameHalf = ($ea->assigned_at ? SamplingTargetEngineService::getHalfPeriodKey($ea->assigned_at) : '2w_awal') === $halfPeriodKey;
+
                 if ($ea->assigned_at && $ea->assigned_at->isSameDay($targetDateCarbon)) {
                     foreach ($eaKeys as $k) {
                         $agentsAssignedToday[$k] = ($agentsAssignedToday[$k] ?? 0) + 1;
+                        if ($isSameQa) {
+                            $qaAgentsAssignedToday[$k] = ($qaAgentsAssignedToday[$k] ?? 0) + 1;
+                        }
                     }
                 }
-                if (strcasecmp(trim((string)$ea->evaluator_name), trim((string)$evaluatorName)) === 0) {
+                if ($isSameQa) {
                     foreach ($eaKeys as $k) {
                         $qaCsoMonthlyCounts[$k] = ($qaCsoMonthlyCounts[$k] ?? 0) + 1;
+                        if ($isSameHalf) {
+                            $qaCsoHalfCounts[$k] = ($qaCsoHalfCounts[$k] ?? 0) + 1;
+                        }
                     }
                 }
             }
@@ -2743,9 +2976,10 @@ class AutoDistributionEngineService
         $granted = 0;
         $grantedPerCat = array_fill_keys($effectiveTargetCats, 0);
 
-        // Strict anti-double sampling: maksimal 1 tiket per CSO per hari, & patuhi batas bulanan QA + layanan aktif
-        $periodSvcCaps = $period->daily_service_composition ?: self::DAILY_SERVICE_TARGETS;
+        // Strict anti-double sampling per QA: maksimal 1 tiket per CSO per QA per hari, & utamakan CSO belum tersampling di 2-week berjalan
+        $periodSvcCaps = $period->daily_service_composition ?: self::getDefaultServiceTargetsForDate($targetDateCarbon);
         $hasActiveSvcFilter = array_sum(array_map('intval', $periodSvcCaps)) > 0;
+        $isUnderTeamDefaultExtra = self::isDefaultOrLegacyServicePreset($periodSvcCaps);
 
         for ($svcFilterPass = 1; $svcFilterPass <= 2; $svcFilterPass++) {
             if ($granted >= $extraCount) break;
@@ -2776,22 +3010,28 @@ class AutoDistributionEngineService
                         $candCsoKeys = $resolveExtraCsoKeys($asm, $candAgId);
                         $layanan = self::resolveLayanan($asm, $nakerCachesExtra);
 
-                        // Pada pass 1 hormati layanan yang aktif (> 0) di Skema 197 (blokir Sosmed/BO/OB/DigiDM jika 0)
-                        if ($svcFilterPass === 1 && $hasActiveSvcFilter && (int)($periodSvcCaps[$layanan] ?? 0) <= 0) {
-                            continue;
+                        // Pada pass 1 hormati Under-Team Q-Apps (MYICON, INBOUND, DIGI DM, SOSMED, EMAIL) dan skip BO/OB kecuali pass 2
+                        if ($svcFilterPass === 1 && $hasActiveSvcFilter) {
+                            if ($isUnderTeamDefaultExtra) {
+                                if (in_array($layanan, ['BACK OFFICE', 'OUTBOND'], true)) continue;
+                            } elseif ((int)($periodSvcCaps[$layanan] ?? 0) <= 0) {
+                                continue;
+                            }
                         }
 
-                        // Ketat: maksimal 1x CSO per hari & hormati cap per QA (MYICON 1x, lainnya 2x)
-                        $maxTodayForCso = 0;
+                        // Ketat per QA: max 1x CSO/hari & hormati 1x per 2-week (pass 1) / max 2x sebulan (pass 2)
+                        $maxQaTodayForCso = 0;
+                        $maxHalfQaForCso = 0;
                         $maxMonthlyQaForCso = 0;
                         foreach ($candCsoKeys as $ck) {
-                            if (($agentsAssignedToday[$ck] ?? 0) > $maxTodayForCso) $maxTodayForCso = $agentsAssignedToday[$ck];
+                            if (($qaAgentsAssignedToday[$ck] ?? 0) > $maxQaTodayForCso) $maxQaTodayForCso = $qaAgentsAssignedToday[$ck];
+                            if (($qaCsoHalfCounts[$ck] ?? 0) > $maxHalfQaForCso) $maxHalfQaForCso = $qaCsoHalfCounts[$ck];
                             if (($qaCsoMonthlyCounts[$ck] ?? 0) > $maxMonthlyQaForCso) $maxMonthlyQaForCso = $qaCsoMonthlyCounts[$ck];
                         }
-                        $maxCsoCap = isset(self::SERVICE_QUOTA_SCHEMA_197[$layanan]) && $hasActiveSvcFilter
-                            ? (int)self::SERVICE_QUOTA_SCHEMA_197[$layanan]['max_per_cso']
-                            : self::MAX_PER_AGENT_PER_QA_MONTHLY;
-                        if ($maxTodayForCso >= 1 || $maxMonthlyQaForCso >= $maxCsoCap) {
+                        if ($maxQaTodayForCso >= 1 || $maxMonthlyQaForCso >= self::MAX_PER_AGENT_PER_QA_MONTHLY) {
+                            continue;
+                        }
+                        if ($svcFilterPass === 1 && $maxHalfQaForCso >= 1) {
                             continue;
                         }
 
@@ -2850,6 +3090,8 @@ class AutoDistributionEngineService
                         $assignedAssessmentIds[$asm->id] = true;
                         foreach ($candCsoKeys as $ck) {
                             $agentsAssignedToday[$ck] = ($agentsAssignedToday[$ck] ?? 0) + 1;
+                            $qaAgentsAssignedToday[$ck] = ($qaAgentsAssignedToday[$ck] ?? 0) + 1;
+                            $qaCsoHalfCounts[$ck] = ($qaCsoHalfCounts[$ck] ?? 0) + 1;
                             $qaCsoMonthlyCounts[$ck] = ($qaCsoMonthlyCounts[$ck] ?? 0) + 1;
                         }
                         $currentEvaluatorChannels[$channel] = ($currentEvaluatorChannels[$channel] ?? 0) + 1;
@@ -2865,7 +3107,7 @@ class AutoDistributionEngineService
         }
 
         // Fallback pass: jika kuota belum genap $extraCount, penuhi dari kategori terpilih lainnya
-        // tetap mematuhi multi-key CSO identity (maks 1x/CSO/hari & cap bulanan QA) dan layanan aktif.
+        // tetap mematuhi multi-key CSO identity (maks 1x/CSO/hari per QA & cap bulanan QA).
         if ($granted < $extraCount) {
             for ($svcPass = 1; $svcPass <= 2; $svcPass++) {
                 if ($granted >= $extraCount) break;
@@ -2888,20 +3130,17 @@ class AutoDistributionEngineService
                         $candAgId = $asm->agent_id ?: ($activeAgents->first()->id ?? 1);
                         $candCsoKeys = $resolveExtraCsoKeys($asm, $candAgId);
                         $layanan = self::resolveLayanan($asm, $nakerCachesExtra);
-                        if ($svcPass === 1 && $hasActiveSvcFilter && (int)($periodSvcCaps[$layanan] ?? 0) <= 0) {
+                        if ($svcPass === 1 && $hasActiveSvcFilter && $isUnderTeamDefaultExtra && in_array($layanan, ['BACK OFFICE', 'OUTBOND'], true)) {
                             continue;
                         }
 
-                        $maxTodayForCso = 0;
+                        $maxQaTodayForCso = 0;
                         $maxMonthlyQaForCso = 0;
                         foreach ($candCsoKeys as $ck) {
-                            if (($agentsAssignedToday[$ck] ?? 0) > $maxTodayForCso) $maxTodayForCso = $agentsAssignedToday[$ck];
+                            if (($qaAgentsAssignedToday[$ck] ?? 0) > $maxQaTodayForCso) $maxQaTodayForCso = $qaAgentsAssignedToday[$ck];
                             if (($qaCsoMonthlyCounts[$ck] ?? 0) > $maxMonthlyQaForCso) $maxMonthlyQaForCso = $qaCsoMonthlyCounts[$ck];
                         }
-                        $maxCsoCap = isset(self::SERVICE_QUOTA_SCHEMA_197[$layanan]) && $hasActiveSvcFilter
-                            ? (int)self::SERVICE_QUOTA_SCHEMA_197[$layanan]['max_per_cso']
-                            : self::MAX_PER_AGENT_PER_QA_MONTHLY;
-                        if ($maxTodayForCso >= 1 || $maxMonthlyQaForCso >= $maxCsoCap) {
+                        if ($maxQaTodayForCso >= 1 || $maxMonthlyQaForCso >= self::MAX_PER_AGENT_PER_QA_MONTHLY) {
                             continue;
                         }
 
@@ -2955,6 +3194,8 @@ class AutoDistributionEngineService
                         $assignedAssessmentIds[$asm->id] = true;
                         foreach ($candCsoKeys as $ck) {
                             $agentsAssignedToday[$ck] = ($agentsAssignedToday[$ck] ?? 0) + 1;
+                            $qaAgentsAssignedToday[$ck] = ($qaAgentsAssignedToday[$ck] ?? 0) + 1;
+                            $qaCsoHalfCounts[$ck] = ($qaCsoHalfCounts[$ck] ?? 0) + 1;
                             $qaCsoMonthlyCounts[$ck] = ($qaCsoMonthlyCounts[$ck] ?? 0) + 1;
                         }
                         $currentEvaluatorChannels[$channel] = ($currentEvaluatorChannels[$channel] ?? 0) + 1;
@@ -3131,8 +3372,8 @@ class AutoDistributionEngineService
 
         $assessmentsByAgent = $allAssessments->groupBy('agent_id');
         $numQas = count($qaNames);
-        $totalPoolTarget = (int)($period->weekly_quota_targets['total'] ?? ($period->cso_sampling_policy['target_per_qa'] ?? 197));
-        if ($totalPoolTarget <= 0) $totalPoolTarget = 197;
+        $totalPoolTarget = (int)($period->weekly_quota_targets['total'] ?? ($period->cso_sampling_policy['target_per_qa'] ?? SamplingTargetEngineService::DEFAULT_TARGET_PER_QA));
+        if ($totalPoolTarget <= 0) $totalPoolTarget = SamplingTargetEngineService::DEFAULT_TARGET_PER_QA;
         $baseQuota = intdiv($totalPoolTarget, $numQas);
         $remainder = $totalPoolTarget % $numQas;
 

@@ -490,12 +490,14 @@ export const api = {
     return res.data;
   },
 
-  async getCsoClusters(period = getCurrentPeriod()) {
+  async getCsoClusters(period = getCurrentPeriod(), halfPeriod = null) {
     try {
-      const res = await apiClient.get('/sampling/clusters', { params: { period } });
+      const params = { period };
+      if (halfPeriod) params.half_period = halfPeriod;
+      const res = await apiClient.get('/sampling/clusters', { params });
       return res.data;
     } catch (e) {
-      return { success: false, clusters: { A: [], B: [], C: [], D: [] }, rotation: {}, qa_agent_counts: {} };
+      return { success: false, clusters: { A: [], B: [], C: [], D: [] }, rotation: {}, qa_agent_counts: {}, under_team: null };
     }
   },
 

@@ -87,20 +87,21 @@ class SamplingDistributionController extends Controller
                 $options
             );
 
-            $totalPerQa = $result['rules']['total_per_qa'] ?? 10;
+            $totalPerQa = $result['rules']['total_per_qa'] ?? AutoDistributionEngineService::DAILY_TOTAL_PER_QA;
             $assignedQasCount = count($result['evaluators'] ?? ($result['qa_allocations'] ?? []));
+            $halfLabel = (($result['half_period'] ?? '2w_awal') === '2w_awal') ? '2 Week Awal (DM)' : '2 Week Akhir (Sosmed)';
 
             \App\Services\NotificationService::send([
                 'title'      => "Distribusi Harian Selesai",
-                'message'    => "{$totalPerQa} tiket/QA (7 Layanan Baku) dibagikan ke {$assignedQasCount} QA ON DUTY.",
+                'message'    => "{$totalPerQa} tiket/QA ({$halfLabel} • Under-Team 145) dibagikan ke {$assignedQasCount} QA ON DUTY.",
                 'type'       => 'sampling',
                 'action_url' => '/lembar-sampling-qa',
             ]);
 
             $inserted = $result['total_inserted'] ?? 0;
             $msg = $inserted > 0
-                ? "Distribusi harian ({$totalPerQa} tiket/QA di 7 Layanan) tanggal {$targetDate} berhasil ({$inserted} tiket dibagikan)."
-                : "Distribusi selesai: Tidak ada tiket baru ditambahkan karena kuota QA pada tanggal {$targetDate} sudah terpenuhi ({$totalPerQa} tiket/QA). Centang 'Timpa Antrean Hari Ini' jika ingin membagi ulang tiket baru dari pool.";
+                ? "Distribusi harian ({$totalPerQa} tiket/QA • {$halfLabel}) tanggal {$targetDate} berhasil ({$inserted} tiket dibagikan)."
+                : "Distribusi selesai: Tidak ada tiket baru ditambahkan karena kuota QA pada tanggal {$targetDate} sudah terpenuhi ({$totalPerQa} tiket/QA) atau seluruh CSO Under-Team 2-Week sudah tersampling 1x.";
 
             return response()->json([
                 'success' => true,
@@ -135,9 +136,9 @@ class SamplingDistributionController extends Controller
                 }
 
                 $cleanedCat = [
-                    'INFORMASI'  => isset($upperComp['INFORMASI']) ? (int)$upperComp['INFORMASI'] : 5,
-                    'GANGGUAN'   => isset($upperComp['GANGGUAN']) ? (int)$upperComp['GANGGUAN'] : 1,
-                    'KELUHAN'    => isset($upperComp['KELUHAN']) ? (int)$upperComp['KELUHAN'] : 5,
+                    'INFORMASI'  => isset($upperComp['INFORMASI']) ? (int)$upperComp['INFORMASI'] : 6,
+                    'GANGGUAN'   => isset($upperComp['GANGGUAN']) ? (int)$upperComp['GANGGUAN'] : 2,
+                    'KELUHAN'    => isset($upperComp['KELUHAN']) ? (int)$upperComp['KELUHAN'] : 6,
                     'PERMOHONAN' => isset($upperComp['PERMOHONAN']) ? (int)$upperComp['PERMOHONAN'] : 0,
                 ];
 
@@ -153,10 +154,10 @@ class SamplingDistributionController extends Controller
 
                 $cleanedSvc = [
                     'INBOUND'     => isset($upperSvc['INBOUND']) ? (int)$upperSvc['INBOUND'] : 3,
-                    'EMAIL'       => isset($upperSvc['EMAIL']) ? (int)$upperSvc['EMAIL'] : 1,
-                    'DIGI DM'     => isset($upperSvc['DIGI DM']) ? (int)$upperSvc['DIGI DM'] : (isset($upperSvc['DIGI_DM']) ? (int)$upperSvc['DIGI_DM'] : 0),
+                    'EMAIL'       => isset($upperSvc['EMAIL']) ? (int)$upperSvc['EMAIL'] : 0,
+                    'DIGI DM'     => isset($upperSvc['DIGI DM']) ? (int)$upperSvc['DIGI DM'] : (isset($upperSvc['DIGI_DM']) ? (int)$upperSvc['DIGI_DM'] : 1),
                     'SOSMED'      => isset($upperSvc['SOSMED']) ? (int)$upperSvc['SOSMED'] : (isset($upperSvc['SOCMED']) ? (int)$upperSvc['SOCMED'] : 0),
-                    'MYICON'      => isset($upperSvc['MYICON']) ? (int)$upperSvc['MYICON'] : (isset($upperSvc['MY ICON']) ? (int)$upperSvc['MY ICON'] : 7),
+                    'MYICON'      => isset($upperSvc['MYICON']) ? (int)$upperSvc['MYICON'] : (isset($upperSvc['MY ICON']) ? (int)$upperSvc['MY ICON'] : 10),
                     'OUTBOND'     => isset($upperSvc['OUTBOND']) ? (int)$upperSvc['OUTBOND'] : (isset($upperSvc['OUTBOUND']) ? (int)$upperSvc['OUTBOUND'] : 0),
                     'BACK OFFICE' => isset($upperSvc['BACK OFFICE']) ? (int)$upperSvc['BACK OFFICE'] : (isset($upperSvc['BACK_OFFICE']) ? (int)$upperSvc['BACK_OFFICE'] : 0),
                 ];
@@ -171,10 +172,12 @@ class SamplingDistributionController extends Controller
             }
 
             $policy = is_array($periodModel->cso_sampling_policy) ? $periodModel->cso_sampling_policy : [
-                'target_per_qa' => 197,
+                'target_per_qa' => SamplingTargetEngineService::DEFAULT_TARGET_PER_QA,
+                'under_team_per_2w' => SamplingTargetEngineService::DEFAULT_UNDER_TEAM_PER_2W,
                 'mandatory_per_cso' => 1,
                 'optional_max_per_cso' => 2,
                 'forbid_third' => true,
+                'schema_mode' => 'DEFAULT_145_2W',
             ];
             if ($request->has('strict_sub_category')) {
                 $policy['strict_sub_category'] = (bool)$request->input('strict_sub_category', false);
@@ -845,12 +848,15 @@ class SamplingDistributionController extends Controller
             ];
         });
 
-        $defaultPeriodTarget = (int)($period->weekly_quota_targets['total'] ?? ($period->cso_sampling_policy['target_per_qa'] ?? 197));
-        if ($defaultPeriodTarget <= 0) $defaultPeriodTarget = 197;
+        $defaultPeriodTarget = (int)($period->weekly_quota_targets['total'] ?? ($period->cso_sampling_policy['target_per_qa'] ?? SamplingTargetEngineService::DEFAULT_TARGET_PER_QA));
+        if ($defaultPeriodTarget <= 0) $defaultPeriodTarget = SamplingTargetEngineService::DEFAULT_TARGET_PER_QA;
         $targetQuota = $defaultPeriodTarget;
-        $dailySvc = $period->daily_service_composition ?: \App\Services\Sampling\AutoDistributionEngineService::DAILY_SERVICE_TARGETS;
-        $dailyComp = $period->daily_category_composition ?: \App\Services\Sampling\AutoDistributionEngineService::DAILY_CATEGORY_TARGETS;
-        $singleDailyTarget = array_sum($dailySvc) ?: (array_sum($dailyComp) ?: 11);
+        $dailySvc = $period->daily_service_composition ?: AutoDistributionEngineService::getDefaultServiceTargetsForDate(now());
+        if (AutoDistributionEngineService::isDefaultOrLegacyServicePreset($dailySvc)) {
+            $dailySvc = AutoDistributionEngineService::getDefaultServiceTargetsForDate(now());
+        }
+        $dailyComp = $period->daily_category_composition ?: AutoDistributionEngineService::DAILY_CATEGORY_TARGETS;
+        $singleDailyTarget = array_sum($dailySvc) ?: (array_sum($dailyComp) ?: AutoDistributionEngineService::DAILY_TOTAL_PER_QA);
 
         $evaluatorDutyInfo = null;
         if ($evaluator && $evaluator !== 'all') {
@@ -1086,9 +1092,9 @@ class SamplingDistributionController extends Controller
                 'target_composition' => $dailyComp,
                 'actual_composition' => $catCounts,
                 'is_compliant'       => ($catCounts['INFORMASI'] >= ($dailyComp['INFORMASI'] ?? 6) &&
-                                         $catCounts['GANGGUAN'] >= ($dailyComp['GANGGUAN'] ?? 7) &&
+                                         $catCounts['GANGGUAN'] >= ($dailyComp['GANGGUAN'] ?? 2) &&
                                          $catCounts['KELUHAN'] >= ($dailyComp['KELUHAN'] ?? 6) &&
-                                         $catCounts['PERMOHONAN'] >= ($dailyComp['PERMOHONAN'] ?? 1)),
+                                         $catCounts['PERMOHONAN'] >= ($dailyComp['PERMOHONAN'] ?? 0)),
                 'avg_score_ca'       => $avgScoreCa,
                 'fcr_rate'           => $fcrRate,
                 'total_completed'    => $totalCompletedScope,
@@ -1337,9 +1343,13 @@ class SamplingDistributionController extends Controller
         $period = SamplingTargetEngineService::getOrCreatePeriod($periodCode);
 
         // Target Komposisi Harian
-        $dailySvc = $period->daily_service_composition ?: \App\Services\Sampling\AutoDistributionEngineService::DAILY_SERVICE_TARGETS;
-        $dailyComp = $period->daily_category_composition ?: \App\Services\Sampling\AutoDistributionEngineService::DAILY_CATEGORY_TARGETS;
-        $singleDailyTarget = array_sum($dailySvc) ?: (array_sum($dailyComp) ?: 13);
+        $dailySvc = $period->daily_service_composition ?: AutoDistributionEngineService::getDefaultServiceTargetsForDate(now());
+        if (AutoDistributionEngineService::isDefaultOrLegacyServicePreset($dailySvc)) {
+            $dailySvc = AutoDistributionEngineService::getDefaultServiceTargetsForDate(now());
+        }
+        $dailyComp = $period->daily_category_composition ?: AutoDistributionEngineService::DAILY_CATEGORY_TARGETS;
+        $dailyTotalFromTargets = array_sum($dailySvc) ?: (array_sum($dailyComp) ?: AutoDistributionEngineService::DAILY_TOTAL_PER_QA);
+        $singleDailyTarget = $dailyTotalFromTargets;
 
         $today = now()->startOfDay();
 
@@ -2337,8 +2347,8 @@ class SamplingDistributionController extends Controller
             }
 
             $targetObj = $qaTargets->get($qaName);
-            $defaultTargetPerQa = (int)($period->weekly_quota_targets['total'] ?? ($period->cso_sampling_policy['target_per_qa'] ?? 197));
-            if ($defaultTargetPerQa <= 0) $defaultTargetPerQa = 197;
+            $defaultTargetPerQa = (int)($period->weekly_quota_targets['total'] ?? ($period->cso_sampling_policy['target_per_qa'] ?? SamplingTargetEngineService::DEFAULT_TARGET_PER_QA));
+            if ($defaultTargetPerQa <= 0) $defaultTargetPerQa = SamplingTargetEngineService::DEFAULT_TARGET_PER_QA;
             $targetQuota = $targetObj ? $targetObj->target_total : $defaultTargetPerQa;
             if ($targetQuota <= 0) $targetQuota = $defaultTargetPerQa;
 
@@ -2362,7 +2372,7 @@ class SamplingDistributionController extends Controller
             $evalTodayAssigned = $qaAssignments->filter(fn($a) => $a->assigned_at && $a->assigned_at->isToday())->count();
             $evalTodayCompleted = $completed->filter(fn($a) => $a->completed_at && $a->completed_at->isToday())->count();
             $evalBacklog = $qaAssignments->filter(fn($a) => $a->assigned_at && $a->assigned_at->lt($today) && !in_array($a->status, ['COMPLETED', 'CANCELLED', 'ABANDONED', 'SKIPPED']))->count();
-            $evalDailyTarget = array_sum($period->daily_service_composition ?: ($period->daily_category_composition ?: \App\Services\Sampling\AutoDistributionEngineService::DAILY_SERVICE_TARGETS)) ?: 11;
+            $evalDailyTarget = array_sum($period->daily_service_composition ?: ($period->daily_category_composition ?: AutoDistributionEngineService::DAILY_SERVICE_TARGETS)) ?: AutoDistributionEngineService::DAILY_TOTAL_PER_QA;
 
             $totalCompleted += $completedCount;
             $totalInProgress += $inProgressCount;
@@ -2518,8 +2528,8 @@ class SamplingDistributionController extends Controller
             ];
         }
 
-        $defaultTargetPerQa = (int)($period->weekly_quota_targets['total'] ?? ($period->cso_sampling_policy['target_per_qa'] ?? 197));
-        if ($defaultTargetPerQa <= 0) $defaultTargetPerQa = 197;
+        $defaultTargetPerQa = (int)($period->weekly_quota_targets['total'] ?? ($period->cso_sampling_policy['target_per_qa'] ?? SamplingTargetEngineService::DEFAULT_TARGET_PER_QA));
+        if ($defaultTargetPerQa <= 0) $defaultTargetPerQa = SamplingTargetEngineService::DEFAULT_TARGET_PER_QA;
         $totalSiteTarget = count($evaluatorList) * $defaultTargetPerQa;
         $teamAchievement = $totalSiteTarget > 0 ? round(($totalCompleted / $totalSiteTarget) * 100, 1) : 0.0;
         $teamCompletedAssignments = $allAssignments->where('status', 'COMPLETED')->whereNotNull('score_ca');
@@ -2530,9 +2540,12 @@ class SamplingDistributionController extends Controller
         $totalTodayAssigned = $allAssignments->filter(fn($a) => $a->assigned_at && $a->assigned_at->isToday())->count();
         $totalTodayCompleted = $allAssignments->filter(fn($a) => $a->completed_at && $a->completed_at->isToday() && $a->status === 'COMPLETED')->count();
         $totalBacklog = $allAssignments->filter(fn($a) => $a->assigned_at && $a->assigned_at->lt(now()->startOfDay()) && !in_array($a->status, ['COMPLETED', 'CANCELLED', 'ABANDONED', 'SKIPPED']))->count();
-        $dailySvc = $period->daily_service_composition ?: \App\Services\Sampling\AutoDistributionEngineService::DAILY_SERVICE_TARGETS;
-        $dailyComp = $period->daily_category_composition ?: \App\Services\Sampling\AutoDistributionEngineService::DAILY_CATEGORY_TARGETS;
-        $singleDailyTarget = array_sum($dailySvc) ?: (array_sum($dailyComp) ?: 11);
+        $dailySvc = $period->daily_service_composition ?: AutoDistributionEngineService::getDefaultServiceTargetsForDate(now());
+        if (AutoDistributionEngineService::isDefaultOrLegacyServicePreset($dailySvc)) {
+            $dailySvc = AutoDistributionEngineService::getDefaultServiceTargetsForDate(now());
+        }
+        $dailyComp = $period->daily_category_composition ?: AutoDistributionEngineService::DAILY_CATEGORY_TARGETS;
+        $singleDailyTarget = array_sum($dailySvc) ?: (array_sum($dailyComp) ?: AutoDistributionEngineService::DAILY_TOTAL_PER_QA);
         $totalDailyTarget = count($evaluatorList) * $singleDailyTarget;
 
         // Skipped tickets list
@@ -2723,8 +2736,8 @@ class SamplingDistributionController extends Controller
             }
 
             $targetObj = $qaTargets->get($qaName);
-            $defaultTargetPerQa = (int)($period->weekly_quota_targets['total'] ?? ($period->cso_sampling_policy['target_per_qa'] ?? 197));
-            if ($defaultTargetPerQa <= 0) $defaultTargetPerQa = 197;
+            $defaultTargetPerQa = (int)($period->weekly_quota_targets['total'] ?? ($period->cso_sampling_policy['target_per_qa'] ?? SamplingTargetEngineService::DEFAULT_TARGET_PER_QA));
+            if ($defaultTargetPerQa <= 0) $defaultTargetPerQa = SamplingTargetEngineService::DEFAULT_TARGET_PER_QA;
             $targetQuota = $targetObj ? (int)$targetObj->target_total : $defaultTargetPerQa;
             if ($targetQuota <= 0) $targetQuota = $defaultTargetPerQa;
             $weeklyTargetIdeal = round($targetQuota / 4, 1);
@@ -3325,10 +3338,13 @@ class SamplingDistributionController extends Controller
         $currentHour = (int)now()->format('H');
         $isBefore7Am = $currentHour < 7;
 
-        $periodModel = \App\Services\Sampling\SamplingTargetEngineService::getOrCreatePeriod($periodCode);
-        $dailySvc = $periodModel->daily_service_composition ?: \App\Services\Sampling\AutoDistributionEngineService::DAILY_SERVICE_TARGETS;
-        $dailyComp = $periodModel->daily_category_composition ?: \App\Services\Sampling\AutoDistributionEngineService::DAILY_CATEGORY_TARGETS;
-        $dailyTargetPerQa = (int)array_sum($dailySvc) ?: ((int)array_sum($dailyComp) ?: 13);
+        $periodModel = SamplingTargetEngineService::getOrCreatePeriod($periodCode);
+        $dailySvc = $periodModel->daily_service_composition ?: AutoDistributionEngineService::getDefaultServiceTargetsForDate(now());
+        if (AutoDistributionEngineService::isDefaultOrLegacyServicePreset($dailySvc)) {
+            $dailySvc = AutoDistributionEngineService::getDefaultServiceTargetsForDate(now());
+        }
+        $dailyComp = $periodModel->daily_category_composition ?: AutoDistributionEngineService::DAILY_CATEGORY_TARGETS;
+        $dailyTargetPerQa = (int)array_sum($dailySvc) ?: ((int)array_sum($dailyComp) ?: AutoDistributionEngineService::DAILY_TOTAL_PER_QA);
 
         // 1. Raw CRM Imported Tickets Pool vs Assigned to QA Sampling Buckets (Strictly CRM_RAW source)
         $totalRawImported = CaAssessment::where('source', 'CRM_RAW')->where(function($q) use ($periodCode) {
@@ -3672,20 +3688,20 @@ class SamplingDistributionController extends Controller
         $periodCode = $request->query('period', now()->format('Y-m'));
         $period = SamplingTargetEngineService::getOrCreatePeriod($periodCode);
 
-        // Default Skema 197 Q-Apps (133 Myicon + 8 Email + 56 Inbound = 197; sisa 83 di luar Q-Apps -> 280 Total)
+        // Default Skema 2W x 145 CSO Under-Team (W1+W2 = 145 di 2W Awal, W3+W4 = 145 di 2W Akhir = 290/bulan)
         $defaultWeekly = [
-            'w1' => 50,
-            'w2' => 50,
-            'w3' => 50,
-            'w4' => 47,
+            'w1' => 75,
+            'w2' => 70,
+            'w3' => 75,
+            'w4' => 70,
             'w5' => 0,
-            'total' => 197,
+            'total' => 290,
             'cso_modes' => [
                 'w1' => 1,
                 'w2' => 1,
-                'w3' => 2,
-                'w4' => 2,
-                'w5' => 2,
+                'w3' => 1,
+                'w4' => 1,
+                'w5' => 1,
             ],
         ];
 
@@ -3728,10 +3744,12 @@ class SamplingDistributionController extends Controller
         }
 
         $csoPolicy = $period->cso_sampling_policy ?: [
-            'target_per_qa' => (int)($savedWeekly['total'] ?? 197),
+            'target_per_qa' => (int)($savedWeekly['total'] ?? SamplingTargetEngineService::DEFAULT_TARGET_PER_QA),
+            'under_team_per_2w' => SamplingTargetEngineService::DEFAULT_UNDER_TEAM_PER_2W,
             'mandatory_per_cso' => 1,
             'optional_max_per_cso' => 2,
             'forbid_third' => true,
+            'schema_mode' => 'DEFAULT_145_2W',
         ];
 
         return response()->json([
@@ -4681,8 +4699,10 @@ class SamplingDistributionController extends Controller
     public function getCsoClusters(Request $request)
     {
         $periodCode = $request->query('period', now()->format('Y-m'));
+        $halfKey = $request->query('half_period'); // optional: '2w_awal' | '2w_akhir'
         $period = SamplingTargetEngineService::getOrCreatePeriod($periodCode);
         $clusterData = SamplingTargetEngineService::getOrBuildCsoClusters($period);
+        $underTeamData = SamplingTargetEngineService::getUnderTeamProgress($period, $halfKey ?: null);
 
         // Compute per-agent achieved count per QA for auto-ignore visibility
         $assignments = SamplingAssignment::where('sampling_period_id', $period->id)
@@ -4704,21 +4724,27 @@ class SamplingDistributionController extends Controller
             'success' => true,
             'period' => $periodCode,
             'active_week' => $activeWeekKey,
+            'active_half' => $underTeamData['active_half'] ?? '2w_awal',
             'total_cso' => $clusterData['total_cso'] ?? 0,
+            'under_team_count' => $underTeamData['total_under_team'] ?? 0,
+            'external_bo_ob_count' => $underTeamData['total_external_bo_ob'] ?? 0,
             'clusters' => $clusterData['clusters'] ?? ['A' => [], 'B' => [], 'C' => [], 'D' => []],
             'rotation' => $clusterData['rotation'] ?? [],
             'qa_agent_counts' => $qaAgentCounts,
+            'under_team' => $underTeamData,
             'cso_sampling_policy' => $period->cso_sampling_policy ?: [
-                'target_per_qa' => 197,
+                'target_per_qa' => SamplingTargetEngineService::DEFAULT_TARGET_PER_QA,
+                'under_team_per_2w' => SamplingTargetEngineService::DEFAULT_UNDER_TEAM_PER_2W,
                 'mandatory_per_cso' => 1,
                 'optional_max_per_cso' => 2,
                 'forbid_third' => true,
+                'schema_mode' => 'DEFAULT_145_2W',
             ],
         ]);
     }
 
     /**
-     * Rebuild Kluster A, B, C, D from Master NAKER or Save Custom Weekly Rotation
+     * Rebuild Under-Team / Kluster A, B, C, D from Master NAKER or Save Custom Weekly Rotation
      * POST /api/sampling/clusters/rebuild
      */
     public function rebuildCsoClusters(Request $request)
@@ -4728,6 +4754,7 @@ class SamplingDistributionController extends Controller
 
         $forceRebuild = (bool)$request->input('force_rebuild', true);
         $clusterData = SamplingTargetEngineService::getOrBuildCsoClusters($period, $forceRebuild);
+        $underTeamData = SamplingTargetEngineService::getUnderTeamProgress($period);
 
         if ($request->has('rotation') && is_array($request->input('rotation'))) {
             $clusterData['rotation'] = $request->input('rotation');
@@ -4736,8 +4763,9 @@ class SamplingDistributionController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => "Kluster A, B, C, D Master NAKER ({$clusterData['total_cso']} CSO) berhasil diperbarui.",
+            'message' => "Under-Team Q-Apps ({$underTeamData['total_under_team']} CSO) & Master NAKER ({$clusterData['total_cso']} CSO) berhasil diperbarui.",
             'data' => $clusterData,
+            'under_team' => $underTeamData,
         ]);
     }
 
