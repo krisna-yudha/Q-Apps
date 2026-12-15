@@ -3888,28 +3888,14 @@ class SamplingDistributionController extends Controller
     public function getWeeklyTargets(Request $request)
     {
         $periodCode = $request->query('period', now()->format('Y-m'));
-        $period = SamplingTargetEngineService::getOrCreatePeriod($periodCode);
+        $period = SamplingTargetEngineService::ensurePeriodTargetsSynced($periodCode);
+        $rosterSummary = SamplingTargetEngineService::getUnderTeamRoster();
+        $underTeamCount = (int)($rosterSummary['under_team_count'] ?? SamplingTargetEngineService::DEFAULT_UNDER_TEAM_PER_2W);
+        $resolvedPolicy = SamplingTargetEngineService::resolveEffectiveTargetPolicy($period, $underTeamCount, true);
 
-        // Default Skema 2W x 145 CSO Under-Team (W1+W2 = 145 di 2W Awal, W3+W4 = 145 di 2W Akhir = 290/bulan)
-        $defaultWeekly = [
-            'w1' => 75,
-            'w2' => 70,
-            'w3' => 75,
-            'w4' => 70,
-            'w5' => 0,
-            'total' => 290,
-            'cso_modes' => [
-                'w1' => 1,
-                'w2' => 1,
-                'w3' => 1,
-                'w4' => 1,
-                'w5' => 1,
-            ],
-        ];
-
-        $savedWeekly = $period->weekly_quota_targets ?: $defaultWeekly;
+        $savedWeekly = $resolvedPolicy['weekly_quota_targets'];
         if (empty($savedWeekly['cso_modes'])) {
-            $savedWeekly['cso_modes'] = $defaultWeekly['cso_modes'];
+            $savedWeekly['cso_modes'] = ['w1' => 1, 'w2' => 1, 'w3' => 1, 'w4' => 1, 'w5' => 1];
         }
 
         // Calculate actual weekly achievements for this period
@@ -3945,14 +3931,7 @@ class SamplingDistributionController extends Controller
             $accActual[$wk] = $runActual;
         }
 
-        $csoPolicy = $period->cso_sampling_policy ?: [
-            'target_per_qa' => (int)($savedWeekly['total'] ?? SamplingTargetEngineService::DEFAULT_TARGET_PER_QA),
-            'under_team_per_2w' => SamplingTargetEngineService::DEFAULT_UNDER_TEAM_PER_2W,
-            'mandatory_per_cso' => 1,
-            'optional_max_per_cso' => 2,
-            'forbid_third' => true,
-            'schema_mode' => 'DEFAULT_145_2W',
-        ];
+        $csoPolicy = $resolvedPolicy['cso_sampling_policy'];
 
         return response()->json([
             'success' => true,
@@ -4030,14 +4009,17 @@ class SamplingDistributionController extends Controller
             'cso_modes' => $csoModes,
         ];
 
+        $rosterSummary = SamplingTargetEngineService::getUnderTeamRoster();
+        $underTeamCount = (int)($rosterSummary['under_team_count'] ?? 0) ?: SamplingTargetEngineService::DEFAULT_UNDER_TEAM_PER_2W;
         $mandatoryPerCso = 1;
         $csoPolicy = [
             'target_per_qa' => $total,
-            'under_team_per_2w' => SamplingTargetEngineService::DEFAULT_UNDER_TEAM_PER_2W,
+            'under_team_per_2w' => $underTeamCount,
             'mandatory_per_cso' => $mandatoryPerCso,
-            'optional_max_per_cso' => 1,
+            'optional_max_per_cso' => SamplingTargetEngineService::OPTIONAL_MAX_PER_CSO,
             'forbid_third' => true,
             'schema_mode' => 'DEFAULT_145_2W',
+            'is_custom_target' => ($total !== ($underTeamCount * 2)),
         ];
 
         $period->update([

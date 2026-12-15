@@ -124,7 +124,6 @@ export const AutoDistribution = () => {
   const [csoChannelFilter, setCsoChannelFilter] = useState('all');
   const [csoScopeFilter, setCsoScopeFilter] = useState('under_team'); // 'under_team' | 'external' | 'all'
   const [csoHalfFilter, setCsoHalfFilter] = useState('all'); // 'all' | 't1_empty' | 't2_empty' | 't1_full' | 't2_full'
-  const [generatingTarget, setGeneratingTarget] = useState(false);
   const [unlockingSlots, setUnlockingSlots] = useState(false);
   const [csoPage, setCsoPage] = useState(1);
   const [csoPerPage, setCsoPerPage] = useState(25);
@@ -2052,22 +2051,6 @@ export const AutoDistribution = () => {
       }
     } catch (e) {
       showToast('Gagal mengosongkan antrian', 'error');
-    }
-  };
-
-  const handleGenerateTargets = async () => {
-    setGeneratingTarget(true);
-    try {
-      const res = await api.generateSamplingTargets(selectedMonth);
-      if (res?.success) {
-        showToast(res.message || 'Snapshot target berhasil diperbarui!');
-        fetchSiteSummary();
-        fetchCsoTargets();
-      }
-    } catch (e) {
-      showToast('Gagal men-generate snapshot target', 'error');
-    } finally {
-      setGeneratingTarget(false);
     }
   };
 
@@ -6336,10 +6319,10 @@ export const AutoDistribution = () => {
                   onClick={handleRunAutoDistribution}
                   disabled={distributing}
                   className="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-xs transition cursor-pointer disabled:opacity-50"
-                  title={`Auto Distribusi Penuh (Target ${siteSummary?.target_per_evaluator || 280} Tiket)`}
+                  title={`Auto Distribusi Penuh (Target ${siteSummary?.target_per_evaluator || ((csoSummary?.under_team_count ?? siteSummary?.under_team_cso_count ?? 145) * 2)} Tiket)`}
                 >
                   <Zap className={`w-3.5 h-3.5 text-amber-300 ${distributing ? 'animate-bounce' : ''}`} />
-                  <span className="truncate">{distributing ? 'Memproses...' : `Distribusi Penuh (${siteSummary?.target_per_evaluator || 280})`}</span>
+                  <span className="truncate">{distributing ? 'Memproses...' : `Distribusi Penuh (${siteSummary?.target_per_evaluator || ((csoSummary?.under_team_count ?? siteSummary?.under_team_cso_count ?? 145) * 2)})`}</span>
                 </button>
               </div>
 
@@ -6436,7 +6419,7 @@ export const AutoDistribution = () => {
             ? 'bg-blue-50 text-[#0F2744] border border-blue-200'
             : 'bg-slate-100 text-slate-600'
             }`}>
-            {(siteSummary?.total_site_quota || 4480).toLocaleString('id-ID')}
+            {Number(siteSummary?.total_site_quota ?? ((siteSummary?.total_evaluators || 0) * (siteSummary?.target_per_evaluator || ((csoSummary?.under_team_count ?? siteSummary?.under_team_cso_count ?? 145) * 2)))).toLocaleString('id-ID')}
           </span>
         </button>
 
@@ -7441,66 +7424,68 @@ export const AutoDistribution = () => {
       {activeTab === 'target_breakdown' && (
         <div className="space-y-3">
           {/* Macro Overview Strip */}
-          <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-100 pb-3 mb-3">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold text-slate-900 uppercase">
-                    SITE {siteSummary?.site_name || 'SEMARANG (SMG)'}
-                  </span>
-                  <span className="text-xs text-slate-400">•</span>
-                  <span className="text-xs text-slate-500">Periode: <strong>{selectedMonth}</strong></span>
+          {(() => {
+            const effectiveUnderTeam = Number(csoSummary?.under_team_count ?? siteSummary?.under_team_cso_count ?? 145);
+            const effectiveExternal = Number(csoSummary?.external_count ?? siteSummary?.external_bo_ob_count ?? 16);
+            const effectiveTargetPerEval = Number(siteSummary?.target_per_evaluator || (effectiveUnderTeam * 2));
+            const totalEvalCount = Number(siteSummary?.total_evaluators || 0);
+            const totalQaCount = Number(siteSummary?.total_qa || 0);
+            const totalSiteQuota = Number(siteSummary?.total_site_quota ?? (totalEvalCount * effectiveTargetPerEval));
+            const totalQaQuota = Number(siteSummary?.total_qa_quota ?? (totalQaCount * effectiveTargetPerEval));
+
+            return (
+              <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-100 pb-3 mb-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold text-slate-900 uppercase">
+                        SITE {siteSummary?.site_name || 'SEMARANG (SMG)'}
+                      </span>
+                      <span className="text-xs text-slate-400">•</span>
+                      <span className="text-xs text-slate-500">Periode: <strong>{selectedMonth}</strong></span>
+                    </div>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Target Mutu: CA {siteSummary?.target_ca || 85}% | FCR {siteSummary?.target_fcr || 100}% • Target Bulanan: {effectiveTargetPerEval} Sesi/Evaluator (T1 {effectiveUnderTeam} + T2 {effectiveUnderTeam})
+                    </p>
+                  </div>
                 </div>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Target Mutu: CA {siteSummary?.target_ca || 85}% | FCR {siteSummary?.target_fcr || 100}%
-                </p>
-              </div>
 
-              <button
-                type="button"
-                onClick={handleGenerateTargets}
-                disabled={generatingTarget}
-                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs flex items-center gap-1.5 shadow-2xs transition cursor-pointer disabled:opacity-50"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${generatingTarget ? 'animate-spin' : ''}`} />
-                <span>{generatingTarget ? 'Generating...' : 'Generate Snapshot'}</span>
-              </button>
-            </div>
-
-            {/* 6 Macro Numbers */}
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 divide-y sm:divide-y-0 sm:divide-x divide-slate-100 text-center">
-              <div className="px-2 py-1">
-                <span className="text-[10px] text-slate-400 font-medium uppercase block">Total Target Site</span>
-                <span className="text-base font-bold text-slate-900 font-mono">{siteSummary?.total_site_quota ?? ((siteSummary?.total_evaluators || 14) * (siteSummary?.target_per_evaluator || 290))}</span>
-                <span className="text-[10px] text-slate-400 block">{siteSummary?.total_evaluators || 14} Evaluator × {siteSummary?.target_per_evaluator || 290}</span>
+                {/* 6 Macro Numbers */}
+                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 divide-y sm:divide-y-0 sm:divide-x divide-slate-100 text-center">
+                  <div className="px-2 py-1">
+                    <span className="text-[10px] text-slate-400 font-medium uppercase block">Total Target Site</span>
+                    <span className="text-base font-bold text-slate-900 font-mono">{totalSiteQuota.toLocaleString('id-ID')}</span>
+                    <span className="text-[10px] text-slate-400 block">{totalEvalCount} Evaluator × {effectiveTargetPerEval}</span>
+                  </div>
+                  <div className="px-2 py-1">
+                    <span className="text-[10px] text-slate-400 font-medium uppercase block">Target QA Utama</span>
+                    <span className="text-base font-bold text-slate-900 font-mono">{totalQaQuota.toLocaleString('id-ID')}</span>
+                    <span className="text-[10px] text-slate-400 block">{totalQaCount} QA × {effectiveTargetPerEval} Sesi</span>
+                  </div>
+                  <div className="px-2 py-1">
+                    <span className="text-[10px] text-slate-400 font-medium uppercase block">Under-Team Q-Apps</span>
+                    <span className="text-base font-bold text-slate-900 font-mono">{effectiveUnderTeam}</span>
+                    <span className="text-[10px] text-slate-400 block">+ {effectiveExternal} BO/OB Eksternal</span>
+                  </div>
+                  <div className="px-2 py-1">
+                    <span className="text-[10px] text-slate-400 font-medium uppercase block">Target 1 (Tgl 1–15)</span>
+                    <span className="text-base font-bold text-blue-700 font-mono">{effectiveUnderTeam} CSO</span>
+                    <span className="text-[10px] text-slate-400 block">1x / CSO / QA (Max Tgl 15)</span>
+                  </div>
+                  <div className="px-2 py-1">
+                    <span className="text-[10px] text-slate-400 font-medium uppercase block">Target 2 (Tgl 16–Akhir)</span>
+                    <span className="text-base font-bold text-emerald-700 font-mono">{effectiveUnderTeam} CSO</span>
+                    <span className="text-[10px] text-slate-400 block">1x / CSO / QA (Max Tgl 31)</span>
+                  </div>
+                  <div className="px-2 py-1">
+                    <span className="text-[10px] text-slate-400 font-medium uppercase block">Kebijakan Pemerataan</span>
+                    <span className="text-sm font-bold text-emerald-700 font-mono">Strict 0x Only</span>
+                    <span className="text-[10px] text-indigo-600 font-semibold block">🔒 Melekat Anti-Reset</span>
+                  </div>
+                </div>
               </div>
-              <div className="px-2 py-1">
-                <span className="text-[10px] text-slate-400 font-medium uppercase block">Target QA Utama</span>
-                <span className="text-base font-bold text-slate-900 font-mono">{siteSummary?.total_qa_quota ?? ((siteSummary?.total_qa || 8) * (siteSummary?.target_per_evaluator || 290))}</span>
-                <span className="text-[10px] text-slate-400 block">{siteSummary?.total_qa || 8} QA × {siteSummary?.target_per_evaluator || 290} Sesi</span>
-              </div>
-              <div className="px-2 py-1">
-                <span className="text-[10px] text-slate-400 font-medium uppercase block">Under-Team Q-Apps</span>
-                <span className="text-base font-bold text-slate-900 font-mono">{csoSummary?.under_team_count ?? siteSummary?.under_team_cso_count ?? 147}</span>
-                <span className="text-[10px] text-slate-400 block">+ {csoSummary?.external_count ?? siteSummary?.external_bo_ob_count ?? 17} BO/OB Eksternal</span>
-              </div>
-              <div className="px-2 py-1">
-                <span className="text-[10px] text-slate-400 font-medium uppercase block">Target 1 (Tgl 1–15)</span>
-                <span className="text-base font-bold text-blue-700 font-mono">{csoSummary?.under_team_count ?? siteSummary?.under_team_cso_count ?? 147} CSO</span>
-                <span className="text-[10px] text-slate-400 block">1x / CSO / QA (Max Tgl 15)</span>
-              </div>
-              <div className="px-2 py-1">
-                <span className="text-[10px] text-slate-400 font-medium uppercase block">Target 2 (Tgl 16–Akhir)</span>
-                <span className="text-base font-bold text-emerald-700 font-mono">{csoSummary?.under_team_count ?? siteSummary?.under_team_cso_count ?? 147} CSO</span>
-                <span className="text-[10px] text-slate-400 block">1x / CSO / QA (Max Tgl 31)</span>
-              </div>
-              <div className="px-2 py-1">
-                <span className="text-[10px] text-slate-400 font-medium uppercase block">Kebijakan Pemerataan</span>
-                <span className="text-sm font-bold text-emerald-700 font-mono">Strict 0x Only</span>
-                <span className="text-[10px] text-indigo-600 font-semibold block">🔒 Melekat Anti-Reset</span>
-              </div>
-            </div>
-          </div>
+            );
+          })()}
 
           {/* Per-QA Progress Strip for Target 1 (Tgl 1-15) & Target 2 (Tgl 16-Akhir) */}
           {(csoSummary?.qa_progress || []).length > 0 && (
@@ -13215,7 +13200,7 @@ export const AutoDistribution = () => {
                                       <input
                                         type="number"
                                         min="0"
-                                        max="280"
+                                        max="500"
                                         value={tVal}
                                         onChange={(e) => {
                                           const val = Math.max(0, parseInt(e.target.value, 10) || 0);
@@ -13254,9 +13239,13 @@ export const AutoDistribution = () => {
                         (Number(weeklyTargets.w3) || 0) +
                         (Number(weeklyTargets.w4) || 0) +
                         (Number(weeklyTargets.w5) || 0);
-                      const targetGoal = Number(weeklyCsoPolicy?.target_per_qa) || 290;
-                      const isExactGoal = totalCalculated === 290 || totalCalculated === 322 || totalCalculated === 145 || totalCalculated === targetGoal;
-                      const externalCount = totalCalculated <= 290 ? Math.max(0, 322 - totalCalculated) : 0;
+                      const underTeamCount = Number(weeklyCsoPolicy?.under_team_per_2w || siteSummary?.under_team_cso_count || csoSummary?.under_team_count || 145);
+                      const underTeamMonthlyTarget = underTeamCount * 2;
+                      const externalMonthlyTarget = Number(siteSummary?.external_bo_ob_count ?? csoSummary?.external_count ?? 16) * 2;
+                      const fullSiteTarget = underTeamMonthlyTarget + externalMonthlyTarget;
+                      const targetGoal = Number(weeklyCsoPolicy?.target_per_qa) || underTeamMonthlyTarget;
+                      const isExactGoal = totalCalculated === underTeamMonthlyTarget || totalCalculated === 290 || totalCalculated === fullSiteTarget || totalCalculated === underTeamCount || totalCalculated === targetGoal;
+                      const externalCount = totalCalculated <= fullSiteTarget ? Math.max(0, fullSiteTarget - totalCalculated) : 0;
 
                       return (
                         <div className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs font-bold ${isExactGoal ? 'bg-emerald-50 border-emerald-300 text-emerald-950' : 'bg-amber-50 border-amber-300 text-amber-950'
@@ -13266,7 +13255,7 @@ export const AutoDistribution = () => {
                             <div>
                               <span>Akumulasi Target Q-Apps W1–W5: <strong>{totalCalculated}</strong> / {targetGoal} Tiket</span>
                               <span className="text-[10px] font-normal block">
-                                Under-Team Q-Apps: <strong>145</strong> (2W Awal) + <strong>145</strong> (2W Akhir) = <strong>290</strong> • Luar Q-Apps (BO &amp; OB kondisional): <strong>{externalCount}</strong>
+                                Under-Team Q-Apps: <strong>{underTeamCount}</strong> (2W Awal) + <strong>{underTeamCount}</strong> (2W Akhir) = <strong>{underTeamMonthlyTarget}</strong> • Luar Q-Apps (BO &amp; OB kondisional): <strong>{externalCount}</strong>
                               </span>
                             </div>
                           </div>

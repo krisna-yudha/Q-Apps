@@ -108,8 +108,8 @@ class SamplingTargetController extends Controller
         $periodCode = $request->query('period', now()->format('Y-m'));
         $type = $request->query('type', 'all');
 
+        SamplingTargetEngineService::ensurePeriodTargetsSynced($periodCode);
         $period = SamplingTargetEngineService::getOrCreatePeriod($periodCode);
-        SamplingTargetEngineService::syncActuals($periodCode);
 
         $query = SamplingTarget::where('sampling_period_id', $period->id);
         if ($type !== 'all') {
@@ -117,10 +117,6 @@ class SamplingTargetController extends Controller
         }
 
         $targets = $query->get();
-        if ($targets->isEmpty()) {
-            SamplingTargetEngineService::generatePeriodTargets($periodCode);
-            $targets = $query->get();
-        }
 
         return response()->json([
             'success' => true,
@@ -143,17 +139,7 @@ class SamplingTargetController extends Controller
         $qaName = $request->query('qa');
         $scope = $request->query('scope', 'under_team'); // 'under_team' | 'external' | 'all'
 
-        $period = SamplingTargetEngineService::getOrCreatePeriod($periodCode);
-
-        $qaTargetsQuery = SamplingTarget::where('sampling_period_id', $period->id)->where('type', 'QA');
-        $hasStaleTargets = $qaTargetsQuery->count() === 0
-            || (clone $qaTargetsQuery)->where('target_total', 197)->exists();
-
-        if ($hasStaleTargets) {
-            SamplingTargetEngineService::generatePeriodTargets($periodCode);
-        } else {
-            SamplingTargetEngineService::syncActuals($periodCode);
-        }
+        $period = SamplingTargetEngineService::ensurePeriodTargetsSynced($periodCode);
 
         $qaTargets = SamplingTarget::where('sampling_period_id', $period->id)
             ->where('type', 'QA')

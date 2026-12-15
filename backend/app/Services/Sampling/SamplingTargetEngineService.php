@@ -800,15 +800,7 @@ class SamplingTargetEngineService
                     'OUTBOND' => 0,
                     'BACK OFFICE' => 0,
                 ],
-                'weekly_quota_targets' => [
-                    'w1' => 75,
-                    'w2' => 70,
-                    'w3' => 75,
-                    'w4' => 70,
-                    'w5' => 0,
-                    'total' => 290,
-                    'cso_modes' => ['w1' => 1, 'w2' => 1, 'w3' => 1, 'w4' => 1, 'w5' => 1],
-                ],
+                'weekly_quota_targets' => self::buildDefaultWeeklyTargetsForCount(self::DEFAULT_UNDER_TEAM_PER_2W),
                 'cso_sampling_policy' => [
                     'target_per_qa' => self::DEFAULT_TARGET_PER_QA,
                     'under_team_per_2w' => self::DEFAULT_UNDER_TEAM_PER_2W,
@@ -816,6 +808,7 @@ class SamplingTargetEngineService
                     'optional_max_per_cso' => self::OPTIONAL_MAX_PER_CSO,
                     'forbid_third' => true,
                     'schema_mode' => 'DEFAULT_145_2W',
+                    'is_custom_target' => false,
                 ],
                 'required_sub_category_targets' => self::getDefaultRequiredSubCategoryTargets(),
             ]
@@ -823,8 +816,176 @@ class SamplingTargetEngineService
     }
 
     /**
+     * Build balanced Target 1 (W1-W2) + Target 2 (W3-W4) weekly quota defaults for a given Under-Team CSO count.
+     */
+    public static function buildDefaultWeeklyTargetsForCount(int $underTeamCount): array
+    {
+        $perHalf = $underTeamCount > 0 ? $underTeamCount : self::DEFAULT_UNDER_TEAM_PER_2W;
+        $w1 = (int)ceil($perHalf / 2);
+        $w2 = max(0, $perHalf - $w1);
+        $w3 = (int)ceil($perHalf / 2);
+        $w4 = max(0, $perHalf - $w3);
+
+        return [
+            'w1' => $w1,
+            'w2' => $w2,
+            'w3' => $w3,
+            'w4' => $w4,
+            'w5' => 0,
+            'total' => $perHalf * 2,
+            'cso_modes' => ['w1' => 1, 'w2' => 1, 'w3' => 1, 'w4' => 1, 'w5' => 1],
+        ];
+    }
+
+    /**
+     * Resolve effective monthly target per evaluator from Under-Team 2-Week roster (T1 + T2),
+     * auto-upgrading legacy presets (197, 280, uncustomized 290/previous under_team*2) while preserving explicit custom targets.
+     */
+    public static function resolveEffectiveTargetPolicy(SamplingPeriod $period, int $underTeamCount, bool $persist = true): array
+    {
+        $effectiveUnderTeam = $underTeamCount > 0 ? $underTeamCount : self::DEFAULT_UNDER_TEAM_PER_2W;
+        $csoPolicy = is_array($period->cso_sampling_policy) ? $period->cso_sampling_policy : [];
+        $weekly = is_array($period->weekly_quota_targets) ? $period->weekly_quota_targets : [];
+        $weeklyTotal = (int)($weekly['total'] ?? ($csoPolicy['target_per_qa'] ?? 0));
+        $policyTarget = (int)($csoPolicy['target_per_qa'] ?? 0);
+        $policyUnderTeam = (int)($csoPolicy['under_team_per_2w'] ?? 0);
+
+        $hasExplicitCustomFlag = !empty($csoPolicy['is_custom_target']);
+        $isLegacy280Or197 = in_array($weeklyTotal, [197, 280], true) || in_array($policyTarget, [197, 280], true);
+        $isDefaultUnedited = !$hasExplicitCustomFlag && (
+            empty($weekly)
+            || $weeklyTotal <= 0
+            || $weeklyTotal === self::DEFAULT_TARGET_PER_QA
+            || ($policyUnderTeam > 0 && $weeklyTotal === ($policyUnderTeam * 2))
+            || $weeklyTotal === ($effectiveUnderTeam * 2)
+        );
+
+        if ($isLegacy280Or197 || $isDefaultUnedited) {
+            $newWeekly = self::buildDefaultWeeklyTargetsForCount($effectiveUnderTeam);
+            $targetTotal = (int)$newWeekly['total'];
+            $newPolicy = array_merge($csoPolicy, [
+                'target_per_qa' => $targetTotal,
+                'under_team_per_2w' => $effectiveUnderTeam,
+                'mandatory_per_cso' => self::DEFAULT_MANDATORY_PER_CSO,
+                'optional_max_per_cso' => self::OPTIONAL_MAX_PER_CSO,
+                'forbid_third' => true,
+                'schema_mode' => 'DEFAULT_145_2W',
+                'is_custom_target' => false,
+            ]);
+
+            if ($persist && (
+                ($weekly['total'] ?? null) !== $newWeekly['total']
+                || ($weekly['w1'] ?? null) !== $newWeekly['w1']
+                || ($weekly['w2'] ?? null) !== $newWeekly['w2']
+                || ($weekly['w3'] ?? null) !== $newWeekly['w3']
+                || ($weekly['w4'] ?? null) !== $newWeekly['w4']
+                || ($csoPolicy['target_per_qa'] ?? null) !== $newPolicy['target_per_qa']
+                || ($csoPolicy['under_team_per_2w'] ?? null) !== $newPolicy['under_team_per_2w']
+                || ($csoPolicy['schema_mode'] ?? null) !== 'DEFAULT_145_2W'
+            )) {
+                $period->update([
+                    'weekly_quota_targets' => $newWeekly,
+                    'cso_sampling_policy' => $newPolicy,
+                ]);
+            }
+
+            return [
+                'target_total' => $targetTotal,
+                'under_team_count' => $effectiveUnderTeam,
+                'weekly_quota_targets' => $newWeekly,
+                'cso_sampling_policy' => $newPolicy,
+                'is_custom' => false,
+            ];
+        }
+
+        if (empty($weekly['cso_modes'])) {
+            $weekly['cso_modes'] = ['w1' => 1, 'w2' => 1, 'w3' => 1, 'w4' => 1, 'w5' => 1];
+        }
+
+        return [
+            'target_total' => max(1, $weeklyTotal),
+            'under_team_count' => $effectiveUnderTeam,
+            'weekly_quota_targets' => $weekly,
+            'cso_sampling_policy' => array_merge($csoPolicy, [
+                'under_team_per_2w' => $effectiveUnderTeam,
+                'forbid_third' => true,
+                'schema_mode' => 'DEFAULT_145_2W',
+            ]),
+            'is_custom' => true,
+        ];
+    }
+
+    /**
+     * Automatically ensure SamplingPeriod, SamplingTarget, and SamplingTargetCso rows match live NAKER & policy
+     * without requiring any manual "Generate Snapshot" button click.
+     */
+    public static function ensurePeriodTargetsSynced(string $periodCode = '2026-08'): SamplingPeriod
+    {
+        $period = self::getOrCreatePeriod($periodCode);
+        $roster = self::getUnderTeamRoster();
+        $underTeamCount = (int)($roster['under_team_count'] ?? 0);
+        $operationalCount = (int)($roster['all_operational']?->count() ?? 0);
+        $expectedCsoCount = $underTeamCount > 0 ? $underTeamCount : (int)($roster['total_cso_count'] ?? 0);
+
+        $resolved = self::resolveEffectiveTargetPolicy($period, $underTeamCount, true);
+        $expectedTargetTotal = (int)$resolved['target_total'];
+
+        $targets = SamplingTarget::where('sampling_period_id', $period->id)
+            ->get(['id', 'evaluator_name', 'type', 'target_total', 'cso_count']);
+
+        $needsRegen = $targets->isEmpty();
+
+        if (!$needsRegen) {
+            foreach ($targets as $t) {
+                if ((int)$t->target_total !== $expectedTargetTotal || (int)$t->cso_count !== $expectedCsoCount) {
+                    $needsRegen = true;
+                    break;
+                }
+            }
+        }
+
+        if (!$needsRegen) {
+            $qaEvaluators = User::where('role', 'quality_assurance')
+                ->whereNotIn('name', ['QA Lead 1', 'QA.INBOUND'])
+                ->orderBy('id', 'asc')
+                ->pluck('name')
+                ->all();
+            $trainerNames = Trainer::where('is_active', true)
+                ->where('name', '!=', 'TRN Umum')
+                ->pluck('name')
+                ->all();
+
+            $existingQas = $targets->where('type', 'QA')->pluck('evaluator_name')->values()->all();
+            $existingTrainers = $targets->where('type', 'Trainer')->pluck('evaluator_name')->values()->all();
+            sort($qaEvaluators);
+            sort($existingQas);
+            sort($trainerNames);
+            sort($existingTrainers);
+
+            if ($qaEvaluators !== $existingQas || $trainerNames !== $existingTrainers) {
+                $needsRegen = true;
+            } elseif ($operationalCount > 0 && $targets->where('type', 'QA')->isNotEmpty()) {
+                $firstQaId = (int)$targets->where('type', 'QA')->first()->id;
+                $matrixCount = SamplingTargetCso::where('sampling_target_id', $firstQaId)->count();
+                if ($matrixCount !== $operationalCount) {
+                    $needsRegen = true;
+                }
+            }
+        }
+
+        if ($needsRegen) {
+            self::generatePeriodTargets($periodCode);
+            $period->refresh();
+        } else {
+            self::syncActuals($periodCode);
+        }
+
+        return $period;
+    }
+
+    /**
      * Generate hierarchical targets for all QAs and Trainers for a given period.
-     * Target: Dynamic (default 280 per evaluator: ~170 mandatory 1x CSO + ~110 remaining thematic/optional 2x).
+     * Target: Dynamic from Under-Team 2-Week roster (Target 1 Tgl 1-15 + Target 2 Tgl 16-Akhir = 2x Under-Team CSO).
      */
     public static function generatePeriodTargets(string $periodCode = '2026-08'): array
     {
@@ -847,12 +1008,9 @@ class SamplingTargetEngineService
         }
         $operationalIds = array_keys($operationalMetaById);
 
-        $csoPolicy = $period->cso_sampling_policy ?: [];
-        $weeklyTargets = $period->weekly_quota_targets ?: [];
-
-        $mandatoryPerCso = max(1, min(2, (int)($csoPolicy['mandatory_per_cso'] ?? self::DEFAULT_MANDATORY_PER_CSO)));
-        $targetTotal = (int)($weeklyTargets['total'] ?? ($csoPolicy['target_per_qa'] ?? self::DEFAULT_TARGET_PER_QA));
-        if ($targetTotal <= 0 || $targetTotal === 197) $targetTotal = self::DEFAULT_TARGET_PER_QA;
+        $resolvedPolicy = self::resolveEffectiveTargetPolicy($period, $csoCount, true);
+        $mandatoryPerCso = self::DEFAULT_MANDATORY_PER_CSO;
+        $targetTotal = (int)$resolvedPolicy['target_total'];
 
         $mandatoryTotal = $csoCount * 2;
         $additionalTarget = max(0, $targetTotal - $mandatoryTotal);
@@ -895,7 +1053,7 @@ class SamplingTargetEngineService
                     ->delete();
             }
 
-            $qaTarget = $targetTotal; // Dynamic Standard (Default: 280 Sessions per QA Evaluator per month)
+            $qaTarget = $targetTotal; // Dynamic 2W Under-Team Target (Target 1 + Target 2) per Evaluator per month
 
             // Process QAs
             foreach ($qaEvaluators as $index => $qaName) {
@@ -1152,36 +1310,34 @@ class SamplingTargetEngineService
      */
     public static function getSiteSummary(string $periodCode = '2026-08'): array
     {
-        $period = self::getOrCreatePeriod($periodCode);
-        self::syncActuals($periodCode);
+        $period = self::ensurePeriodTargetsSynced($periodCode);
 
         $targets = SamplingTarget::where('sampling_period_id', $period->id)->get();
-        if ($targets->isEmpty()) {
-            self::generatePeriodTargets($periodCode);
-            $targets = SamplingTarget::where('sampling_period_id', $period->id)->get();
-        }
 
         $qaTargets = $targets->where('type', 'QA');
         $trainerTargets = $targets->where('type', 'Trainer');
 
         $rosterSummary = self::getUnderTeamRoster();
         $csoCount = $rosterSummary['total_cso_count'] ?: Agent::count();
-        $underTeamCsoCount = $rosterSummary['under_team_count'];
+        $underTeamCsoCount = (int)($rosterSummary['under_team_count'] ?? 0);
 
         $qaCount = $qaTargets->count();
         $trainerCount = $trainerTargets->count();
         $totalEvaluators = $qaCount + $trainerCount;
 
-        $csoPolicy = $period->cso_sampling_policy ?: [];
-        $weeklyTargets = $period->weekly_quota_targets ?: [];
+        $resolvedPolicy = self::resolveEffectiveTargetPolicy($period, $underTeamCsoCount, false);
+        $csoPolicy = $resolvedPolicy['cso_sampling_policy'];
+        $weeklyTargets = $resolvedPolicy['weekly_quota_targets'];
 
-        $targetPerEvaluator = (int)($qaTargets->first()?->target_total ?? ($weeklyTargets['total'] ?? ($csoPolicy['target_per_qa'] ?? self::DEFAULT_TARGET_PER_QA)));
-        if ($targetPerEvaluator <= 0) $targetPerEvaluator = self::DEFAULT_TARGET_PER_QA;
+        $targetPerEvaluator = (int)($qaTargets->first()?->target_total ?? $resolvedPolicy['target_total']);
+        if ($targetPerEvaluator <= 0 || in_array($targetPerEvaluator, [197, 280], true)) {
+            $targetPerEvaluator = (int)$resolvedPolicy['target_total'];
+        }
 
         $mandatoryPerCso = (int)($qaTargets->first()?->mandatory_per_cso ?? ($csoPolicy['mandatory_per_cso'] ?? self::DEFAULT_MANDATORY_PER_CSO));
         if ($mandatoryPerCso <= 0) $mandatoryPerCso = self::DEFAULT_MANDATORY_PER_CSO;
 
-        $mandatoryPerQa = min($targetPerEvaluator, $csoCount * $mandatoryPerCso);
+        $mandatoryPerQa = min($targetPerEvaluator, max($underTeamCsoCount, 0) * 2);
         $additionalPerQa = max(0, $targetPerEvaluator - $mandatoryPerQa);
 
         $totalSiteQuota = $totalEvaluators * $targetPerEvaluator;
@@ -1234,6 +1390,7 @@ class SamplingTargetEngineService
                 'optional_max_per_cso' => self::OPTIONAL_MAX_PER_CSO,
                 'forbid_third' => true,
                 'schema_mode' => 'DEFAULT_145_2W',
+                'is_custom_target' => $resolvedPolicy['is_custom'],
             ],
             'scheme_145_2w_breakdown' => [
                 'schema_mode' => 'DEFAULT_145_2W',
