@@ -207,6 +207,53 @@ Schedule::call(function () {
 // - Spatie Backup Retention Cleanup tiap hari jam 04:00
 Schedule::command('backup:clean')->dailyAt('04:00');
 
+// - Auto-Sync Background Over AHT & Anev Layanan (mengikuti auto_sync_minutes sumber)
+Artisan::command('over-aht-anev:sync {--force}', function () {
+    @set_time_limit(180);
+    @ini_set('memory_limit', '512M');
+    $source = \App\Models\ExternalSpreadsheetSource::where('tab_key', \App\Services\GoogleSpreadsheetSyncService::WORKBOOK_TAB_KEY)
+        ->where('is_active', true)
+        ->first();
+
+    if (!$source || empty($source->spreadsheet_url)) {
+        $this->info('Over AHT & Anev workbook not configured.');
+        return;
+    }
+
+    $ttlMinutes = (int)($source->auto_sync_minutes ?? 5);
+    $force = (bool)$this->option('force');
+    if (!$force && $ttlMinutes <= 0) {
+        $this->info('Over AHT & Anev is set to manual sync mode.');
+        return;
+    }
+
+    $isStale = $force || $source->last_synced_at === null
+        || abs($source->last_synced_at->diffInSeconds(now())) >= max(55, ($ttlMinutes * 60) - 3);
+    if (!$isStale) {
+        $this->info('Over AHT & Anev cache is still fresh.');
+        return;
+    }
+
+    $lock = \Illuminate\Support\Facades\Cache::lock('over_aht_anev_autosync_' . $source->id, 90);
+    if (!$lock->get()) {
+        $this->info('Another sync process is already running.');
+        return;
+    }
+
+    try {
+        /** @var \App\Services\GoogleSpreadsheetSyncService $svc */
+        $svc = app(\App\Services\GoogleSpreadsheetSyncService::class);
+        $fresh = $svc->syncWorkbookSource($source);
+        $this->info('Synced Over AHT & Anev workbook (' . $fresh->sheets->count() . ' sheets, ' . $fresh->row_count . ' rows).');
+    } catch (\Throwable $e) {
+        $this->error('Over AHT & Anev sync failed: ' . $e->getMessage());
+    } finally {
+        $lock->release();
+    }
+})->purpose('Sync active Google Spreadsheet workbook for Over AHT & Anev Layanan based on configured TTL');
+
+Schedule::command('over-aht-anev:sync')->everyMinute()->withoutOverlapping();
+
 Artisan::command('sampling:repair-digilive-icrm {period?} {--dry-run}', function ($period = null) {
     $dryRun = $this->option('dry-run');
     $this->info("Scanning Digilive (iChat/Omni) sampling tickets for missing Ref Tiket iCRM...");

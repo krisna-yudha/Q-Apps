@@ -364,7 +364,13 @@ class GoogleSpreadsheetSyncService
         $client = $this->buildHttpClient();
         $xlsxUrl = "https://docs.google.com/spreadsheets/d/{$spreadsheetId}/export?format=xlsx";
 
-        $resp = $client->get($xlsxUrl, ['http_errors' => false]);
+        $resp = $client->get($xlsxUrl, [
+            'http_errors' => false,
+            'headers'     => [
+                'Cache-Control' => 'no-cache, no-store, must-revalidate',
+                'Pragma'        => 'no-cache',
+            ],
+        ]);
         $status = $resp->getStatusCode();
         $body = (string)$resp->getBody();
         $contentType = strtolower($resp->getHeaderLine('Content-Type'));

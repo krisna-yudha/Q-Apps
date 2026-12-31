@@ -108,6 +108,11 @@ export const OverAhtAnev = () => {
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(25);
   const tabsScrollRef = useRef(null);
+  const selectedSlugRef = useRef('');
+
+  useEffect(() => {
+    selectedSlugRef.current = selectedSlug;
+  }, [selectedSlug]);
 
   const scrollSheetTabs = (direction) => {
     if (!tabsScrollRef.current) return;
@@ -170,6 +175,36 @@ export const OverAhtAnev = () => {
   useEffect(() => {
     fetchData('');
   }, []);
+
+  // Silent Live Auto-Polling mengikuti interval auto_sync_minutes (aktif saat tab terlihat)
+  useEffect(() => {
+    const isConfigured = Boolean(payload?.is_configured);
+    const intervalMin = Number(payload?.auto_sync_minutes ?? 0);
+    if (!isConfigured || intervalMin <= 0 || showSettingsModal) {
+      return undefined;
+    }
+
+    const intervalMs = Math.max(60000, intervalMin * 60 * 1000);
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        fetchData(selectedSlugRef.current, true);
+      }
+    }, intervalMs);
+
+    const handleVisibility = () => {
+      if (document.visibilityState !== 'visible' || !payload?.last_synced_at) return;
+      const elapsedMs = Date.now() - new Date(payload.last_synced_at).getTime();
+      if (!Number.isNaN(elapsedMs) && elapsedMs >= intervalMs - 3000) {
+        fetchData(selectedSlugRef.current, true);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [payload?.is_configured, payload?.auto_sync_minutes, payload?.last_synced_at, showSettingsModal]);
 
   const handleSelectSheet = (slug) => {
     setSelectedSlug(slug);
@@ -600,8 +635,20 @@ export const OverAhtAnev = () => {
                   : 'Dashboard monitoring olahan Over AHT & Anev Layanan (mode baca-saja terproteksi).'}
               </p>
               {payload?.last_synced_at && (
-                <p className="text-[11px] text-slate-400 mt-1">
-                  Sinkronisasi terakhir: <strong className="text-slate-600">{formatSyncTime(payload.last_synced_at)} WIB</strong> • Threshold Over AHT: <strong className="text-slate-600">&gt; {ahtThresholdMin} Menit</strong>
+                <p className="text-[11px] text-slate-400 mt-1 flex items-center gap-1.5 flex-wrap">
+                  <span>
+                    Sinkronisasi terakhir: <strong className="text-slate-600">{formatSyncTime(payload.last_synced_at)} WIB</strong> • Threshold Over AHT: <strong className="text-slate-600">&gt; {ahtThresholdMin} Menit</strong>
+                  </span>
+                  {Number(payload?.auto_sync_minutes ?? 0) > 0 ? (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                      Auto-Sync Tiap {payload.auto_sync_minutes} Menit
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-500 text-[10px] font-semibold">
+                      Mode Sync Manual
+                    </span>
+                  )}
                 </p>
               )}
             </div>

@@ -9,6 +9,7 @@ use App\Services\GoogleSpreadsheetSyncService;
 use App\Services\NotificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Throwable;
 
@@ -78,6 +79,7 @@ class OverAhtAnevController extends Controller
                     'can_manage_settings'   => $isSupervisor,
                     'workbook_title'        => null,
                     'aht_threshold_minutes' => GoogleSpreadsheetSyncService::DEFAULT_AHT_THRESHOLD_MINUTES,
+                    'auto_sync_minutes'     => 5,
                     'last_synced_at'        => null,
                     'last_sync_status'      => null,
                     'sheets'                => [],
@@ -86,19 +88,24 @@ class OverAhtAnevController extends Controller
             ]);
         }
 
-        // Server-side auto-refresh when TTL elapsed
+        // Server-side auto-refresh when TTL elapsed (with mutex lock to avoid duplicate concurrent fetches)
         $ttlMinutes = (int)($source->auto_sync_minutes ?? 5);
         $isStale = $ttlMinutes > 0 && (
             $source->last_synced_at === null
-            || abs($source->last_synced_at->diffInMinutes(now())) >= $ttlMinutes
+            || abs($source->last_synced_at->diffInSeconds(now())) >= max(55, ($ttlMinutes * 60) - 3)
         );
         if ($isStale) {
             @set_time_limit(180);
             @ini_set('memory_limit', '512M');
-            try {
-                $source = $this->syncService->syncWorkbookSource($source);
-            } catch (Throwable) {
-                // Keep cached sheets silently for uninterrupted monitoring
+            $lock = Cache::lock('over_aht_anev_autosync_' . $source->id, 90);
+            if ($lock->get()) {
+                try {
+                    $source = $this->syncService->syncWorkbookSource($source);
+                } catch (Throwable) {
+                    // Keep cached sheets silently for uninterrupted monitoring
+                } finally {
+                    $lock->release();
+                }
             }
         }
 
@@ -185,6 +192,7 @@ class OverAhtAnevController extends Controller
                 'can_manage_settings'   => $isSupervisor,
                 'workbook_title'        => $source->workbook_title ?: 'Google Spreadsheet Terhubung',
                 'aht_threshold_minutes' => (int)($source->aht_threshold_minutes ?: GoogleSpreadsheetSyncService::DEFAULT_AHT_THRESHOLD_MINUTES),
+                'auto_sync_minutes'     => $ttlMinutes,
                 'last_synced_at'        => $source->last_synced_at?->toIso8601String(),
                 'last_sync_status'      => $source->last_sync_status,
                 'sync_notice'           => ($source->last_sync_status === 'failed' && $isSupervisor) ? $source->last_error : null,
