@@ -1043,7 +1043,7 @@ export const OverAhtAnev = () => {
                 {/* Optional Credentials per Auth Mode */}
                 {curModalForm.auth_mode === 'api_key' && (
                   <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                    <label className="block font-bold text-slate-700 mb-1 flex items-center gap-1.5">
+                    <label className="font-bold text-slate-700 mb-1 flex items-center gap-1.5">
                       <Key className="w-3.5 h-3.5 text-amber-600" />
                       <span>Google Sheets API Key {curModalForm.has_api_key && '(Sudah tersimpan terenkripsi)'}</span>
                     </label>
