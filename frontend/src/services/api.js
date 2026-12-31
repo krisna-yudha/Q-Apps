@@ -1273,10 +1273,10 @@ export const api = {
   },
 
   // ---------------------------------------------------------------------
-  // O. Over AHT & Anev Layanan (Google Spreadsheet Sync + Strict SPV Config RBAC)
+  // O. Over AHT & Anev Layanan (1-Link Multi-Sheet Workbook + Strict SPV RBAC)
   // ---------------------------------------------------------------------
-  async getOverAhtAnevData(tab = 'over_aht') {
-    const res = await apiClient.get('/over-aht-anev/data', { params: { tab } });
+  async getOverAhtAnevData(sheetSlug = '') {
+    const res = await apiClient.get('/over-aht-anev/data', { params: sheetSlug ? { sheet: sheetSlug } : {} });
     return res.data;
   },
 
@@ -1285,23 +1285,23 @@ export const api = {
     return res.data;
   },
 
-  async testOverAhtAnevConnection(data) {
-    const res = await apiClient.post('/over-aht-anev/test-connection', data);
+  async detectOverAhtAnevSheets(data) {
+    const res = await apiClient.post('/over-aht-anev/detect-sheets', data, { timeout: 120000 });
     return res.data;
   },
 
   async saveOverAhtAnevSettings(data) {
-    const res = await apiClient.post('/over-aht-anev/settings', data);
+    const res = await apiClient.post('/over-aht-anev/settings', data, { timeout: 120000 });
     return res.data;
   },
 
-  async syncOverAhtAnev(tab = 'all') {
-    const res = await apiClient.post('/over-aht-anev/sync', { tab });
+  async syncOverAhtAnev() {
+    const res = await apiClient.post('/over-aht-anev/sync', {}, { timeout: 120000 });
     return res.data;
   },
 
-  async disconnectOverAhtAnev(tabKey = 'all') {
-    const res = await apiClient.delete(`/over-aht-anev/settings/${tabKey}`);
+  async disconnectOverAhtAnev() {
+    const res = await apiClient.delete('/over-aht-anev/settings');
     return res.data;
   }
 };

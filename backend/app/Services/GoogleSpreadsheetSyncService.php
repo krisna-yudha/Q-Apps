@@ -3,25 +3,31 @@
 namespace App\Services;
 
 use App\Models\BackupSetting;
+use App\Models\ExternalSpreadsheetSheet;
 use App\Models\ExternalSpreadsheetSource;
+use App\Models\User;
+use DOMDocument;
 use Google\Auth\Credentials\ServiceAccountCredentials;
 use Google\Auth\HttpHandler\HttpHandlerFactory;
 use Google\Client;
 use Google\Service\Sheets;
 use GuzzleHttp\Client as HttpClient;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
 use RuntimeException;
 use Throwable;
+use XMLReader;
+use ZipArchive;
 
 class GoogleSpreadsheetSyncService
 {
-    public const TAB_OVER_AHT = 'over_aht';
-    public const TAB_ANEV_LAYANAN = 'anev_layanan';
-
-    public const TAB_DEFAULTS = [
-        self::TAB_OVER_AHT => 'Over AHT',
-        self::TAB_ANEV_LAYANAN => 'Anev Layanan',
-    ];
+    public const WORKBOOK_TAB_KEY = 'workbook_master';
+    public const DEFAULT_AHT_THRESHOLD_MINUTES = 10;
+    public const MAX_PARSE_ROWS_PER_SHEET = 6000;
+    public const MAX_CACHED_ROWS_PER_SHEET = 1000;
+    public const MAX_CACHED_JSON_BYTES = 550000;
 
     protected const ALLOWED_GOOGLE_HOSTS = [
         'docs.google.com',
@@ -30,26 +36,23 @@ class GoogleSpreadsheetSyncService
         'script.googleusercontent.com',
     ];
 
-    /**
-     * Build Guzzle client reusing local cacert.pem bundle when present.
-     */
     protected function buildHttpClient(): HttpClient
     {
         $caPath = storage_path('app/cacert.pem');
         return new HttpClient([
             'verify'          => file_exists($caPath) ? $caPath : true,
-            'timeout'         => 20,
-            'connect_timeout' => 10,
-            'allow_redirects' => ['max' => 5, 'strict' => false, 'track_redirects' => true],
+            'timeout'         => 35,
+            'connect_timeout' => 12,
+            'allow_redirects' => ['max' => 6, 'strict' => false, 'track_redirects' => true],
             'headers'         => [
-                'User-Agent' => 'DigiQA-SpreadsheetSync/1.0',
-                'Accept'     => 'text/csv,application/json,text/plain;q=0.9,*/*;q=0.8',
+                'User-Agent' => 'DigiQA-WorkbookSync/2.0',
+                'Accept'     => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,application/json,*/*;q=0.8',
             ],
         ]);
     }
 
     /**
-     * Parse and strictly validate Google Spreadsheet / Apps Script URL (SSRF-safe).
+     * Parse and strictly validate 1 master Google Spreadsheet / Apps Script URL (SSRF-safe).
      */
     public static function parseGoogleUrl(string $rawUrl): array
     {
@@ -58,7 +61,6 @@ class GoogleSpreadsheetSyncService
             throw new RuntimeException('Link API Google Spreadsheet wajib diisi.');
         }
 
-        // Allow pasting raw Spreadsheet ID (>= 20 chars alphanumeric/_/-) as convenience
         if (!str_contains($url, '://') && preg_match('/^[a-zA-Z0-9_-]{20,}$/', $url)) {
             $url = "https://docs.google.com/spreadsheets/d/{$url}/edit";
         }
@@ -75,7 +77,7 @@ class GoogleSpreadsheetSyncService
         }
 
         if (!in_array($host, self::ALLOWED_GOOGLE_HOSTS, true)) {
-            throw new RuntimeException("Domain '{$host}' tidak diizinkan. Gunakan link resmi Google Spreadsheet (docs.google.com), Google Sheets API (sheets.googleapis.com), atau Google Apps Script (script.google.com).");
+            throw new RuntimeException("Domain '{$host}' tidak diizinkan. Gunakan link resmi Google Spreadsheet (docs.google.com), Sheets API (sheets.googleapis.com), atau Apps Script (script.google.com).");
         }
 
         if ($host === 'script.google.com' || $host === 'script.googleusercontent.com') {
@@ -100,10 +102,9 @@ class GoogleSpreadsheetSyncService
             ];
         }
 
-        // Standard Google Sheets URL: https://docs.google.com/spreadsheets/d/{id}/edit?gid=123#gid=123
         $path = $parsed['path'] ?? '';
         if (!preg_match('#/spreadsheets/(?:u/\d+/)?d/([a-zA-Z0-9_-]+)#', $path, $m)) {
-            throw new RuntimeException('Spreadsheet ID tidak ditemukan pada URL Google Spreadsheet. Pastikan link berbentuk https://docs.google.com/spreadsheets/d/<ID>/...');
+            throw new RuntimeException('Spreadsheet ID tidak ditemukan pada URL Google Spreadsheet.');
         }
 
         $spreadsheetId = $m[1];
@@ -114,10 +115,8 @@ class GoogleSpreadsheetSyncService
                 $gid = (string)$qParams['gid'];
             }
         }
-        if ($gid === null && !empty($parsed['fragment'])) {
-            if (preg_match('/gid=(\d+)/', $parsed['fragment'], $fm)) {
-                $gid = $fm[1];
-            }
+        if ($gid === null && !empty($parsed['fragment']) && preg_match('/gid=(\d+)/', $parsed['fragment'], $fm)) {
+            $gid = $fm[1];
         }
 
         return [
@@ -129,61 +128,134 @@ class GoogleSpreadsheetSyncService
     }
 
     /**
-     * Fetch live table matrix from configured Google Spreadsheet / API URL and compute summary metrics.
+     * Fetch ALL sheets/tabs in a workbook from ONE Google Spreadsheet URL + classify & process every sheet.
      */
-    public function fetchAndParse(array $config): array
+    public function fetchWorkbook(array $config): array
     {
         $rawUrl = trim((string)($config['spreadsheet_url'] ?? ''));
         $parsed = self::parseGoogleUrl($rawUrl);
-        $sheetName = trim((string)($config['sheet_name'] ?? ''));
-        $headerRow = max(0, (int)($config['header_row'] ?? 0));
         $authMode = (string)($config['auth_mode'] ?? 'public_link');
         $apiKey = trim((string)($config['api_key'] ?? ''));
         $saJson = trim((string)($config['service_account_json'] ?? ''));
+        $ahtThresholdMin = max(1, (int)($config['aht_threshold_minutes'] ?? self::DEFAULT_AHT_THRESHOLD_MINUTES));
+        $sheetOverrides = is_array($config['sheet_overrides'] ?? null) ? $config['sheet_overrides'] : [];
 
         if ($parsed['kind'] === 'apps_script_json') {
-            $table = $this->fetchFromJsonEndpoint($parsed['normalized_url'], $sheetName);
-        } elseif ($parsed['kind'] === 'sheets_v4_url') {
-            $urlToCall = $parsed['normalized_url'];
-            if ($apiKey !== '' && !str_contains($urlToCall, 'key=')) {
-                $urlToCall .= (str_contains($urlToCall, '?') ? '&' : '?') . 'key=' . urlencode($apiKey);
+            $rawWorkbook = $this->fetchWorkbookFromAppsScript($parsed['normalized_url']);
+        } elseif ($authMode === 'service_account' || $saJson !== '') {
+            if (empty($parsed['spreadsheet_id'])) {
+                throw new RuntimeException('Spreadsheet ID diperlukan untuk mode Service Account.');
             }
-            $table = $this->fetchFromJsonEndpoint($urlToCall, $sheetName);
+            $rawWorkbook = $this->fetchWorkbookViaServiceAccount($parsed['spreadsheet_id'], $saJson);
+        } elseif ($authMode === 'api_key' || $apiKey !== '') {
+            if ($apiKey === '' || empty($parsed['spreadsheet_id'])) {
+                throw new RuntimeException('API Key dan Spreadsheet ID wajib diisi untuk mode Google Sheets API v4.');
+            }
+            $rawWorkbook = $this->fetchWorkbookViaApiKey($parsed['spreadsheet_id'], $apiKey);
         } else {
-            // Standard Google Sheets URL
-            $spreadsheetId = $parsed['spreadsheet_id'];
-            $gid = $parsed['gid'];
-
-            if ($authMode === 'service_account' || $saJson !== '') {
-                $matrix = $this->fetchViaServiceAccount($spreadsheetId, $gid, $sheetName, $saJson);
-                $table = $this->normalizeMatrixToTable($matrix, $headerRow);
-            } elseif ($authMode === 'api_key' || $apiKey !== '') {
-                if ($apiKey === '') {
-                    throw new RuntimeException('Mode Google Sheets API Key dipilih, tetapi API Key belum diisi.');
-                }
-                $matrix = $this->fetchViaSheetsApiKey($spreadsheetId, $gid, $sheetName, $apiKey);
-                $table = $this->normalizeMatrixToTable($matrix, $headerRow);
-            } else {
-                $matrix = $this->fetchViaPublicCsv($spreadsheetId, $gid, $sheetName);
-                $table = $this->normalizeMatrixToTable($matrix, $headerRow);
-            }
+            // Default public_link: fetch multi-sheet XLSX directly (no API Key needed when link shared as Viewer)
+            $rawWorkbook = $this->fetchWorkbookViaPublicXlsx($parsed['spreadsheet_id'], $parsed['gid']);
         }
 
-        $summary = self::buildSummaryMetrics($table['headers'], $table['rows']);
+        $qaFirstNames = self::loadActiveQaFirstNames();
+        $processedSheets = [];
+
+        foreach ($rawWorkbook['sheets'] as $idx => $rawSheet) {
+            $sheetName = trim((string)($rawSheet['sheet_name'] ?? ('Sheet_' . ($idx + 1))));
+            $slug = Str::slug($sheetName) ?: ('sheet-' . ($idx + 1));
+            // Ensure unique slug inside workbook
+            $existingSlugs = array_column($processedSheets, 'sheet_slug');
+            $baseSlug = $slug;
+            $suf = 2;
+            while (in_array($slug, $existingSlugs, true)) {
+                $slug = "{$baseSlug}-{$suf}";
+                $suf++;
+            }
+
+            $override = $sheetOverrides[$slug] ?? ($sheetOverrides[$sheetName] ?? []);
+            $headerRow = isset($override['header_row']) ? max(0, (int)$override['header_row']) : 0;
+
+            $isHiddenSheet = (bool)($rawSheet['is_hidden_sheet'] ?? false);
+            $classification = self::classifySheet($sheetName, $qaFirstNames, $isHiddenSheet);
+            $isVisible = array_key_exists('is_visible', $override) ? (bool)$override['is_visible'] : $classification['default_visible'];
+            $isQaRestricted = array_key_exists('is_qa_restricted', $override) ? (bool)$override['is_qa_restricted'] : $classification['is_qa_restricted'];
+            $category = !empty($override['sheet_category']) ? (string)$override['sheet_category'] : $classification['category'];
+
+            $table = $this->normalizeMatrixToTable($rawSheet['matrix'] ?? [], $headerRow);
+            $processed = self::processSheetAnalytics($table['headers'], $table['rows'], $category, $ahtThresholdMin);
+
+            // Auto-detect personal QA tracker tabs (e.g., FINA, AFNAN with "Kegiatan QA" / "% Occ Rate" layout) for Blind Audit
+            if (!$isQaRestricted && !array_key_exists('is_qa_restricted', $override) && $category === 'GENERAL') {
+                $firstColHdr = strtoupper(trim((string)($table['headers'][0] ?? '')));
+                $hasOccRate = in_array('% Occ Rate', $table['headers'], true);
+                if ($firstColHdr === 'KEGIATAN QA' && $hasOccRate && !str_contains(strtoupper($sheetName), 'SIMULASI')) {
+                    $category = 'QA_TRACKER';
+                    $isQaRestricted = true;
+                    $processed['category'] = $category;
+                }
+            }
+
+            $allRows = $table['rows'];
+            $totalAnalyzedRows = count($allRows);
+            $sourceTotalRows = max($totalAnalyzedRows, (int)($rawSheet['total_source_rows'] ?? $totalAnalyzedRows));
+
+            $storedRows = [];
+            $byteBudget = 2; // '[' + ']'
+            $isTruncated = false;
+            foreach ($allRows as $rowItem) {
+                if (count($storedRows) >= self::MAX_CACHED_ROWS_PER_SHEET) {
+                    $isTruncated = true;
+                    break;
+                }
+                $encodedLen = strlen((string)json_encode($rowItem, JSON_UNESCAPED_UNICODE)) + 1;
+                if (!empty($storedRows) && ($byteBudget + $encodedLen) > self::MAX_CACHED_JSON_BYTES) {
+                    $isTruncated = true;
+                    break;
+                }
+                $storedRows[] = $rowItem;
+                $byteBudget += $encodedLen;
+            }
+
+            $processed['meta'] = [
+                'source_rows'      => $sourceTotalRows,
+                'analyzed_rows'    => $totalAnalyzedRows,
+                'stored_rows'      => count($storedRows),
+                'is_truncated'     => $isTruncated || ($sourceTotalRows > $totalAnalyzedRows),
+                'is_hidden_in_xlsx'=> $isHiddenSheet,
+            ];
+
+            $processedSheets[] = [
+                'sheet_index'       => $idx,
+                'gid'               => $rawSheet['gid'] ?? null,
+                'sheet_name'        => $sheetName,
+                'sheet_slug'        => $slug,
+                'sheet_category'    => $category,
+                'is_visible'        => $isVisible,
+                'is_qa_restricted'  => $isQaRestricted,
+                'header_row'        => $headerRow,
+                'headers'           => $table['headers'],
+                'rows'              => $storedRows,
+                'row_count'         => $totalAnalyzedRows,
+                'col_count'         => count($table['headers']),
+                'processed_payload' => $processed,
+            ];
+        }
+
+        if (empty($processedSheets)) {
+            throw new RuntimeException('Workbook tidak memiliki sheet/tab yang dapat dibaca.');
+        }
 
         return [
-            'parsed'   => $parsed,
-            'headers'  => $table['headers'],
-            'rows'     => $table['rows'],
-            'row_count'=> count($table['rows']),
-            'summary'  => $summary,
+            'parsed'         => $parsed,
+            'workbook_title' => $rawWorkbook['workbook_title'] ?: 'Google Spreadsheet Monitoring',
+            'sheets'         => $processedSheets,
         ];
     }
 
     /**
-     * Sync and persist a configured tab row in DB.
+     * Sync master workbook & persist ALL discovered sheets cleanly into DB.
      */
-    public function syncSourceModel(ExternalSpreadsheetSource $source): ExternalSpreadsheetSource
+    public function syncWorkbookSource(ExternalSpreadsheetSource $source, array $sheetOverrides = []): ExternalSpreadsheetSource
     {
         $apiKey = '';
         if (!empty($source->api_key_encrypted)) {
@@ -203,29 +275,78 @@ class GoogleSpreadsheetSyncService
             }
         }
 
+        // Merge existing per-sheet DB visibility/override preferences when caller didn't pass explicit overrides
+        if (empty($sheetOverrides)) {
+            $existingSheets = ExternalSpreadsheetSheet::where('source_id', $source->id)->get();
+            foreach ($existingSheets as $es) {
+                $sheetOverrides[$es->sheet_slug] = [
+                    'is_visible'       => (bool)$es->is_visible,
+                    'is_qa_restricted' => (bool)$es->is_qa_restricted,
+                    'header_row'       => (int)$es->header_row,
+                    'sheet_category'   => $es->sheet_category,
+                ];
+            }
+        }
+
         try {
-            $result = $this->fetchAndParse([
-                'spreadsheet_url'      => $source->spreadsheet_url,
-                'sheet_name'           => $source->sheet_name,
-                'header_row'           => $source->header_row,
-                'auth_mode'            => $source->auth_mode ?: 'public_link',
-                'api_key'              => $apiKey,
-                'service_account_json' => $saJson,
+            $result = $this->fetchWorkbook([
+                'spreadsheet_url'       => $source->spreadsheet_url,
+                'auth_mode'             => $source->auth_mode ?: 'public_link',
+                'api_key'               => $apiKey,
+                'service_account_json'  => $saJson,
+                'aht_threshold_minutes' => (int)($source->aht_threshold_minutes ?: self::DEFAULT_AHT_THRESHOLD_MINUTES),
+                'sheet_overrides'       => $sheetOverrides,
             ]);
 
-            $source->update([
-                'spreadsheet_id'   => $result['parsed']['spreadsheet_id'],
-                'gid'              => $result['parsed']['gid'],
-                'last_synced_at'   => now(),
-                'last_sync_status' => 'success',
-                'last_error'       => null,
-                'row_count'        => $result['row_count'],
-                'cached_headers'   => $result['headers'],
-                'cached_rows'      => $result['rows'],
-                'cached_summary'   => $result['summary'],
-            ]);
+            DB::transaction(function () use ($source, $result) {
+                $totalRows = 0;
+                $syncedSlugs = [];
+                $now = now();
 
-            return $source->fresh();
+                foreach ($result['sheets'] as $sh) {
+                    $syncedSlugs[] = $sh['sheet_slug'];
+                    $totalRows += (int)$sh['row_count'];
+
+                    ExternalSpreadsheetSheet::updateOrCreate(
+                        [
+                            'source_id'  => $source->id,
+                            'sheet_slug' => $sh['sheet_slug'],
+                        ],
+                        [
+                            'sheet_index'       => $sh['sheet_index'],
+                            'gid'               => $sh['gid'],
+                            'sheet_name'        => $sh['sheet_name'],
+                            'sheet_category'    => $sh['sheet_category'],
+                            'is_visible'        => $sh['is_visible'],
+                            'is_qa_restricted'  => $sh['is_qa_restricted'],
+                            'header_row'        => $sh['header_row'],
+                            'row_count'         => $sh['row_count'],
+                            'col_count'         => $sh['col_count'],
+                            'cached_headers'    => $sh['headers'],
+                            'cached_rows'       => $sh['rows'],
+                            'processed_payload' => $sh['processed_payload'],
+                            'last_synced_at'    => $now,
+                        ]
+                    );
+                }
+
+                // Prune deleted tabs cleanly
+                ExternalSpreadsheetSheet::where('source_id', $source->id)
+                    ->whereNotIn('sheet_slug', $syncedSlugs)
+                    ->delete();
+
+                $source->update([
+                    'workbook_title'   => $result['workbook_title'],
+                    'spreadsheet_id'   => $result['parsed']['spreadsheet_id'],
+                    'gid'              => $result['parsed']['gid'],
+                    'last_synced_at'   => $now,
+                    'last_sync_status' => 'success',
+                    'last_error'       => null,
+                    'row_count'        => $totalRows,
+                ]);
+            });
+
+            return $source->fresh('sheets');
         } catch (Throwable $e) {
             $source->update([
                 'last_sync_status' => 'failed',
@@ -236,108 +357,537 @@ class GoogleSpreadsheetSyncService
     }
 
     /**
-     * Fetch public / link-shared Google Sheet via CSV export / GViz CSV.
+     * Fetch entire multi-sheet XLSX from a link-shared Google Sheet URL via streaming ZipArchive + XMLReader (low memory).
      */
-    protected function fetchViaPublicCsv(string $spreadsheetId, ?string $gid, string $sheetName): array
+    protected function fetchWorkbookViaPublicXlsx(string $spreadsheetId, ?string $fallbackGid = null): array
     {
         $client = $this->buildHttpClient();
-        $candidates = [];
+        $xlsxUrl = "https://docs.google.com/spreadsheets/d/{$spreadsheetId}/export?format=xlsx";
 
-        if ($sheetName !== '') {
-            $candidates[] = "https://docs.google.com/spreadsheets/d/{$spreadsheetId}/gviz/tq?tqx=out:csv&sheet=" . rawurlencode($sheetName);
-        }
-        $targetGid = ($gid !== null && $gid !== '') ? $gid : '0';
-        $candidates[] = "https://docs.google.com/spreadsheets/d/{$spreadsheetId}/export?format=csv&gid={$targetGid}";
-        $candidates[] = "https://docs.google.com/spreadsheets/d/{$spreadsheetId}/gviz/tq?tqx=out:csv&gid={$targetGid}";
+        $resp = $client->get($xlsxUrl, ['http_errors' => false]);
+        $status = $resp->getStatusCode();
+        $body = (string)$resp->getBody();
+        $contentType = strtolower($resp->getHeaderLine('Content-Type'));
+        $headTrim = strtolower(ltrim(substr($body, 0, 250)));
 
-        $lastErr = null;
-        foreach ($candidates as $url) {
-            try {
-                $resp = $client->get($url, ['http_errors' => false]);
-                $status = $resp->getStatusCode();
-                $body = (string)$resp->getBody();
-                $contentType = strtolower($resp->getHeaderLine('Content-Type'));
-                $trimmed = ltrim($body);
-
-                // Detect Google Login HTML / Access Denied HTML page
-                if (
-                    $status === 401
-                    || $status === 403
-                    || str_contains($contentType, 'text/html')
-                    || str_starts_with(strtolower($trimmed), '<!doctype html')
-                    || str_starts_with(strtolower($trimmed), '<html')
-                    || str_contains($body, 'accounts.google.com/ServiceLogin')
-                ) {
-                    $lastErr = 'Spreadsheet Google masih bersifat Privat/Terbatas atau memerlukan login Google. Ubah akses share menjadi "Siapa saja yang memiliki link -> Pelihat", atau gunakan mode API Key / Service Account JSON di Setting SPV.';
-                    continue;
-                }
-
-                if ($status >= 400) {
-                    $lastErr = "Gagal mengambil data Google Spreadsheet (HTTP {$status}). Pastikan link & ID sheet/gid benar.";
-                    continue;
-                }
-
-                $matrix = $this->parseCsvMatrix($body);
-                if (!empty($matrix)) {
-                    return $matrix;
-                }
-            } catch (Throwable $e) {
-                $lastErr = 'Koneksi ke Google Spreadsheet gagal: ' . $e->getMessage();
-            }
+        if (
+            $status === 401
+            || $status === 403
+            || str_contains($contentType, 'text/html')
+            || str_starts_with($headTrim, '<!doctype html')
+            || str_starts_with($headTrim, '<html')
+            || str_contains($body, 'accounts.google.com/ServiceLogin')
+        ) {
+            throw new RuntimeException(
+                'Spreadsheet Google masih bersifat Privat/Terbatas atau memerlukan login Google. '
+                . 'Ubah akses share menjadi "Siapa saja yang memiliki link -> Pelihat", atau gunakan mode API Key / Service Account JSON di Setting SPV.'
+            );
         }
 
-        throw new RuntimeException($lastErr ?: 'Data spreadsheet kosong atau tidak dapat dibaca.');
+        if ($status >= 400 || strlen($body) < 100) {
+            throw new RuntimeException("Gagal mengunduh workbook Google Spreadsheet (HTTP {$status}). Pastikan URL valid.");
+        }
+
+        // Single-pass lightweight htmlview metadata probe (GID map + Workbook title)
+        $meta = $this->probeHtmlViewMeta($client, $spreadsheetId);
+        $gidMap = $meta['gid_map'];
+        $workbookTitle = $meta['title'];
+
+        $tmpFile = tempnam(sys_get_temp_dir(), 'dqa_gs_') . '.xlsx';
+        file_put_contents($tmpFile, $body);
+        unset($body);
+
+        try {
+            $parsedWorkbook = $this->parseXlsxViaStreamingXml($tmpFile, $gidMap, $fallbackGid);
+
+            return [
+                'workbook_title' => $workbookTitle ?: 'Google Spreadsheet Terhubung',
+                'sheets'         => $parsedWorkbook['sheets'],
+            ];
+        } catch (Throwable $e) {
+            throw new RuntimeException('Gagal membaca struktur multi-sheet XLSX dari Google Spreadsheet: ' . $e->getMessage());
+        } finally {
+            @unlink($tmpFile);
+        }
     }
 
-    /**
-     * Fetch Google Sheet via Sheets v4 API + API Key.
-     */
-    protected function fetchViaSheetsApiKey(string $spreadsheetId, ?string $gid, string $sheetName, string $apiKey): array
+    protected function probeHtmlViewMeta(HttpClient $client, string $spreadsheetId): array
     {
-        $client = $this->buildHttpClient();
-        $targetRange = $sheetName;
-
-        if ($targetRange === '') {
-            $metaUrl = "https://sheets.googleapis.com/v4/spreadsheets/{$spreadsheetId}?fields=sheets(properties(sheetId,title))&key=" . urlencode($apiKey);
-            $metaResp = $client->get($metaUrl, ['http_errors' => false]);
-            $metaJson = json_decode((string)$metaResp->getBody(), true);
-            if ($metaResp->getStatusCode() >= 400) {
-                $apiMsg = $metaJson['error']['message'] ?? "HTTP {$metaResp->getStatusCode()}";
-                throw new RuntimeException("Google Sheets API Error: {$apiMsg}");
-            }
-            $sheetsList = $metaJson['sheets'] ?? [];
-            if ($gid !== null && $gid !== '') {
-                foreach ($sheetsList as $s) {
-                    if ((string)($s['properties']['sheetId'] ?? '') === (string)$gid) {
-                        $targetRange = (string)($s['properties']['title'] ?? '');
-                        break;
+        $gidMap = [];
+        $title = null;
+        try {
+            $resp = $client->get("https://docs.google.com/spreadsheets/d/{$spreadsheetId}/htmlview", [
+                'http_errors' => false,
+                'timeout'     => 5,
+            ]);
+            if ($resp->getStatusCode() === 200) {
+                $html = (string)$resp->getBody();
+                if (preg_match('/<title>([^<]+)<\/title>/i', $html, $tm)) {
+                    $raw = html_entity_decode(trim($tm[1]), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                    $clean = preg_replace('/\s*-\s*Google\s+(Sheets|Spreadsheet).*$/i', '', $raw);
+                    $title = trim((string)$clean) ?: null;
+                }
+                if (preg_match_all('/id=["\']sheet-button-(\d+)["\'][^>]*>.*?<a[^>]*>([^<]+)<\/a>/si', $html, $matches, PREG_SET_ORDER)) {
+                    foreach ($matches as $m) {
+                        $gidMap[html_entity_decode(trim($m[2]), ENT_QUOTES | ENT_HTML5, 'UTF-8')] = $m[1];
                     }
                 }
             }
-            if ($targetRange === '' && !empty($sheetsList[0]['properties']['title'])) {
-                $targetRange = (string)$sheetsList[0]['properties']['title'];
-            }
+        } catch (Throwable) {
+            // Optional metadata only
         }
-
-        if ($targetRange === '') {
-            throw new RuntimeException('Nama tab/sheet pada Google Spreadsheet tidak ditemukan.');
-        }
-
-        $valuesUrl = "https://sheets.googleapis.com/v4/spreadsheets/{$spreadsheetId}/values/" . rawurlencode($targetRange) . '?key=' . urlencode($apiKey);
-        $resp = $client->get($valuesUrl, ['http_errors' => false]);
-        $json = json_decode((string)$resp->getBody(), true);
-        if ($resp->getStatusCode() >= 400) {
-            $apiMsg = $json['error']['message'] ?? "HTTP {$resp->getStatusCode()}";
-            throw new RuntimeException("Google Sheets API Error: {$apiMsg}");
-        }
-
-        return is_array($json['values'] ?? null) ? $json['values'] : [];
+        return ['gid_map' => $gidMap, 'title' => $title];
     }
 
     /**
-     * Fetch private/shared Google Sheet via Service Account JSON (or fallback to active BackupSetting SA).
+     * Stream-parse all sheets from an XLSX archive using ZipArchive + XMLReader (O(row) memory footprint).
      */
-    protected function fetchViaServiceAccount(string $spreadsheetId, ?string $gid, string $sheetName, string $saJson): array
+    protected function parseXlsxViaStreamingXml(string $xlsxPath, array $gidMap = [], ?string $fallbackGid = null): array
+    {
+        $zip = new ZipArchive();
+        if ($zip->open($xlsxPath) !== true) {
+            throw new RuntimeException('File XLSX tidak dapat dibuka sebagai arsip ZIP valid.');
+        }
+
+        try {
+            $wbXml = $zip->getFromName('xl/workbook.xml');
+            $relsXml = $zip->getFromName('xl/_rels/workbook.xml.rels');
+            if (!$wbXml || !$relsXml) {
+                throw new RuntimeException('Metadata xl/workbook.xml atau relationships tidak ditemukan di XLSX.');
+            }
+
+            $relMap = [];
+            $relsSimple = @simplexml_load_string($relsXml);
+            if ($relsSimple && isset($relsSimple->Relationship)) {
+                foreach ($relsSimple->Relationship as $rel) {
+                    $relMap[(string)$rel['Id']] = (string)$rel['Target'];
+                }
+            }
+
+            $sharedStrings = [];
+            if ($zip->locateName('xl/sharedStrings.xml') !== false) {
+                $ssXml = $zip->getFromName('xl/sharedStrings.xml');
+                if ($ssXml !== false) {
+                    $sharedStrings = $this->readSharedStringsStreaming($ssXml);
+                    unset($ssXml);
+                }
+            }
+
+            $xfFormats = [];
+            if ($zip->locateName('xl/styles.xml') !== false) {
+                $stylesXml = $zip->getFromName('xl/styles.xml');
+                if ($stylesXml !== false) {
+                    $xfFormats = $this->parseStylesXmlFormats($stylesXml);
+                    unset($stylesXml);
+                }
+            }
+
+            $wbSimple = @simplexml_load_string($wbXml);
+            if (!$wbSimple || !isset($wbSimple->sheets->sheet)) {
+                throw new RuntimeException('Daftar sheet pada xl/workbook.xml kosong atau tidak valid.');
+            }
+
+            $sheetsData = [];
+            $idx = 0;
+            foreach ($wbSimple->sheets->sheet as $sh) {
+                $title = trim((string)$sh['name']);
+                $state = strtolower(trim((string)$sh['state']));
+                $isHidden = ($state === 'hidden' || $state === 'veryhidden');
+                $ridAttr = $sh->attributes('http://schemas.openxmlformats.org/officeDocument/2006/relationships');
+                $rid = (string)($ridAttr['id'] ?? '');
+
+                $target = $relMap[$rid] ?? '';
+                if ($target === '') {
+                    $idx++;
+                    continue;
+                }
+                $target = ltrim($target, '/');
+                if (!str_starts_with($target, 'xl/')) {
+                    $target = 'xl/' . $target;
+                }
+
+                $sheetXml = $zip->getFromName($target);
+                if ($sheetXml === false) {
+                    $idx++;
+                    continue;
+                }
+
+                $extracted = $this->extractSheetMatrixStreaming(
+                    $sheetXml,
+                    $sharedStrings,
+                    $xfFormats,
+                    self::MAX_PARSE_ROWS_PER_SHEET,
+                    60
+                );
+                unset($sheetXml);
+                if (function_exists('gc_collect_cycles')) {
+                    gc_collect_cycles();
+                }
+
+                $gid = $gidMap[$title] ?? ($idx === 0 && $fallbackGid ? $fallbackGid : null);
+                $sheetsData[] = [
+                    'sheet_name'        => $title ?: ('Sheet_' . ($idx + 1)),
+                    'gid'               => $gid,
+                    'is_hidden_sheet'   => $isHidden,
+                    'total_source_rows' => $extracted['total_rows'],
+                    'matrix'            => $extracted['matrix'],
+                ];
+                $idx++;
+            }
+
+            return ['sheets' => $sheetsData];
+        } finally {
+            $zip->close();
+        }
+    }
+
+    protected function readSharedStringsStreaming(string $ssXml): array
+    {
+        $strings = [];
+        $reader = new XMLReader();
+        if (!$reader->XML($ssXml)) {
+            return $strings;
+        }
+        while ($reader->read()) {
+            if ($reader->nodeType === XMLReader::ELEMENT && $reader->name === 'si') {
+                $el = @simplexml_load_string($reader->readOuterXML());
+                if ($el === false) {
+                    $strings[] = '';
+                    continue;
+                }
+                $text = '';
+                if (isset($el->t)) {
+                    $text = (string)$el->t;
+                } elseif (isset($el->r)) {
+                    foreach ($el->r as $run) {
+                        $text .= (string)($run->t ?? '');
+                    }
+                }
+                $strings[] = $text;
+            }
+        }
+        $reader->close();
+        return $strings;
+    }
+
+    protected function parseStylesXmlFormats(string $stylesXml): array
+    {
+        $numFmts = [];
+        $xfs = [];
+        $dom = new DOMDocument();
+        if (!@$dom->loadXML($stylesXml)) {
+            return $xfs;
+        }
+        foreach ($dom->getElementsByTagName('numFmt') as $n) {
+            $numFmts[(int)$n->getAttribute('numFmtId')] = (string)$n->getAttribute('formatCode');
+        }
+        $cellXfsNode = $dom->getElementsByTagName('cellXfs')->item(0);
+        if ($cellXfsNode) {
+            foreach ($cellXfsNode->childNodes as $node) {
+                if ($node->nodeName !== 'xf') {
+                    continue;
+                }
+                $id = (int)$node->getAttribute('numFmtId');
+                $xfs[] = [
+                    'id'   => $id,
+                    'code' => $numFmts[$id] ?? '',
+                ];
+            }
+        }
+        return $xfs;
+    }
+
+    protected function extractSheetMatrixStreaming(
+        string $sheetXml,
+        array &$sharedStrings,
+        array &$xfFormats,
+        int $maxRows = 6000,
+        int $maxCols = 60
+    ): array {
+        $reader = new XMLReader();
+        if (!$reader->XML($sheetXml)) {
+            return ['matrix' => [], 'total_rows' => 0];
+        }
+
+        $rowGrid = [];
+        $merges = [];
+        $maxColSeen = 1;
+        $totalRowCount = 0;
+
+        while ($reader->read()) {
+            if ($reader->nodeType !== XMLReader::ELEMENT) {
+                continue;
+            }
+
+            if ($reader->name === 'mergeCell') {
+                $ref = (string)$reader->getAttribute('ref');
+                if (preg_match('/^([A-Z]+)(\d+):([A-Z]+)(\d+)$/i', $ref, $m)) {
+                    $r1 = (int)$m[2];
+                    $r2 = (int)$m[4];
+                    if ($r1 <= 12) {
+                        $merges[] = [
+                            'c1' => self::excelColToIndex($m[1]),
+                            'r1' => $r1,
+                            'c2' => self::excelColToIndex($m[3]),
+                            'r2' => min(12, $r2),
+                        ];
+                    }
+                }
+                continue;
+            }
+
+            if ($reader->name === 'row') {
+                $totalRowCount++;
+                if (count($rowGrid) >= $maxRows) {
+                    continue;
+                }
+
+                $rNumAttr = $reader->getAttribute('r');
+                $rowEl = @simplexml_load_string($reader->readOuterXML());
+                if ($rowEl === false) {
+                    continue;
+                }
+
+                $rIdx = $rNumAttr ? (int)$rNumAttr : $totalRowCount;
+                $cells = [];
+                $hasData = false;
+                $autoCol = 1;
+
+                foreach ($rowEl->c as $c) {
+                    $cellRef = (string)($c['r'] ?? '');
+                    if ($cellRef !== '' && preg_match('/^([A-Z]+)\d+$/i', $cellRef, $cm)) {
+                        $col1 = self::excelColToIndex($cm[1]);
+                    } else {
+                        $col1 = $autoCol;
+                    }
+                    $autoCol = $col1 + 1;
+                    if ($col1 > $maxCols) {
+                        continue;
+                    }
+
+                    $formatted = $this->formatStreamCellValue($c, $sharedStrings, $xfFormats);
+                    if ($formatted !== '') {
+                        $hasData = true;
+                        $cells[$col1] = $formatted;
+                        if ($col1 > $maxColSeen) {
+                            $maxColSeen = $col1;
+                        }
+                    }
+                }
+
+                if ($hasData || $rIdx <= 12) {
+                    $rowGrid[$rIdx] = $cells;
+                }
+            }
+        }
+        $reader->close();
+
+        // Apply top-row merge propagation cleanly (vertical + horizontal grouped headers)
+        foreach ($merges as $mg) {
+            $topVal = trim((string)($rowGrid[$mg['r1']][$mg['c1']] ?? ''));
+            if ($topVal === '') {
+                continue;
+            }
+            $cEnd = min($mg['c2'], $maxCols);
+            for ($rr = $mg['r1']; $rr <= $mg['r2']; $rr++) {
+                if (!isset($rowGrid[$rr])) {
+                    $rowGrid[$rr] = [];
+                }
+                for ($cc = $mg['c1']; $cc <= $cEnd; $cc++) {
+                    if (!isset($rowGrid[$rr][$cc]) || trim((string)$rowGrid[$rr][$cc]) === '') {
+                        $rowGrid[$rr][$cc] = $topVal;
+                        if ($cc > $maxColSeen) {
+                            $maxColSeen = $cc;
+                        }
+                    }
+                }
+            }
+        }
+
+        ksort($rowGrid);
+        $matrix = [];
+        foreach ($rowGrid as $cells) {
+            $hasNonEmpty = false;
+            $rowArr = array_fill(0, $maxColSeen, '');
+            foreach ($cells as $col1 => $val) {
+                if ($val !== '') {
+                    $hasNonEmpty = true;
+                }
+                if ($col1 >= 1 && $col1 <= $maxColSeen) {
+                    $rowArr[$col1 - 1] = $val;
+                }
+            }
+            if ($hasNonEmpty) {
+                $matrix[] = $rowArr;
+            }
+        }
+
+        return [
+            'matrix'     => $matrix,
+            'total_rows' => $totalRowCount,
+        ];
+    }
+
+    protected function formatStreamCellValue(\SimpleXMLElement $cell, array &$sharedStrings, array &$xfFormats): string
+    {
+        $type = strtolower((string)($cell['t'] ?? ''));
+
+        if ($type === 'inlinestr') {
+            $text = '';
+            if (isset($cell->is->t)) {
+                $text = (string)$cell->is->t;
+            } elseif (isset($cell->is->r)) {
+                foreach ($cell->is->r as $run) {
+                    $text .= (string)($run->t ?? '');
+                }
+            }
+            return trim($text);
+        }
+
+        $raw = isset($cell->v) ? (string)$cell->v : '';
+        if ($raw === '') {
+            return '';
+        }
+
+        if ($type === 's') {
+            $val = trim((string)($sharedStrings[(int)$raw] ?? ''));
+            return self::cleanErrorLiteral($val);
+        }
+        if ($type === 'b') {
+            return $raw === '1' ? 'TRUE' : 'FALSE';
+        }
+        if ($type === 'e') {
+            return '';
+        }
+        if ($type === 'str') {
+            return self::cleanErrorLiteral(trim($raw));
+        }
+
+        if (!is_numeric($raw)) {
+            return self::cleanErrorLiteral(trim($raw));
+        }
+
+        $num = (float)$raw;
+        $styleIdx = isset($cell['s']) ? (int)$cell['s'] : 0;
+        $fmt = $xfFormats[$styleIdx] ?? ['id' => 0, 'code' => ''];
+        $fmtId = (int)($fmt['id'] ?? 0);
+        $fmtCode = (string)($fmt['code'] ?? '');
+        $cleanCode = strtolower(preg_replace(['/"[^"]*"/', '/\[[^\]]*\]/', '/\\\\./'], '', $fmtCode));
+
+        // 1. Percentage formatting
+        if ($fmtId === 9 || $fmtId === 10 || str_contains($cleanCode, '%')) {
+            $pct = $num * 100;
+            $str = rtrim(rtrim(number_format($pct, 2, '.', ''), '0'), '.');
+            return ($str === '' || $str === '-0') ? '0%' : "{$str}%";
+        }
+
+        // 2. Date / Time formatting
+        $isBuiltinDateTime = in_array($fmtId, [14, 15, 16, 17, 18, 19, 20, 21, 22, 45, 46, 47], true);
+        $hasTimeTokens = $cleanCode !== '' && preg_match('/[hs]/', $cleanCode);
+        $hasDateTokens = $cleanCode !== '' && preg_match('/[yd]|(?<!h)m/', $cleanCode) && !str_contains($cleanCode, '#') && !str_contains($cleanCode, '0');
+
+        if ($isBuiltinDateTime || $hasTimeTokens || $hasDateTokens) {
+            try {
+                $dt = ExcelDate::excelToDateTimeObject($num);
+                $isYearMonth = ($fmtId === 169 || preg_match('/^y+[\-\/]m+$/', trim($cleanCode)));
+                if ($isYearMonth) {
+                    return $dt->format('Y-m');
+                }
+                $isTimeOnly = in_array($fmtId, [18, 19, 20, 21, 45, 46, 47], true)
+                    || ($hasTimeTokens && ($num < 1.0 || !preg_match('/[yd]/', $cleanCode)));
+                if ($isTimeOnly) {
+                    return $dt->format('H:i:s');
+                }
+                if ($hasTimeTokens) {
+                    return $dt->format('Y-m-d H:i:s');
+                }
+                return $dt->format('Y-m-d');
+            } catch (Throwable) {
+                // Fall back to clean scalar formatting below
+            }
+        }
+
+        // 3. Clean scalar numeric / large integer ID formatting (avoids "1.0" and "1.11E11")
+        if (abs($num - round($num)) < 1e-7) {
+            $rounded = round($num);
+            if ($rounded == 0) {
+                return '0';
+            }
+            return number_format($rounded, 0, '', '');
+        }
+
+        $dec = rtrim(rtrim(number_format($num, 4, '.', ''), '0'), '.');
+        return ($dec === '' || $dec === '-0') ? '0' : $dec;
+    }
+
+    protected static function cleanErrorLiteral(string $val): string
+    {
+        $upper = strtoupper($val);
+        if (in_array($upper, ['#N/A', '#REF!', '#NAME?', '#VALUE!', '#DIV/0!', '#NUM!', '#NULL!', '#ERROR!'], true)) {
+            return '';
+        }
+        return $val;
+    }
+
+    protected static function excelColToIndex(string $colLetters): int
+    {
+        $colLetters = strtoupper($colLetters);
+        $idx = 0;
+        $len = strlen($colLetters);
+        for ($i = 0; $i < $len; $i++) {
+            $idx = ($idx * 26) + (ord($colLetters[$i]) - 64);
+        }
+        return $idx;
+    }
+
+    protected function fetchWorkbookViaApiKey(string $spreadsheetId, string $apiKey): array
+    {
+        $client = $this->buildHttpClient();
+        $metaUrl = "https://sheets.googleapis.com/v4/spreadsheets/{$spreadsheetId}?fields=properties.title,sheets(properties(sheetId,title,hidden))&key=" . urlencode($apiKey);
+        $metaResp = $client->get($metaUrl, ['http_errors' => false]);
+        $metaJson = json_decode((string)$metaResp->getBody(), true);
+        if ($metaResp->getStatusCode() >= 400) {
+            throw new RuntimeException('Google Sheets API Error: ' . ($metaJson['error']['message'] ?? "HTTP {$metaResp->getStatusCode()}"));
+        }
+
+        $workbookTitle = (string)($metaJson['properties']['title'] ?? 'Google Spreadsheet Terhubung');
+        $sheetMetaList = [];
+        $rangesQuery = [];
+        foreach (($metaJson['sheets'] ?? []) as $s) {
+            $props = $s['properties'] ?? [];
+            if (!empty($props['hidden'])) continue;
+            $title = (string)($props['title'] ?? '');
+            if ($title === '') continue;
+            $sheetMetaList[] = ['title' => $title, 'gid' => (string)($props['sheetId'] ?? '')];
+            $rangesQuery[] = 'ranges=' . rawurlencode("'{$title}'");
+        }
+
+        if (empty($sheetMetaList)) {
+            return ['workbook_title' => $workbookTitle, 'sheets' => []];
+        }
+
+        $batchUrl = "https://sheets.googleapis.com/v4/spreadsheets/{$spreadsheetId}/values:batchGet?" . implode('&', $rangesQuery) . '&valueRenderOption=FORMATTED_VALUE&key=' . urlencode($apiKey);
+        $batchResp = $client->get($batchUrl, ['http_errors' => false]);
+        $batchJson = json_decode((string)$batchResp->getBody(), true);
+        if ($batchResp->getStatusCode() >= 400) {
+            throw new RuntimeException('Google Sheets BatchGet Error: ' . ($batchJson['error']['message'] ?? "HTTP {$batchResp->getStatusCode()}"));
+        }
+
+        $valueRanges = $batchJson['valueRanges'] ?? [];
+        $sheetsData = [];
+        foreach ($sheetMetaList as $idx => $meta) {
+            $matrix = is_array($valueRanges[$idx]['values'] ?? null) ? $valueRanges[$idx]['values'] : [];
+            $sheetsData[] = [
+                'sheet_name' => $meta['title'],
+                'gid'        => $meta['gid'],
+                'matrix'     => $matrix,
+            ];
+        }
+
+        return ['workbook_title' => $workbookTitle, 'sheets' => $sheetsData];
+    }
+
+    protected function fetchWorkbookViaServiceAccount(string $spreadsheetId, string $saJson): array
     {
         if ($saJson === '') {
             $backup = BackupSetting::where('is_active', true)->where('auth_type', 'service_account')->latest()->first();
@@ -350,7 +900,7 @@ class GoogleSpreadsheetSyncService
 
         $creds = json_decode($saJson, true);
         if (!is_array($creds) || empty($creds['client_email']) || empty($creds['private_key'])) {
-            throw new RuntimeException('Service Account JSON tidak valid atau kosong (wajib berisi client_email & private_key).');
+            throw new RuntimeException('Service Account JSON tidak valid atau kosong.');
         }
 
         $httpClient = $this->buildHttpClient();
@@ -366,139 +916,190 @@ class GoogleSpreadsheetSyncService
         $googleClient->setAccessToken($token);
         $sheetsService = new Sheets($googleClient);
 
-        $targetRange = $sheetName;
-        if ($targetRange === '') {
-            $meta = $sheetsService->spreadsheets->get($spreadsheetId, ['fields' => 'sheets(properties(sheetId,title))']);
-            $sheetsList = $meta->getSheets() ?: [];
-            if ($gid !== null && $gid !== '') {
-                foreach ($sheetsList as $s) {
-                    if ((string)$s->getProperties()->getSheetId() === (string)$gid) {
-                        $targetRange = (string)$s->getProperties()->getTitle();
-                        break;
-                    }
-                }
-            }
-            if ($targetRange === '' && !empty($sheetsList[0])) {
-                $targetRange = (string)$sheetsList[0]->getProperties()->getTitle();
-            }
+        $meta = $sheetsService->spreadsheets->get($spreadsheetId, ['fields' => 'properties.title,sheets(properties(sheetId,title,hidden))']);
+        $workbookTitle = (string)($meta->getProperties()?->getTitle() ?: 'Google Spreadsheet Terhubung');
+
+        $sheetMetaList = [];
+        $ranges = [];
+        foreach (($meta->getSheets() ?: []) as $s) {
+            $props = $s->getProperties();
+            if (!$props || $props->getHidden()) continue;
+            $title = (string)$props->getTitle();
+            if ($title === '') continue;
+            $sheetMetaList[] = ['title' => $title, 'gid' => (string)$props->getSheetId()];
+            $ranges[] = "'{$title}'";
         }
 
-        if ($targetRange === '') {
-            throw new RuntimeException('Nama tab/sheet pada Google Spreadsheet tidak ditemukan.');
+        if (empty($ranges)) {
+            return ['workbook_title' => $workbookTitle, 'sheets' => []];
         }
 
-        $response = $sheetsService->spreadsheets_values->get($spreadsheetId, $targetRange);
-        return $response->getValues() ?: [];
+        $batch = $sheetsService->spreadsheets_values->batchGet($spreadsheetId, [
+            'ranges'            => $ranges,
+            'valueRenderOption' => 'FORMATTED_VALUE',
+        ]);
+        $valueRanges = $batch->getValueRanges() ?: [];
+
+        $sheetsData = [];
+        foreach ($sheetMetaList as $idx => $sMeta) {
+            $matrix = isset($valueRanges[$idx]) ? ($valueRanges[$idx]->getValues() ?: []) : [];
+            $sheetsData[] = [
+                'sheet_name' => $sMeta['title'],
+                'gid'        => $sMeta['gid'],
+                'matrix'     => $matrix,
+            ];
+        }
+
+        return ['workbook_title' => $workbookTitle, 'sheets' => $sheetsData];
     }
 
-    /**
-     * Fetch JSON array / object from Apps Script Web App or Sheets v4 JSON link.
-     */
-    protected function fetchFromJsonEndpoint(string $url, string $sheetName): array
+    protected function fetchWorkbookFromAppsScript(string $url): array
     {
-        if ($sheetName !== '' && !str_contains($url, 'sheet=') && str_contains($url, 'script.google')) {
-            $url .= (str_contains($url, '?') ? '&' : '?') . 'sheet=' . urlencode($sheetName);
-        }
-
         $client = $this->buildHttpClient();
         $resp = $client->get($url, ['http_errors' => false]);
-        $status = $resp->getStatusCode();
-        $body = (string)$resp->getBody();
-
-        if ($status >= 400) {
-            throw new RuntimeException("Gagal mengambil data API JSON (HTTP {$status}).");
+        if ($resp->getStatusCode() >= 400) {
+            throw new RuntimeException("Gagal mengambil data Apps Script JSON (HTTP {$resp->getStatusCode()}).");
         }
-
-        $json = json_decode($body, true);
+        $json = json_decode((string)$resp->getBody(), true);
         if (!is_array($json)) {
-            throw new RuntimeException('Respons URL API bukan JSON yang valid.');
+            throw new RuntimeException('Respons Apps Script bukan JSON yang valid.');
         }
 
-        // Case A: { headers: [...], rows: [[...]|{...}] }
-        if (isset($json['headers']) && is_array($json['headers']) && isset($json['rows']) && is_array($json['rows'])) {
-            $headers = array_map(fn($h) => trim((string)$h), $json['headers']);
-            $rows = [];
-            foreach ($json['rows'] as $r) {
-                if (is_array($r) && array_is_list($r)) {
-                    $assoc = [];
-                    foreach ($headers as $i => $h) {
-                        $assoc[$h] = isset($r[$i]) ? trim((string)$r[$i]) : '';
-                    }
-                    $rows[] = $assoc;
-                } elseif (is_array($r)) {
-                    $rows[] = $r;
+        $workbookTitle = (string)($json['workbook_title'] ?? ($json['title'] ?? 'Apps Script Spreadsheet'));
+        $sheets = [];
+
+        if (isset($json['sheets']) && is_array($json['sheets'])) {
+            if (array_is_list($json['sheets'])) {
+                foreach ($json['sheets'] as $idx => $sh) {
+                    $name = (string)($sh['title'] ?? ($sh['sheet_name'] ?? ('Sheet_' . ($idx + 1))));
+                    $matrix = is_array($sh['values'] ?? null) ? $sh['values'] : $this->assocRowsToMatrix($sh['rows'] ?? [], $sh['headers'] ?? []);
+                    $sheets[] = ['sheet_name' => $name, 'gid' => null, 'matrix' => $matrix];
+                }
+            } else {
+                foreach ($json['sheets'] as $name => $rowsOrValues) {
+                    $matrix = (isset($rowsOrValues[0]) && is_array($rowsOrValues[0]) && array_is_list($rowsOrValues[0]))
+                        ? $rowsOrValues
+                        : $this->assocRowsToMatrix(is_array($rowsOrValues) ? $rowsOrValues : []);
+                    $sheets[] = ['sheet_name' => (string)$name, 'gid' => null, 'matrix' => $matrix];
                 }
             }
-            return ['headers' => $headers, 'rows' => $rows];
+        } else {
+            $matrix = is_array($json['values'] ?? null)
+                ? $json['values']
+                : $this->assocRowsToMatrix($json['rows'] ?? ($json['data'] ?? (array_is_list($json) ? $json : [])), $json['headers'] ?? []);
+            $sheets[] = ['sheet_name' => 'Data Utama', 'gid' => null, 'matrix' => $matrix];
         }
 
-        // Case B: { values: [[...], [...]] } (Google Sheets v4 raw response)
-        if (isset($json['values']) && is_array($json['values'])) {
-            return $this->normalizeMatrixToTable($json['values'], 0);
-        }
-
-        // Case C: { data: [...] } or { rows: [...] } or root list [...]
-        $list = $json['data'] ?? ($json['rows'] ?? $json);
-        if (!is_array($list) || empty($list)) {
-            return ['headers' => [], 'rows' => []];
-        }
-
-        if (isset($list[0]) && is_array($list[0]) && array_is_list($list[0])) {
-            return $this->normalizeMatrixToTable($list, 0);
-        }
-
-        // List of associative row objects
-        $headers = [];
-        foreach ($list as $item) {
-            if (is_array($item)) {
-                foreach (array_keys($item) as $k) {
-                    $kStr = trim((string)$k);
-                    if ($kStr !== '' && !in_array($kStr, $headers, true)) {
-                        $headers[] = $kStr;
-                    }
-                }
-            }
-        }
-        $rows = [];
-        foreach ($list as $item) {
-            if (!is_array($item)) continue;
-            $row = [];
-            foreach ($headers as $h) {
-                $val = $item[$h] ?? '';
-                $row[$h] = is_scalar($val) ? trim((string)$val) : json_encode($val);
-            }
-            $rows[] = $row;
-        }
-
-        return ['headers' => $headers, 'rows' => $rows];
+        return ['workbook_title' => $workbookTitle, 'sheets' => $sheets];
     }
 
-    /**
-     * Parse RFC-4180 CSV content reliably into a 2D array.
-     */
-    protected function parseCsvMatrix(string $csv): array
+    protected function assocRowsToMatrix(array $rows, array $explicitHeaders = []): array
     {
-        // Strip UTF-8 BOM
-        if (str_starts_with($csv, "\xEF\xBB\xBF")) {
-            $csv = substr($csv, 3);
+        if (empty($rows)) return [];
+        $headers = !empty($explicitHeaders) ? array_map('strval', $explicitHeaders) : [];
+        if (empty($headers)) {
+            foreach ($rows as $r) {
+                if (is_array($r)) {
+                    foreach (array_keys($r) as $k) {
+                        if (!in_array((string)$k, $headers, true)) $headers[] = (string)$k;
+                    }
+                }
+            }
         }
-
-        $stream = fopen('php://temp', 'r+');
-        fwrite($stream, $csv);
-        rewind($stream);
-
-        $matrix = [];
-        while (($row = fgetcsv($stream, 0, ',', '"', '\\')) !== false) {
-            if ($row === [null]) continue;
-            $matrix[] = array_map(fn($cell) => trim((string)$cell), $row);
+        $matrix = [$headers];
+        foreach ($rows as $r) {
+            if (!is_array($r)) continue;
+            $line = [];
+            foreach ($headers as $h) {
+                $v = $r[$h] ?? '';
+                $line[] = is_scalar($v) ? (string)$v : json_encode($v);
+            }
+            $matrix[] = $line;
         }
-        fclose($stream);
-
         return $matrix;
     }
 
     /**
-     * Convert 2D spreadsheet matrix into normalized headers & associative rows.
+     * Load active QA evaluator first/full uppercase names for smart QA_TRACKER detection.
+     */
+    protected static function loadActiveQaFirstNames(): array
+    {
+        $names = [];
+        try {
+            $qaUsers = User::whereIn('role', ['quality_assurance', 'qa'])->pluck('name');
+            foreach ($qaUsers as $full) {
+                $u = strtoupper(trim((string)$full));
+                if ($u === '') continue;
+                $names[] = $u;
+                $parts = preg_split('/\s+/', $u);
+                foreach ($parts as $part) {
+                    if (strlen($part) >= 3) {
+                        $names[] = $part;
+                    }
+                }
+            }
+        } catch (Throwable) {
+            // Safe when running outside full seed
+        }
+        return array_values(array_unique($names));
+    }
+
+    /**
+     * Auto-classify each sheet tab & determine default visibility + Blind Audit QA restriction.
+     */
+    public static function classifySheet(string $sheetName, array $qaNames = [], bool $isHiddenSheet = false): array
+    {
+        $upper = strtoupper(trim($sheetName));
+
+        if ($isHiddenSheet) {
+            $cat = 'GENERAL';
+            $isQa = false;
+            if (str_contains($upper, 'VALIDATION')) $cat = 'VALIDATION';
+            elseif (str_contains($upper, 'SIMULASI')) $cat = 'SIMULASI';
+            elseif (str_contains($upper, 'DATABASE')) $cat = 'DATABASE';
+            else {
+                foreach ($qaNames as $qn) {
+                    if ($upper === $qn || str_starts_with($upper, $qn . ' ')) {
+                        $cat = 'QA_TRACKER';
+                        $isQa = true;
+                        break;
+                    }
+                }
+            }
+            return ['category' => $cat, 'default_visible' => false, 'is_qa_restricted' => $isQa];
+        }
+
+        if (str_contains($upper, 'AHT') || str_contains($upper, 'BADRAT')) {
+            return ['category' => 'OVER_AHT', 'default_visible' => true, 'is_qa_restricted' => false];
+        }
+        if (str_contains($upper, 'ANEV') || str_contains($upper, 'LAYANAN')) {
+            return ['category' => 'ANEV_LAYANAN', 'default_visible' => true, 'is_qa_restricted' => false];
+        }
+        if (str_contains($upper, 'TARGET') || str_contains($upper, 'PENCAPAIAN')) {
+            return ['category' => 'TARGET_PENCAPAIAN', 'default_visible' => true, 'is_qa_restricted' => false];
+        }
+        if (str_contains($upper, 'VALIDATION')) {
+            return ['category' => 'VALIDATION', 'default_visible' => false, 'is_qa_restricted' => false];
+        }
+        if (str_contains($upper, 'SIMULASI')) {
+            return ['category' => 'SIMULASI', 'default_visible' => false, 'is_qa_restricted' => false];
+        }
+        if (str_contains($upper, 'DATABASE')) {
+            return ['category' => 'DATABASE', 'default_visible' => false, 'is_qa_restricted' => false];
+        }
+
+        // Check if tab name matches a QA Evaluator (e.g., ALMIRA, DEWI, AULIA, DIAN, FINA, HANI, IIN, AFNAN)
+        foreach ($qaNames as $qn) {
+            if ($upper === $qn || str_starts_with($upper, $qn . ' ')) {
+                return ['category' => 'QA_TRACKER', 'default_visible' => true, 'is_qa_restricted' => true];
+            }
+        }
+
+        return ['category' => 'GENERAL', 'default_visible' => true, 'is_qa_restricted' => false];
+    }
+
+    /**
+     * Clean raw matrix: handle stacked ANEV blocks, skip banner titles, combine multi-row grouped headers, drop spacer cols.
      */
     public function normalizeMatrixToTable(array $matrix, int $explicitHeaderRow = 0): array
     {
@@ -506,72 +1107,149 @@ class GoogleSpreadsheetSyncService
             return ['headers' => [], 'rows' => []];
         }
 
+        // Detect stacked ANEV LAYANAN sections (e.g. Row 1: ["LAYANAN", "INBOUND"], Row 3: ["NAMA PIC", "EVAL WEEK 1", ...])
+        if ($explicitHeaderRow === 0) {
+            $layananSectionCount = 0;
+            foreach (array_slice($matrix, 0, 120) as $probeRow) {
+                if (strtoupper(trim((string)($probeRow[0] ?? ''))) === 'LAYANAN' && trim((string)($probeRow[1] ?? '')) !== '') {
+                    $layananSectionCount++;
+                }
+            }
+            if ($layananSectionCount >= 2) {
+                return $this->normalizeStackedAnevMatrix($matrix);
+            }
+        }
+
         $headerIdx = null;
         if ($explicitHeaderRow > 0 && isset($matrix[$explicitHeaderRow - 1])) {
             $headerIdx = $explicitHeaderRow - 1;
         } else {
-            // Auto-detect: find first row with >= 2 non-empty cells (skips banner/title rows), fallback first non-empty row
-            $firstNonEmpty = null;
-            foreach ($matrix as $idx => $r) {
-                $nonEmptyCount = count(array_filter($r, fn($v) => trim((string)$v) !== ''));
-                if ($nonEmptyCount > 0 && $firstNonEmpty === null) {
-                    $firstNonEmpty = $idx;
-                }
-                if ($nonEmptyCount >= 2) {
-                    $headerIdx = $idx;
-                    break;
+            // Pick best header row inside top 10 rows (highest distinct non-empty cell count, excluding pure numeric data rows)
+            $bestIdx = 0;
+            $bestScore = -1;
+            $scanLimit = min(10, count($matrix));
+            for ($i = 0; $i < $scanLimit; $i++) {
+                $r = $matrix[$i];
+                $nonEmpty = array_filter($r, fn($v) => trim((string)$v) !== '');
+                $uniqueCnt = count(array_unique(array_map(fn($v) => strtolower(trim((string)$v)), $nonEmpty)));
+                $textCnt = count(array_filter($nonEmpty, fn($v) => !is_numeric(str_replace([',', '.', '%'], '', trim((string)$v)))));
+                $score = ($uniqueCnt * 2) + $textCnt;
+                if ($uniqueCnt >= 2 && $score > $bestScore) {
+                    $bestScore = $score;
+                    $bestIdx = $i;
                 }
             }
-            if ($headerIdx === null) {
-                $headerIdx = $firstNonEmpty ?? 0;
+            $headerIdx = $bestIdx;
+
+            // Advance into sub-header row if row[$headerIdx] has horizontally-merged group headers (e.g. Gangguan | Keluhan) above distinct child labels (TARGET | REALISASI)
+            if ($headerIdx + 1 < count($matrix)) {
+                $curRow = $matrix[$headerIdx];
+                $nextRow = $matrix[$headerIdx + 1];
+                $curCounts = array_count_values(array_map(fn($v) => strtolower(trim((string)$v)), array_filter($curRow, fn($v) => trim((string)$v) !== '')));
+                $hasRepeatedGroup = max($curCounts ?: [0]) >= 3;
+                if ($hasRepeatedGroup) {
+                    $childDiffers = 0;
+                    $childNums = 0;
+                    foreach ($nextRow as $cIdx => $nv) {
+                        $nTrim = trim((string)$nv);
+                        $cTrim = trim((string)($curRow[$cIdx] ?? ''));
+                        if ($nTrim === '') continue;
+                        if ($cTrim !== '' && strcasecmp($nTrim, $cTrim) !== 0) {
+                            $childDiffers++;
+                        }
+                        if (is_numeric(str_replace([',', '.', '%'], '', $nTrim))) {
+                            $childNums++;
+                        }
+                    }
+                    // Allow calendar subheaders (1..31) OR pure text subheaders (TARGET, REALISASI, Kekurangan)
+                    if ($childDiffers >= 3 && ($childNums === 0 || $childDiffers >= 20)) {
+                        $headerIdx = $headerIdx + 1;
+                    }
+                }
             }
         }
 
         $rawHeaders = $matrix[$headerIdx] ?? [];
-        // Trim trailing empty columns in header row
-        while (!empty($rawHeaders) && trim((string)end($rawHeaders)) === '') {
-            array_pop($rawHeaders);
+        $colCount = count($rawHeaders);
+
+        // Combine grouped parent row directly above if parent contains distinct group labels (multi-row report header)
+        if ($headerIdx > 0 && $explicitHeaderRow === 0) {
+            $parentRow = $matrix[$headerIdx - 1];
+            $parentNonEmpty = count(array_filter($parentRow, fn($v) => trim((string)$v) !== ''));
+            if ($parentNonEmpty >= 2) {
+                for ($c = 0; $c < $colCount; $c++) {
+                    $pTxt = trim((string)($parentRow[$c] ?? ''));
+                    $cTxt = trim((string)($rawHeaders[$c] ?? ''));
+                    if ($pTxt !== '' && $cTxt !== '' && strcasecmp($pTxt, $cTxt) !== 0 && !str_contains($cTxt, $pTxt)) {
+                        if (ctype_digit($cTxt) && (int)$cTxt >= 1 && (int)$cTxt <= 31 && str_contains(strtoupper($pTxt), 'TANGGAL')) {
+                            $rawHeaders[$c] = "Tgl {$cTxt}";
+                        } else {
+                            $rawHeaders[$c] = "{$pTxt} - {$cTxt}";
+                        }
+                    } elseif ($cTxt === '' && $pTxt !== '') {
+                        $rawHeaders[$c] = $pTxt;
+                    }
+                }
+            }
         }
 
-        if (empty($rawHeaders)) {
+        // Determine active columns that have a header or at least one data value below
+        $activeCols = [];
+        for ($c = 0; $c < $colCount; $c++) {
+            $hClean = preg_replace('/\s+/', ' ', trim((string)($rawHeaders[$c] ?? '')));
+            $hasColData = false;
+            for ($r = $headerIdx + 1; $r < count($matrix); $r++) {
+                if (trim((string)($matrix[$r][$c] ?? '')) !== '') {
+                    $hasColData = true;
+                    break;
+                }
+            }
+            if ($hClean !== '' || $hasColData) {
+                $activeCols[] = $c;
+            }
+        }
+
+        if (empty($activeCols)) {
             return ['headers' => [], 'rows' => []];
         }
 
         $headers = [];
         $usedNames = [];
-        foreach ($rawHeaders as $i => $h) {
-            $clean = preg_replace('/\s+/', ' ', trim((string)$h));
+        foreach ($activeCols as $colIdx) {
+            $clean = preg_replace('/\s+/', ' ', trim((string)($rawHeaders[$colIdx] ?? '')));
             if ($clean === '') {
-                $clean = 'Kolom_' . ($i + 1);
+                $clean = 'Kolom_' . ($colIdx + 1);
             }
             $base = $clean;
-            $suffix = 2;
+            $suf = 2;
             while (isset($usedNames[strtolower($clean)])) {
-                $clean = "{$base} ({$suffix})";
-                $suffix++;
+                $clean = "{$base} ({$suf})";
+                $suf++;
             }
             $usedNames[strtolower($clean)] = true;
-            $headers[$i] = $clean;
+            $headers[$colIdx] = $clean;
         }
 
+        // Build clean rows while dropping completely blank rows or pure repeated header rows
         $rows = [];
-        $colCount = count($headers);
-        $totalMatrixRows = count($matrix);
+        $headerLowerSignature = implode('|', array_map(fn($h) => strtolower($h), $headers));
 
-        for ($rIdx = $headerIdx + 1; $rIdx < $totalMatrixRows; $rIdx++) {
-            $rawRow = $matrix[$rIdx];
-            $hasValue = false;
+        for ($r = $headerIdx + 1; $r < count($matrix); $r++) {
+            $rawRow = $matrix[$r];
             $assoc = [];
-            for ($c = 0; $c < $colCount; $c++) {
-                $val = isset($rawRow[$c]) ? trim((string)$rawRow[$c]) : '';
+            $hasVal = false;
+            $rowValsLower = [];
+            foreach ($headers as $colIdx => $hName) {
+                $val = preg_replace('/\s+/', ' ', trim((string)($rawRow[$colIdx] ?? '')));
                 if ($val !== '') {
-                    $hasValue = true;
+                    $hasVal = true;
                 }
-                $assoc[$headers[$c]] = $val;
+                $assoc[$hName] = $val;
+                $rowValsLower[] = strtolower($val);
             }
-            if ($hasValue) {
-                $rows[] = $assoc;
-            }
+            if (!$hasVal) continue;
+            if (implode('|', $rowValsLower) === $headerLowerSignature) continue;
+            $rows[] = $assoc;
         }
 
         return [
@@ -580,116 +1258,450 @@ class GoogleSpreadsheetSyncService
         ];
     }
 
+    protected function normalizeStackedAnevMatrix(array $matrix): array
+    {
+        $headers = [
+            'LAYANAN', 'ASPEK / INDIKATOR',
+            'EVAL WEEK 1', 'AVG NILAI WEEK 1',
+            'EVAL WEEK 2', 'AVG NILAI WEEK 2',
+            'EVAL WEEK 3', 'AVG NILAI WEEK 3',
+            'EVAL WEEK 4', 'AVG NILAI WEEK 4',
+            'LAPBUL',
+        ];
+        $rows = [];
+        $currentLayanan = 'UMUM';
+
+        foreach ($matrix as $r) {
+            $c0 = preg_replace('/\s+/', ' ', trim((string)($r[0] ?? '')));
+            $c1 = preg_replace('/\s+/', ' ', trim((string)($r[1] ?? '')));
+            $u0 = strtoupper($c0);
+
+            if ($u0 === 'LAYANAN' && $c1 !== '') {
+                $currentLayanan = $c1;
+                continue;
+            }
+            if ($u0 === 'NAMA PIC' || str_contains(strtoupper($c1), 'EVAL WEEK 1')) {
+                continue;
+            }
+
+            $vals = [];
+            $hasAnyDetail = false;
+            for ($i = 1; $i <= 9; $i++) {
+                $v = preg_replace('/\s+/', ' ', trim((string)($r[$i] ?? '')));
+                if ($v !== '') $hasAnyDetail = true;
+                $vals[] = $v;
+            }
+            if (!$hasAnyDetail && $c0 === '') {
+                continue;
+            }
+
+            $aspek = $c0;
+            if ($aspek === '' && $c1 !== '') {
+                if (preg_match('/^([^:]{3,40}):/', $c1, $pm)) {
+                    $aspek = trim($pm[1]);
+                } else {
+                    $aspek = 'Evaluasi';
+                }
+            }
+
+            $rows[] = [
+                'LAYANAN'           => $currentLayanan,
+                'ASPEK / INDIKATOR' => $aspek,
+                'EVAL WEEK 1'       => $vals[0] ?? '',
+                'AVG NILAI WEEK 1'  => $vals[1] ?? '',
+                'EVAL WEEK 2'       => $vals[2] ?? '',
+                'AVG NILAI WEEK 2'  => $vals[3] ?? '',
+                'EVAL WEEK 3'       => $vals[4] ?? '',
+                'AVG NILAI WEEK 3'  => $vals[5] ?? '',
+                'EVAL WEEK 4'       => $vals[6] ?? '',
+                'AVG NILAI WEEK 4'  => $vals[7] ?? '',
+                'LAPBUL'            => $vals[8] ?? '',
+            ];
+        }
+
+        return ['headers' => $headers, 'rows' => $rows];
+    }
+
     /**
-     * Auto-detect AHT, Service/Layanan, and Status summary KPIs from dynamic rows.
+     * Process cleaned rows into structured analytical monitoring payload ("diolah & tidak mentah").
      */
-    public static function buildSummaryMetrics(array $headers, array $rows): array
+    public static function processSheetAnalytics(array $headers, array $rows, string $category = 'GENERAL', int $ahtThresholdMinutes = 10): array
     {
         $totalRows = count($rows);
         $totalCols = count($headers);
+        $thresholdSec = max(60, $ahtThresholdMinutes * 60);
 
+        $colMeta = [];
+        $agentCol = null;
+        $tlCol = null;
         $serviceCol = null;
         $ahtCol = null;
+        $targetCol = null;
+        $actualCol = null;
+        $pctCol = null;
         $statusCol = null;
+        $overCountCol = null;
+        $issueCol = null;
+        $dateCol = null;
         $qaCols = [];
 
         foreach ($headers as $h) {
             $lh = strtolower(trim((string)$h));
-            if ($serviceCol === null && (str_contains($lh, 'layanan') || str_contains($lh, 'channel') || str_contains($lh, 'kanal') || $lh === 'service')) {
-                $serviceCol = $h;
-            }
-            if ($ahtCol === null && (preg_match('/\baht\b/i', $lh) || str_contains($lh, 'handling') || str_contains($lh, 'durasi') || str_contains($lh, 'duration'))) {
-                $ahtCol = $h;
-            }
-            if ($statusCol === null && (str_contains($lh, 'over aht') || str_contains($lh, 'status') || str_contains($lh, 'keterangan') || str_contains($lh, 'kategori'))) {
-                $statusCol = $h;
-            }
+            $role = 'text';
+
             if (preg_match('/\bqa\b/i', $lh) || str_contains($lh, 'evaluator') || str_contains($lh, 'penilai')) {
+                $role = 'qa';
                 $qaCols[] = $h;
+            } elseif ($agentCol === null && (str_contains($lh, 'cso') || str_contains($lh, 'agent') || str_contains($lh, 'nama petugas') || $lh === 'nama')) {
+                $role = 'agent';
+                $agentCol = $h;
+            } elseif ($tlCol === null && (preg_match('/\btl\b/i', $lh) || str_contains($lh, 'team leader') || str_contains($lh, 'atasan'))) {
+                $role = 'tl';
+                $tlCol = $h;
+            } elseif ($serviceCol === null && (str_contains($lh, 'layanan') || str_contains($lh, 'channel') || str_contains($lh, 'kanal') || str_contains($lh, 'saluran') || $lh === 'service')) {
+                $role = 'service';
+                $serviceCol = $h;
+            } elseif ($ahtCol === null && !str_contains($lh, 'temuan') && (preg_match('/\baht\b/i', $lh) || str_contains($lh, 'handling') || str_contains($lh, 'durasi') || str_contains($lh, 'duration'))) {
+                $role = 'aht';
+                $ahtCol = $h;
+            } elseif ($overCountCol === null && (str_contains($lh, 'temuan over') || str_contains($lh, 'jumlah over'))) {
+                $role = 'over_count';
+                $overCountCol = $h;
+            } elseif ($pctCol === null && !str_contains($lh, 'target') && (str_contains($lh, '%') || str_contains($lh, 'persen') || str_contains($lh, 'ach') || str_contains($lh, 'pencapaian'))) {
+                $role = 'pct';
+                $pctCol = $h;
+            } elseif ($targetCol === null && (str_contains($lh, 'target') || str_contains($lh, 'standar'))) {
+                $role = 'target';
+                $targetCol = $h;
+            } elseif ($actualCol === null && !str_contains($lh, 'perbantuan') && (str_contains($lh, 'aktual') || str_contains($lh, 'actual') || str_contains($lh, 'realisasi') || str_contains($lh, 'jumlah') || str_contains($lh, 'total'))) {
+                $role = 'actual';
+                $actualCol = $h;
+            } elseif ($statusCol === null && (str_contains($lh, 'status') || str_contains($lh, 'over aht') || str_contains($lh, 'hasil'))) {
+                $role = 'status';
+                $statusCol = $h;
+            } elseif ($issueCol === null && (str_contains($lh, 'kendala') || str_contains($lh, 'kategori') || str_contains($lh, 'sub kategori') || str_contains($lh, 'issue') || str_contains($lh, 'alasan') || str_contains($lh, 'keterangan') || str_contains($lh, 'case'))) {
+                $role = 'issue';
+                $issueCol = $h;
+            } elseif ($dateCol === null && (str_contains($lh, 'tanggal') || str_contains($lh, 'tgl') || str_contains($lh, 'date') || str_contains($lh, 'periode') || str_contains($lh, 'bulan'))) {
+                $role = 'date';
+                $dateCol = $h;
             }
+
+            $colMeta[$h] = [
+                'key'  => $h,
+                'role' => $role,
+            ];
         }
 
-        $serviceCounts = [];
-        $overAhtCount = 0;
-        $normalAhtCount = 0;
-        $ahtSecSum = 0.0;
-        $ahtSecCount = 0;
+        $uniqueAgents = [];
+        $serviceAgg = [];
+        $agentAgg = [];
+        $issueCounts = [];
+        $tlAgg = [];
 
+        $ahtSecSum = 0.0;
+        $ahtSecCnt = 0;
+        $maxAhtSec = 0.0;
+        $overCount = 0;
+        $withinCount = 0;
+        $pctSum = 0.0;
+        $pctCnt = 0;
+        $targetSum = 0.0;
+        $actualSum = 0.0;
+
+        $anevSectionsMap = [];
+        $hasTotalRow = false;
         foreach ($rows as $row) {
-            if ($serviceCol !== null) {
-                $svcVal = trim((string)($row[$serviceCol] ?? ''));
-                if ($svcVal === '') $svcVal = 'Lainnya';
-                $serviceCounts[$svcVal] = ($serviceCounts[$svcVal] ?? 0) + 1;
+            $agentName = $agentCol ? trim((string)($row[$agentCol] ?? '')) : '';
+            $serviceName = $serviceCol ? trim((string)($row[$serviceCol] ?? '')) : '';
+            $tlName = $tlCol ? trim((string)($row[$tlCol] ?? '')) : '';
+            $issueName = $issueCol ? trim((string)($row[$issueCol] ?? '')) : '';
+            $statusVal = $statusCol ? strtoupper(trim((string)($row[$statusCol] ?? ''))) : '';
+            $ahtSec = $ahtCol ? self::parseFlexibleDurationToSeconds((string)($row[$ahtCol] ?? '')) : null;
+            $rowOverCountNum = $overCountCol ? self::parsePlainNumber((string)($row[$overCountCol] ?? '')) : null;
+
+            $firstColVal = strtoupper(trim((string)(reset($row) ?: '')));
+            if (in_array($firstColVal, ['TOTAL', 'GRAND TOTAL', 'RATA-RATA', 'AVERAGE'], true)) {
+                $hasTotalRow = true;
+                continue;
+            }
+            // Also skip summary rows if agent or QA column literally says TOTAL / GRAND TOTAL
+            if ($agentCol && in_array(strtoupper(trim((string)($row[$agentCol] ?? ''))), ['TOTAL', 'GRAND TOTAL'], true)) {
+                continue;
             }
 
-            if ($statusCol !== null) {
-                $stVal = strtoupper(trim((string)($row[$statusCol] ?? '')));
-                if ($stVal !== '') {
-                    if (str_contains($stVal, 'OVER') || str_contains($stVal, 'MELEBIHI') || str_contains($stVal, 'LEWAT') || str_contains($stVal, 'EXCEED')) {
-                        $overAhtCount++;
-                    } elseif (str_contains($stVal, 'NORMAL') || str_contains($stVal, 'SESUAI') || str_contains($stVal, 'OK') || str_contains($stVal, 'PASS') || str_contains($stVal, 'UNDER') || str_contains($stVal, 'MEET')) {
-                        $normalAhtCount++;
+            if ($category === 'ANEV_LAYANAN' && $serviceName !== '' && isset($row['ASPEK / INDIKATOR'])) {
+                if (!isset($anevSectionsMap[$serviceName])) {
+                    $anevSectionsMap[$serviceName] = [
+                        'service' => $serviceName,
+                        'items'   => [],
+                    ];
+                }
+                $anevSectionsMap[$serviceName]['items'][] = [
+                    'aspek'  => $row['ASPEK / INDIKATOR'],
+                    'w1'     => $row['EVAL WEEK 1'] ?? '',
+                    'avg_w1' => $row['AVG NILAI WEEK 1'] ?? '',
+                    'w2'     => $row['EVAL WEEK 2'] ?? '',
+                    'avg_w2' => $row['AVG NILAI WEEK 2'] ?? '',
+                    'w3'     => $row['EVAL WEEK 3'] ?? '',
+                    'avg_w3' => $row['AVG NILAI WEEK 3'] ?? '',
+                    'w4'     => $row['EVAL WEEK 4'] ?? '',
+                    'avg_w4' => $row['AVG NILAI WEEK 4'] ?? '',
+                    'lapbul' => $row['LAPBUL'] ?? '',
+                ];
+            }
+
+            $isOverRow = false;
+            $isNormalRow = false;
+            $overIncrement = 1;
+            if ($rowOverCountNum !== null) {
+                if ($rowOverCountNum > 0) {
+                    $isOverRow = true;
+                    $overIncrement = (int)round($rowOverCountNum);
+                } else {
+                    $isNormalRow = true;
+                }
+            } elseif ($statusVal !== '') {
+                if (str_contains($statusVal, 'OVER') || str_contains($statusVal, 'MELEBIHI') || str_contains($statusVal, 'EXCEED') || str_contains($statusVal, '>')) {
+                    $isOverRow = true;
+                } elseif (str_contains($statusVal, 'NORMAL') || str_contains($statusVal, 'SESUAI') || str_contains($statusVal, 'OK') || str_contains($statusVal, 'PASS') || str_contains($statusVal, 'UNDER') || str_contains($statusVal, 'MEET')) {
+                    $isNormalRow = true;
+                }
+            }
+            if (!$isOverRow && !$isNormalRow && $ahtSec !== null) {
+                if ($ahtSec > $thresholdSec) {
+                    $isOverRow = true;
+                } else {
+                    $isNormalRow = true;
+                }
+            } elseif (!$isOverRow && !$isNormalRow && $category === 'OVER_AHT' && $overCountCol === null) {
+                $isOverRow = true;
+            }
+
+            if ($isOverRow) $overCount += $overIncrement;
+            elseif ($isNormalRow) $withinCount++;
+
+            if ($ahtSec !== null) {
+                $ahtSecSum += $ahtSec;
+                $ahtSecCnt++;
+                if ($ahtSec > $maxAhtSec) $maxAhtSec = $ahtSec;
+            }
+
+            $rowTarget = $targetCol ? self::parsePlainNumber((string)($row[$targetCol] ?? '')) : null;
+            $rowActual = $actualCol ? self::parsePlainNumber((string)($row[$actualCol] ?? '')) : null;
+            $rowPct = $pctCol ? self::parsePlainNumber(str_replace('%', '', (string)($row[$pctCol] ?? ''))) : null;
+            if ($rowTarget !== null && abs($rowTarget) < 1e9) $targetSum += $rowTarget;
+            if ($rowActual !== null && abs($rowActual) < 1e9) $actualSum += $rowActual;
+            if ($rowPct !== null) {
+                $pctSum += $rowPct;
+                $pctCnt++;
+            }
+
+            if ($agentName !== '' && !in_array(strtoupper($agentName), ['TOTAL', 'GRAND TOTAL', 'RATA-RATA', 'AVERAGE'], true)) {
+                $uniqueAgents[strtoupper($agentName)] = $agentName;
+                if (!isset($agentAgg[$agentName])) {
+                    $agentAgg[$agentName] = [
+                        'name'       => $agentName,
+                        'service'    => $serviceName ?: '-',
+                        'tl_name'    => $tlName ?: '-',
+                        'count'      => 0,
+                        'over_count' => 0,
+                        'aht_sum'    => 0.0,
+                        'aht_cnt'    => 0,
+                        'max_aht'    => 0.0,
+                    ];
+                }
+                $agentAgg[$agentName]['count']++;
+                if ($isOverRow) $agentAgg[$agentName]['over_count'] += $overIncrement;
+                if ($ahtSec !== null) {
+                    $agentAgg[$agentName]['aht_sum'] += $ahtSec;
+                    $agentAgg[$agentName]['aht_cnt']++;
+                    if ($ahtSec > $agentAgg[$agentName]['max_aht']) $agentAgg[$agentName]['max_aht'] = $ahtSec;
+                }
+            }
+
+            if ($serviceCol !== null) {
+                $svcKey = $serviceName !== '' ? $serviceName : 'Lainnya';
+                if (!in_array(strtoupper($svcKey), ['TOTAL', 'GRAND TOTAL', 'RATA-RATA'], true)) {
+                    if (!isset($serviceAgg[$svcKey])) {
+                        $serviceAgg[$svcKey] = [
+                            'name'       => $svcKey,
+                            'count'      => 0,
+                            'over_count' => 0,
+                            'aht_sum'    => 0.0,
+                            'aht_cnt'    => 0,
+                            'target_sum' => 0.0,
+                            'actual_sum' => 0.0,
+                            'pct_sum'    => 0.0,
+                            'pct_cnt'    => 0,
+                        ];
+                    }
+                    $serviceAgg[$svcKey]['count']++;
+                    if ($isOverRow) $serviceAgg[$svcKey]['over_count'] += $overIncrement;
+                    if ($ahtSec !== null) {
+                        $serviceAgg[$svcKey]['aht_sum'] += $ahtSec;
+                        $serviceAgg[$svcKey]['aht_cnt']++;
+                    }
+                    if ($rowTarget !== null) $serviceAgg[$svcKey]['target_sum'] += $rowTarget;
+                    if ($rowActual !== null) $serviceAgg[$svcKey]['actual_sum'] += $rowActual;
+                    if ($rowPct !== null) {
+                        $serviceAgg[$svcKey]['pct_sum'] += $rowPct;
+                        $serviceAgg[$svcKey]['pct_cnt']++;
                     }
                 }
             }
 
-            if ($ahtCol !== null) {
-                $sec = self::parseFlexibleDurationToSeconds((string)($row[$ahtCol] ?? ''));
-                if ($sec !== null) {
-                    $ahtSecSum += $sec;
-                    $ahtSecCount++;
+            if ($tlCol !== null && $tlName !== '' && !in_array(strtoupper($tlName), ['TOTAL', 'GRAND TOTAL'], true)) {
+                if (!isset($tlAgg[$tlName])) {
+                    $tlAgg[$tlName] = ['name' => $tlName, 'count' => 0, 'over_count' => 0, 'aht_sum' => 0.0, 'aht_cnt' => 0];
                 }
+                $tlAgg[$tlName]['count']++;
+                if ($isOverRow) $tlAgg[$tlName]['over_count'] += $overIncrement;
+                if ($ahtSec !== null) {
+                    $tlAgg[$tlName]['aht_sum'] += $ahtSec;
+                    $tlAgg[$tlName]['aht_cnt']++;
+                }
+            }
+
+            if ($issueCol !== null && $issueName !== '' && $issueName !== '-') {
+                $issueCounts[$issueName] = ($issueCounts[$issueName] ?? 0) + 1;
             }
         }
 
-        arsort($serviceCounts);
-        $serviceBreakdown = [];
-        foreach (array_slice($serviceCounts, 0, 10, true) as $name => $cnt) {
-            $serviceBreakdown[] = [
-                'name' => $name,
-                'count' => $cnt,
-                'pct' => $totalRows > 0 ? round(($cnt / $totalRows) * 100, 1) : 0,
+        // Format breakdowns
+        uasort($serviceAgg, fn($a, $b) => $b['count'] <=> $a['count']);
+        $byService = [];
+        foreach (array_slice($serviceAgg, 0, 15, true) as $s) {
+            $avgS = $s['aht_cnt'] > 0 ? (int)round($s['aht_sum'] / $s['aht_cnt']) : null;
+            $byService[] = [
+                'name'              => $s['name'],
+                'count'             => $s['count'],
+                'pct'               => $totalRows > 0 ? round(($s['count'] / $totalRows) * 100, 1) : 0,
+                'over_count'        => $s['over_count'],
+                'avg_aht_seconds'   => $avgS,
+                'avg_aht_formatted' => $avgS !== null ? self::formatSeconds($avgS) : null,
+                'target_sum'        => round($s['target_sum'], 1),
+                'actual_sum'        => round($s['actual_sum'], 1),
+                'avg_pct'           => $s['pct_cnt'] > 0 ? round($s['pct_sum'] / $s['pct_cnt'], 1) : null,
             ];
         }
 
-        $avgAhtSec = $ahtSecCount > 0 ? (int)round($ahtSecSum / $ahtSecCount) : null;
+        uasort($agentAgg, function ($a, $b) {
+            if ($b['over_count'] !== $a['over_count']) return $b['over_count'] <=> $a['over_count'];
+            if ($b['count'] !== $a['count']) return $b['count'] <=> $a['count'];
+            return $b['aht_sum'] <=> $a['aht_sum'];
+        });
+        $topAgents = [];
+        foreach (array_slice($agentAgg, 0, 12, true) as $ag) {
+            $avgS = $ag['aht_cnt'] > 0 ? (int)round($ag['aht_sum'] / $ag['aht_cnt']) : null;
+            $topAgents[] = [
+                'name'              => $ag['name'],
+                'service'           => $ag['service'],
+                'tl_name'           => $ag['tl_name'],
+                'count'             => $ag['count'],
+                'over_count'        => $ag['over_count'],
+                'avg_aht_seconds'   => $avgS,
+                'avg_aht_formatted' => $avgS !== null ? self::formatSeconds($avgS) : null,
+                'max_aht_formatted' => $ag['max_aht'] > 0 ? self::formatSeconds((int)round($ag['max_aht'])) : null,
+            ];
+        }
+
+        arsort($issueCounts);
+        $topIssues = [];
+        foreach (array_slice($issueCounts, 0, 10, true) as $name => $cnt) {
+            $topIssues[] = [
+                'name'  => $name,
+                'count' => $cnt,
+                'pct'   => $totalRows > 0 ? round(($cnt / $totalRows) * 100, 1) : 0,
+            ];
+        }
+
+        uasort($tlAgg, fn($a, $b) => $b['count'] <=> $a['count']);
+        $byTl = [];
+        foreach (array_slice($tlAgg, 0, 10, true) as $tl) {
+            $avgS = $tl['aht_cnt'] > 0 ? (int)round($tl['aht_sum'] / $tl['aht_cnt']) : null;
+            $byTl[] = [
+                'name'              => $tl['name'],
+                'count'             => $tl['count'],
+                'over_count'        => $tl['over_count'],
+                'avg_aht_formatted' => $avgS !== null ? self::formatSeconds($avgS) : null,
+            ];
+        }
+
+        $avgAhtSec = $ahtSecCnt > 0 ? (int)round($ahtSecSum / $ahtSecCnt) : null;
+        $avgAchPct = ($targetSum > 0 && $actualSum > 0)
+            ? round(($actualSum / $targetSum) * 100, 1)
+            : ($pctCnt > 0 ? round($pctSum / $pctCnt, 1) : null);
 
         return [
-            'total_rows'         => $totalRows,
-            'total_columns'      => $totalCols,
-            'service_column'     => $serviceCol,
-            'aht_column'         => $ahtCol,
-            'status_column'      => $statusCol,
-            'qa_columns'         => $qaCols,
-            'unique_services'    => count($serviceCounts),
-            'service_breakdown'  => $serviceBreakdown,
-            'over_aht_count'     => $overAhtCount,
-            'normal_aht_count'   => $normalAhtCount,
-            'avg_aht_seconds'    => $avgAhtSec,
-            'avg_aht_formatted'  => $avgAhtSec !== null ? self::formatSeconds($avgAhtSec) : null,
+            'category'       => $category,
+            'aht_threshold_s'=> $thresholdSec,
+            'columns_detected' => [
+                'agent'      => $agentCol,
+                'tl'         => $tlCol,
+                'service'    => $serviceCol,
+                'aht'        => $ahtCol,
+                'target'     => $targetCol,
+                'actual'     => $actualCol,
+                'pct'        => $pctCol,
+                'status'     => $statusCol,
+                'over_count' => $overCountCol,
+                'issue'      => $issueCol,
+                'date'       => $dateCol,
+                'qa_cols'    => $qaCols,
+            ],
+            'column_meta' => $colMeta,
+            'kpis' => [
+                'total_rows'          => $totalRows,
+                'total_columns'       => $totalCols,
+                'unique_agents'       => count($uniqueAgents),
+                'unique_services'     => count($serviceAgg),
+                'unique_issues'       => count($issueCounts),
+                'over_aht_count'      => $overCount,
+                'within_aht_count'    => $withinCount,
+                'over_aht_pct'        => ($overCount + $withinCount) > 0 ? round(($overCount / ($overCount + $withinCount)) * 100, 1) : null,
+                'avg_aht_seconds'     => $avgAhtSec,
+                'avg_aht_formatted'   => $avgAhtSec !== null ? self::formatSeconds($avgAhtSec) : null,
+                'max_aht_formatted'   => $maxAhtSec > 0 ? self::formatSeconds((int)round($maxAhtSec)) : null,
+                'total_target'        => round($targetSum, 1),
+                'total_actual'        => round($actualSum, 1),
+                'avg_achievement_pct' => $avgAchPct,
+            ],
+            'by_service'    => $byService,
+            'top_agents'    => $topAgents,
+            'top_issues'    => $topIssues,
+            'by_tl'         => $byTl,
+            'anev_sections' => array_values($anevSectionsMap),
         ];
     }
 
-    protected static function parseFlexibleDurationToSeconds(string $raw): ?float
+    protected static function parsePlainNumber(string $raw): ?float
+    {
+        $clean = trim(str_replace([',', ' '], ['.', ''], $raw));
+        if ($clean === '' || !is_numeric($clean)) {
+            return null;
+        }
+        return (float)$clean;
+    }
+
+    public static function parseFlexibleDurationToSeconds(string $raw): ?float
     {
         $val = trim($raw);
         if ($val === '' || $val === '-' || $val === '0') {
             return null;
         }
-        // HH:MM:SS or MM:SS
         if (preg_match('/^(\d{1,3}):(\d{1,2})(?::(\d{1,2}))?$/', $val, $m)) {
             if (isset($m[3]) && $m[3] !== '') {
                 return ((int)$m[1] * 3600) + ((int)$m[2] * 60) + (int)$m[3];
             }
             return ((int)$m[1] * 60) + (int)$m[2];
         }
-        // Pure numeric value (assume minutes if <= 60 and contains decimal, else seconds)
-        $cleanNum = str_replace([',', 'detik', 'dtk', 'sec', 's', 'menit', 'mnt', 'min', 'm'], ['.', '', '', '', '', '', '', '', ''], strtolower($val));
-        $cleanNum = trim($cleanNum);
+        $lower = strtolower($val);
+        $cleanNum = trim(str_replace([',', 'detik', 'dtk', 'sec', 's', 'menit', 'mnt', 'min', 'm'], ['.', '', '', '', '', '', '', '', ''], $lower));
         if (is_numeric($cleanNum)) {
             $num = (float)$cleanNum;
             if ($num <= 0) return null;
-            if (str_contains(strtolower($val), 'menit') || str_contains(strtolower($val), 'mnt') || str_contains(strtolower($val), 'min')) {
+            if (str_contains($lower, 'menit') || str_contains($lower, 'mnt') || str_contains($lower, 'min')) {
                 return $num * 60;
             }
             return $num;
@@ -697,14 +1709,11 @@ class GoogleSpreadsheetSyncService
         return null;
     }
 
-    protected static function formatSeconds(int $seconds): string
+    public static function formatSeconds(int $seconds): string
     {
         $h = intdiv($seconds, 3600);
         $m = intdiv($seconds % 3600, 60);
         $s = $seconds % 60;
-        if ($h > 0) {
-            return sprintf('%02d:%02d:%02d', $h, $m, $s);
-        }
-        return sprintf('%02d:%02d', $m, $s);
+        return $h > 0 ? sprintf('%02d:%02d:%02d', $h, $m, $s) : sprintf('%02d:%02d', $m, $s);
     }
 }
