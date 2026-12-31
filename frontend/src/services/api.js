@@ -1270,6 +1270,39 @@ export const api = {
   async verifyBackupAuth(data) {
     const res = await apiClient.post('/backup-settings/verify-auth', data);
     return res.data;
+  },
+
+  // ---------------------------------------------------------------------
+  // O. Over AHT & Anev Layanan (Google Spreadsheet Sync + Strict SPV Config RBAC)
+  // ---------------------------------------------------------------------
+  async getOverAhtAnevData(tab = 'over_aht') {
+    const res = await apiClient.get('/over-aht-anev/data', { params: { tab } });
+    return res.data;
+  },
+
+  async getOverAhtAnevSettings() {
+    const res = await apiClient.get('/over-aht-anev/settings');
+    return res.data;
+  },
+
+  async testOverAhtAnevConnection(data) {
+    const res = await apiClient.post('/over-aht-anev/test-connection', data);
+    return res.data;
+  },
+
+  async saveOverAhtAnevSettings(data) {
+    const res = await apiClient.post('/over-aht-anev/settings', data);
+    return res.data;
+  },
+
+  async syncOverAhtAnev(tab = 'all') {
+    const res = await apiClient.post('/over-aht-anev/sync', { tab });
+    return res.data;
+  },
+
+  async disconnectOverAhtAnev(tabKey = 'all') {
+    const res = await apiClient.delete(`/over-aht-anev/settings/${tabKey}`);
+    return res.data;
   }
 };
 

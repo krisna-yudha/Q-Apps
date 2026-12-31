@@ -17,6 +17,7 @@ import {
   History,
   Archive,
   Cloud,
+  Clock,
   X,
   LogOut,
   User,
@@ -53,6 +54,12 @@ export const getNavItemsForRole = (user) => {
       subtitle: 'Rekapitulasi Nilai & Detail',
       path: '/rekap-agent',
       icon: Users,
+    },
+    {
+      name: 'Over AHT & Anev Layanan',
+      subtitle: isSupervisor ? 'Monitoring AHT & Koneksi Sheet' : 'Monitoring Data AHT & Layanan',
+      path: '/over-aht-anev',
+      icon: Clock,
     },
   ];
 

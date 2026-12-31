@@ -20,6 +20,7 @@ import { UnderTeamRekap } from './pages/UnderTeamRekap';
 import { NakerHistory } from './pages/NakerHistory';
 import { BackupManagement } from './pages/BackupManagement';
 import { RealMonitoring } from './pages/RealMonitoring';
+import { OverAhtAnev } from './pages/OverAhtAnev';
 
 // Protected Route Component
 const ProtectedRoute = ({ children }) => {
@@ -124,6 +125,8 @@ export function App() {
           <Route path="dashboard-global" element={<GlobalDashboard />} />
           <Route path="anev" element={<AnevRanking />} />
           <Route path="rekap-agent" element={<AgentRecap />} />
+          <Route path="over-aht-anev" element={<OverAhtAnev />} />
+          <Route path="over-aht-anev/*" element={<Navigate to="/over-aht-anev" replace />} />
           <Route path="pencapaian-qa" element={<QATrainerSampling />} />
           <Route
             path="evaluasi-sampling"

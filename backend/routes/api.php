@@ -195,4 +195,12 @@ Route::post('/backup-settings/verify-auth', [BackupSettingController::class, 've
 Route::middleware('auth:sanctum')->group(function () {
     Route::get('/me', [AuthController::class, 'me']);
     Route::post('/logout', [AuthController::class, 'logout']);
+
+    // Over AHT & Anev Layanan (Google Spreadsheet Integration - View All Auth Roles, Settings Strict Supervisor Only)
+    Route::get('/over-aht-anev/data', [\App\Http\Controllers\Api\OverAhtAnevController::class, 'data']);
+    Route::get('/over-aht-anev/settings', [\App\Http\Controllers\Api\OverAhtAnevController::class, 'settings']);
+    Route::post('/over-aht-anev/settings', [\App\Http\Controllers\Api\OverAhtAnevController::class, 'saveSettings']);
+    Route::post('/over-aht-anev/test-connection', [\App\Http\Controllers\Api\OverAhtAnevController::class, 'testConnection']);
+    Route::post('/over-aht-anev/sync', [\App\Http\Controllers\Api\OverAhtAnevController::class, 'syncNow']);
+    Route::delete('/over-aht-anev/settings/{tabKey?}', [\App\Http\Controllers\Api\OverAhtAnevController::class, 'disconnect']);
 });

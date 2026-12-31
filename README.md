@@ -1,402 +1,221 @@
-# 🛡️ DigiQA Enterprise (Q-Apps Contact Center Mutu v2.5)
+# 🛡️ DigiQA Enterprise (Q-Apps Contact Center Quality Governance)
 
-<div align="center">
+Platform tata kelola mutu contact center terpadu untuk pemantauan KPI resmi (**Compliance Accuracy / CA ≥ 85%** & **First Contact Resolution / FCR 100%**), pemeringkatan performa agen, lembaran evaluasi sampling harian QA, distribusi tiket otomatis berbasis keadilan kuota 2-Week, manajemen tenaga kerja NAKER, dan pencadangan otomatis ke Google Drive.
 
-[![Laravel 11](https://img.shields.io/badge/Laravel-11.x-FF2D20?style=for-the-badge&logo=laravel&logoColor=white)](https://laravel.com)
-[![React 18](https://img.shields.io/badge/React-18.x-61DAFB?style=for-the-badge&logo=react&logoColor=black)](https://react.dev)
-[![Vite 5](https://img.shields.io/badge/Vite-5.x-646CFF?style=for-the-badge&logo=vite&logoColor=white)](https://vitejs.dev)
-[![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-3.x-38B2AC?style=for-the-badge&logo=tailwind-css&logoColor=white)](https://tailwindcss.com)
-[![PHP 8.2+](https://img.shields.io/badge/PHP-8.2+-777BB4?style=for-the-badge&logo=php&logoColor=white)](https://php.net)
-[![MySQL](https://img.shields.io/badge/MySQL-8.x-4479A1?style=for-the-badge&logo=mysql&logoColor=white)](https://mysql.com)
-[![Status](https://img.shields.io/badge/Production-Ready-00C853?style=for-the-badge&logo=checkmarx&logoColor=white)]()
-
-**Platform Tata Kelola Mutu Contact Center Terpadu, Analitik Performa Agen, Mesin Auto-Distribusi Sampling Cerdas, dan Manajemen Kedisiplinan SLA**
-
-[📘 Spesifikasi Fungsional (FRD)](file:///c:/xampp/htdocs/digiQa/FRD.md) • [📖 Buku Panduan Manual Book](file:///c:/xampp/htdocs/digiQa/FLOWAPPS_MANUAL_BOOK_PANDUAN_OPERASIONAL.md) • [⚡ Panduan Cepat Menjalankan](#-panduan-cepat-instalasi--menjalankan) • [🔐 Akun Default](#-akun-default--hak-akses-rbac)
-
-</div>
+> **Dokumentasi Lengkap (Word & Markdown):** Lihat direktori [doc/](file:///c:/xampp/htdocs/digiQa/doc) untuk [doc/README.md](file:///c:/xampp/htdocs/digiQa/doc/README.md), dokumen teknis [DigiQA_Dokumentasi_Teknis_Lengkap.docx](file:///c:/xampp/htdocs/digiQa/doc/DigiQA_Dokumentasi_Teknis_Lengkap.docx), dan panduan alur pengguna [DigiQA_User_Journey_Lengkap.docx](file:///c:/xampp/htdocs/digiQa/doc/DigiQA_User_Journey_Lengkap.docx).
 
 ---
 
-## 🌟 Highlight Fitur Utama DigiQA v2.5
+## 🧭 Prinsip Arsitektur & Pemisahan Pipeline Data
 
-```
-┌─────────────────────────────────────────────────────────────────────────────────────────────┐
-│ 🎯 ATURAN BAKU KETAT H-1 (STRICT H-1 RULE)                                                  │
-│ Menjamin transaksi sampling selalu relevan: wajib tepat H-1 untuk hari biasa (Selasa–Minggu)│
-│ dan toleransi akhir pekan maksimal 3 hari (Jumat, Sabtu, Minggu) khusus hari Senin.         │
-├─────────────────────────────────────────────────────────────────────────────────────────────┤
-│ 🔍 TRI-MATCHING ENGINE V2 (iCRM vs. OMNI vs. iCHAT)                                         │
-│ Pencocokan presisi multi-sumber: acuan Nomor Transaksi untuk Digilive, acuan Nama CSO       │
-│ NAKER untuk Non-Digilive, validasi time-window, dan eliminasi tiket unmatched otomatis.     │
-├─────────────────────────────────────────────────────────────────────────────────────────────┤
-│ 🔒 PROTOKOL KEAMANAN BLIND AUDIT                                                            │
-│ Melindungi integritas penilaian mutu: identitas QA Evaluator disamarkan otomatis menjadi   │
-│ "QA Evaluator (Terproteksi)" pada antarmuka TL, Trainer, dan CSO serta respon API backend.  │
-├─────────────────────────────────────────────────────────────────────────────────────────────┤
-│ ⚖️ KUSTOMISASI INDEPENDEN 7 LAYANAN & 4 KATEGORI                                           │
-│ Supervisor bebas menentukan kuota harian layanan (misal 10) & kategori (misal 13) tanpa     │
-│ gangguan auto-rebalancing yang mengubah nilai lain secara otomatis.                         │
-├─────────────────────────────────────────────────────────────────────────────────────────────┤
-│ ⏱️ AUDIT KEDISIPLINAN SLA 7 HARI & ANTI-ABANDON                                             │
-│ Mesin otomatis membatalkan dan mengunci tiket yang tidak selesai dinilai dalam 7 hari kerja.│
-├─────────────────────────────────────────────────────────────────────────────────────────────┤
-│ ☁️ BACKUP ENGINE OTOMATIS KE GOOGLE DRIVE                                                   │
-│ Otomatisasi pencadangan database dan berkas ke Google Drive (OAuth2 & Service Account).     │
-└─────────────────────────────────────────────────────────────────────────────────────────────┘
-```
-
----
-
-## 🧭 Prinsip Arsitektur Utama (Separation of Data Pipeline)
-
-DigiQA memisahkan secara tegas dua jalur pemrosesan data (*Strict Separation of Data*):
+DigiQA memisahkan secara ketat dua jalur data di tabel `ca_assessments` untuk menjaga integritas angka eksekutif:
 
 ```mermaid
-flowchart TD
-    subgraph Pipeline_Harian ["🔄 1. Pipeline Operasional Harian (Data Mentah / Raw)"]
-        CRM["Tarikan CRM Mentah (Excel 62 Kolom)"] -->|Upload Pagi < 07:00 WIB| M9["Modul 9: Auto Distribution (SPV)"]
-        OMNI["Tarikan Summary Omni & iChat"] --> M9
-        M9 -->|Engine V2: Tri-Matching & H-1| Bucket["Antrean Kerja QA (Locker Anti-Collision)"]
-        M9 -->|Sisa Ribuan Tiket| Pool[(Pool Cadangan Mentah)]
-        Bucket -->|Observasi SOP & FCR| M6["Modul 6: Lembar Sampling QA"]
-        Pool -->|Otorisasi 24 Jam| Extra["+ Kuota SPV"]
-        Extra --> Bucket
-        M6 -->|Hasil Evaluasi Harian| Evaluated["Tiket Selesai Dinilai (COMPLETED)"]
+flowchart LR
+    subgraph Harian ["1. Pipeline Operasional Harian (source = CRM_RAW)"]
+        CRM["Upload Tarikan iCRM 62 Kolom + iChat + Omni"] --> MATCH["Matching Engine V2 & Filter H-1"]
+        MATCH --> POOL[("Pool Cadangan Mentah")]
+        POOL -->|"Distribusi Harian (14/QA)"| BUCKET["Antrean Sampling QA (Target 1 & Target 2 Locked)"]
+        RM["Real Monitoring (Live)"] -->|"Cross-Elimination"| BUCKET
+        BR["Monitoring Bad Rating"] -->|"Cross-Elimination"| BUCKET
+        BUCKET -->|"Observasi & Skor SOP"| DONE["Sampling Selesai (COMPLETED)"]
     end
 
-    subgraph Pipeline_Bulanan ["📊 2. Pipeline Dasbor Eksekutif (Data Matang / Processed)"]
-        NAKER["Master Database NAKER (Plotting)"] -->|Awal Bulan| M10["Modul 10: Input & Data Master"]
-        QSF["File Rekapitulasi QSF 7 Saluran"] -->|Awal Bulan| M10
-        M10 -->|Agregasi Database Mutu| DB[(Database Mutu Resmi CA & FCR)]
-        DB --> M1["Modul 1: Dashboard Global (KPI CA & FCR)"]
-        DB --> M2["Modul 2: Anev Ranking (Top & Bottom CSO)"]
-        DB --> M3["Modul 3: Agent Scorecards (Lembar Nilai)"]
-        DB --> M4["Modul 4: Success Board (Pencapaian QA 370 Sesi)"]
-    end
-
-    subgraph Modul_Khusus ["👥 3. Tata Kelola & Pendukung"]
-        M5["Modul 5: Policy Hub (SOP & Kalibrasi)"]
-        M7["Modul 7: Real Monitoring (Live Coaching & Eliminasi)"]
-        M8["Modul 8: Under Team Rekap (Portal TL & Trainer)"]
-        M11["Modul 11: Kelola Akun (Injeksi Akun NAKER)"]
-        M12["Modul 12: Google Drive Backup Engine"]
+    subgraph Bulanan ["2. Pipeline Dasbor Eksekutif (source != CRM_RAW)"]
+        NAKER["Master NAKER (Plotting TL & Trainer)"] --> DM["Data Master & Import (/settings)"]
+        QSF["Import Excel QSF 7 Kanal / Input Manual"] --> DM
+        DM -->|"Data Matang Resmi"| DB[("ca_assessments + ca_assessment_scores")]
+        DB --> D1["Dashboard Global"]
+        DB --> D2["QA Analytics (Anev)"]
+        DB --> D3["Agent Scorecards"]
+        DB --> D4["Success Board"]
     end
 ```
 
-> [!IMPORTANT]
-> **Aturan Pemisahan Mutlak**: Data mentah dari Auto-Distribution tidak pernah langsung diproyeksikan ke Dashboard Global (Modul 1–4). Dashboard eksekutif murni mengagregasi data matang QSF yang telah selesai dievaluasi penuh selama satu bulan.
+1. **Data Mentah Operasional (`source = 'CRM_RAW'`)**: Dipakai eksklusif untuk pool & distribusi antrean sampling QA harian (`/auto-distribution` & `/evaluasi-sampling`). **Tidak pernah** dihitung pada Dasbor Eksekutif (Modul 1–4).
+2. **Data Matang Resmi (`source != 'CRM_RAW'` & `score_ca IS NOT NULL`)**: Berasal dari unggahan berkas final QSF per kanal atau input manual evaluasi di `/settings`, yang menjadi acuan resmi Dashboard Global, Anev Ranking, Agent Scorecards, dan Portal Under-Team.
 
 ---
 
-## 📑 Daftar Isi Interaktif
+## ⚙️ Mekanisme Operasional Inti
 
-- [🏛️ Struktur Modul & Navigasi RBAC](#-struktur-modul--navigasi-rbac)
-- [⚙️ Spesifikasi & Alur Kerja Sub-Sistem](#️-spesifikasi--alur-kerja-sub-sistem)
-- [📊 Matriks Parameter SOP 7 Saluran Layanan](#-matriks-parameter-sop-7-saluran-layanan)
-- [🛠️ Arsitektur Teknologi & Dependensi](#️-arsitektur-teknologi--dependensi)
-- [📂 Struktur Direktori Repositori](#-struktur-direktori-repositori)
-- [⚡ Panduan Cepat Instalasi & Menjalankan](#-panduan-cepat-instalasi--menjalankan)
-- [🐳 Panduan Menjalankan dengan Docker](#-panduan-menjalankan-dengan-docker)
-- [🔐 Akun Default & Hak Akses (RBAC)](#-akun-default--hak-akses-rbac)
-- [📚 Dokumen Resmi Terkait](#-dokumen-resmi-terkait)
+### 1. Skema Pemerataan CSO 2-Week (`DEFAULT_145_2W`), Target 1 & Target 2, & Sticky Lock
+- **Klasifikasi Roster Operasional NAKER (`SamplingTargetEngineService::getUnderTeamRoster`)**:
+  - **Under-Team Q-Apps** *(~145–147 CSO aktif Semarang)*: **Digilive / MyIcon** (`10/hari`), **Inbound** (`3/hari`), **Digi DM / Sosmed** (`1/hari`: full `DIGI DM` pada Tgl 1–15, full `SOSMED` pada Tgl 16–Akhir), serta **Email** *(kondisional masuk antrean Under-Team, disebar hingga tuntas ≤ Tgl 15 & akhir bulan)*.
+  - **Luar Under-Team (Eksternal Kondisional)**: **Back Office** dan **Outbound Call**, dipisahkan dari kuota wajib Under-Team dan hanya ditarik kondisional (maks `1/hari`) apabila file transaksi diunggah.
+- **Target 1 & Target 2 (`Strict 0x Only`)**:
+  - **Target 1 (Tgl 1–15)** dan **Target 2 (Tgl 16–Akhir Bulan)**: Setiap QA Evaluator wajib menyampling setiap CSO Under-Team **1x pada Target 1** dan **1x pada Target 2**.
+  - Target bulanan per evaluator tersinkron otomatis menjadi `2 × jumlah Under-Team CSO` *(standar 290 untuk 145 CSO, menyesuaikan dinamis dengan roster NAKER aktif)* via `SamplingTargetEngineService::ensurePeriodTargetsSynced()` tanpa memerlukan tombol manual *Generate Snapshot*.
+  - CSO yang sudah terisi slotnya pada paruh berjalan **dilarang keras** didistribusikan ulang ke QA yang sama (`Strict 0x Only`).
+- **Kunci Melekat Anti-Reset (`Sticky Lock`)**:
+  - Begitu tiket masuk antrean QA, `target_1_locked` / `target_2_locked` pada `sampling_target_cso` langsung terkunci.
+  - Aksi *Recall* maupun pembersihan antrean standar tidak mereset nama CSO yang sudah tersampling (`0`), kecuali Supervisor membuka kunci slot non-`COMPLETED` secara eksplisit.
 
----
+### 2. Multi-Source Matching, Validasi H-1, & Eliminasi Ganda
+- **Matching iCRM vs iChat vs Omni**: Digilive mengutamakan kecocokan referensi transaksi/tiket iCRM (`idTiketCrm` / cross-ref), sedangkan saluran Non-Digilive mengacu pada identitas CSO terverifikasi NAKER (`NakerVerificationService::cleanCsoName`) dengan eliminasi otomatis transaksi bot/self-service (`VIA BOTIKA`, `MY ICONNET MOBILE`, `PLN MOBILE`, `SYSTEM`).
+- **Strict H-1 Rule**: Hari kerja biasa (Selasa–Minggu) mewajibkan transaksi tepat H-1; khusus hari Senin diberikan toleransi akhir pekan 3 hari (Jumat–Minggu).
+- **Eliminasi Silang Otomatis**: Tiket yang sudah diobservasi langsung di modul **Real Monitoring** atau ditandai pada **Monitoring Bad Rating** otomatis tereliminasi dari distribusi ulang.
 
-## 🏛️ Struktur Modul & Navigasi RBAC
-
-Sistem mengimplementasikan otorisasi ketat berbasis Role-Based Access Control (RBAC):
-
-| No | Modul | Rute URL | Akses Peran | Tanggung Jawab Operasional |
-|:---:|:---|:---|:---:|:---|
-| **0** | **Autentikasi & Profil** | `/login`, `/me` | Semua | Login, refresh sesi token, heartbeat daemon, ganti password mandiri. |
-| **1** | **Dashboard Global** | `/dashboard-global` | Semua | Monitoring makro mutu Site: Skor **CA (Target ≥ 85%)**, **FCR (Target 100%)**, tren Jan–Des, performa 7 kanal, dan 5 parameter kegagalan terendah. |
-| **2** | **QA Analytics (Anev)** | `/anev` | Semua | Analisis & Evaluasi ranking: Top 5/10 High Performers, Bottom 5/10 Low Performers, deviasi parameter, dan rekomendasi coaching. |
-| **3** | **Agent Scorecards** | `/rekap-agent` | Semua | Rekapitulasi nilai per sesi agen, rincian parameter, filter TL/Trainer, ekspor **Excel (.xlsx)** & **Cetak PDF** lembar observasi *(Blind Audit applied)*. |
-| **4** | **Success Board** | `/pencapaian-qa` | Semua | Pelacakan realisasi kuota bulanan per QA (**Target: 370 sesi/bulan**) dan Trainer, run-rate harian, dan grafik pencapaian. |
-| **5** | **QA Policy Hub** | `/kebijakan` | Semua | *Knowledge base* regulasi SOP, notulensi rapat kalibrasi berkala, tanya-jawab parameter mutu, dan materi pembinaan. |
-| **6** | **Lembar Sampling QA** | `/evaluasi-sampling` | QA, SPV | Lembar kerja evaluasi: pemutar audio call, transkrip chat, checklist parameter SOP, penentuan FCR, status Hold/Skip, dan tombol request kuota. |
-| **7** | **Real Monitoring** | `/real-monitoring` | QA, SPV | Observasi langsung (*live listening* / *side-by-side*) dengan eliminasi silang otomatis ke antrean sampling agar agen tidak dinilai ganda. |
-| **8** | **Under Team Rekap** | `/rekap-under-team` | TL, Trainer, SPV | Portal monitoring tim binaan bagi Team Leader dan Trainer dengan penyamaran nama QA Evaluator (*Blind Audit Protocol*). |
-| **9** | **Auto Distribution** | `/auto-distribution` | **Khusus SPV** | Mesin Auto-Distribusi V2: upload CRM 62 kolom, Tri-Matching, Strict H-1, roster kehadiran QA On Duty, pool cadangan, dan `+ Kuota SPV`. |
-| **10**| **Data Master & Import** | `/settings` | **Khusus SPV** | Pintu masuk data matang: import plotting Master NAKER, import QSF 7 saluran, input manual ad-hoc, setup formula, dan reset data. |
-| **11**| **Kelola Akun Pengguna** | `/kelola-akun` | **Khusus SPV** | Manajemen kredensial, otomatisasi pembuatan akun dari Master NAKER candidates, reset password, dan toggle status akun. |
-| **12**| **Google Drive Backup** | `/backup-drive` | **Khusus SPV** | Manajemen pencadangan database & berkas terkompresi ke Google Drive via OAuth 2.0 atau Service Account. |
+### 3. Siklus Kesiapan QA, SLA 7 Hari, & `+ Kuota SPV`
+- **Siklus Shift QA (`SamplingQaAttendanceService`)**: Login QA tercatat otomatis berstatus **`STANDBY` (`is_ready = false`)**. QA wajib menekan tombol **Ready (`ON_DUTY`)** untuk menerima/mengerjakan tiket, dan **End Shift** saat selesai.
+- **Siklus Tiket (`SamplingWorkflowService`)**: `ASSIGNED` → `IN_PROGRESS` *(On Cek)* → `PENDING` *(Hold)* / `SKIPPED` *(Blank/Silent)* / `COMPLETED` *(Selesai + Skor CA & FCR)*.
+- **Anti-Abandon SLA 7 Hari**: Tiket non-`COMPLETED` berusia `> 7 hari` otomatis dialihkan ke status `ABANDONED`.
+- **`+ Kuota SPV`**: QA dapat mengajukan penambahan kuota jika tiket harian selesai; tiket ekstra SPV berlaku **1 hari (24 jam)**.
 
 ---
 
-## ⚙️ Spesifikasi & Alur Kerja Sub-Sistem
+## 🔐 Arsitektur Autentikasi & Flow RBAC Lengkap
 
-<details>
-<summary><b>▶ 1. Alur Auto Distribution Engine V2 & Tri-Matching</b> (Klik untuk membuka)</summary>
+### 1. Mekanisme Sesi & Keamanan (`AuthController` & `AuthContext`)
+1. **Token & Single Active Session**: Login (`POST /api/login`) via Laravel Sanctum menghapus seluruh token lama user (`$user->tokens()->delete()`), mencatat IP, device, timestamp login, serta menginisiasi kehadiran `STANDBY` bila role adalah QA.
+2. **Validasi Sesi & Auto-Logout**: `GET /api/me` memverifikasi status aktif (`inactive`/`nonaktif`/`disabled` langsung mencabut token & mengembalikan HTTP 401). Di frontend (`AuthContext.jsx`), heartbeat dikirim setiap **60 detik** (`/api/user/heartbeat`) dan sesi otomatis logout jika idle **20 menit**.
+3. **Sinkronisasi Peran dari Master NAKER (`UserController::syncFromNaker`)**:
+   - `SUPERVISOR` & `KOORDINATOR_QA` → role **`supervisor`**
+   - `QUALITY_ASSURANCE` → role **`quality_assurance`**
+   - `TEAM_LEADER` → role **`team_leader`** *(me-resolve `team_leader_id` & `under_team_count`)*
+   - `TRAINER` → role **`trainer`** *(me-resolve `trainer_id` & `under_team_count`)*
+   - Operasional CSO → role **`agent`** *(injeksi opsional dengan `include_cso`)*
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor SPV as Supervisor QA
-    participant Engine as AutoDistributionEngineService
-    participant DB as Database CaAssessment
-    participant Roster as AttendanceService
-    actor QA as QA Evaluator
+### 2. Matriks Hak Akses Menu, Rute, & Data per Role
 
-    SPV->>Engine: Unggah Tarikan CRM (62 Kolom) & Omni/iChat
-    Engine->>Engine: Normalisasi Nama CSO (Strip Prefix KOOPS.02, OB.01, dll)
-    Engine->>Engine: Tri-Matching (No Transaksi untuk Digilive, Nama CSO untuk Non-Digilive)
-    Engine->>Engine: Filter KETAT H-1 (Senin toleransi 3 hari Jumat/Sabtu/Minggu)
-    Engine->>DB: Simpan Seluruh Kandidat Valid di Pool Cadangan Mentah
-    SPV->>Roster: Verifikasi Roster QA (Cek Status ON DUTY)
-    SPV->>Engine: Klik "Jalankan Distribusi (13 Tiket/QA)"
-    Engine->>Roster: Ambil Daftar QA yang Ready / On Duty
-    Engine->>Engine: Eksekusi Alokasi Anti-Collision (Max 2 Tiket per Agen per QA)
-    Engine->>DB: Insert SamplingAssignment (Status: ASSIGNED)
-    Engine-->>QA: Tiket Siap Dikerjakan pada Lembar Sampling QA
-```
+| Modul / Fitur | Rute URL | `supervisor` / `admin` / `superadmin` | `quality_assurance` / `qa` | `team_leader` / `tl` | `trainer` | `agent` / `cso` |
+|:---|:---|:---:|:---:|:---:|:---:|:---:|
+| **Dashboard Utama (Hub)** | `/` | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Dashboard Global** | `/dashboard-global` | ✅ | ✅ | ✅ *(Filter TL/All)* | ✅ *(Filter TRN/All)* | ✅ |
+| **QA Analytics (Anev)** | `/anev` | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Agent Scorecards** | `/rekap-agent` | ✅ | ✅ | ✅ *(Blind Audit)* | ✅ *(Blind Audit)* | ✅ *(Blind Audit)* |
+| **Success Board (Tim QA)** | `/pencapaian-qa` | ✅ | ✅ | ❌ *(Diblokir Guard)* | ❌ *(Diblokir Guard)* | ❌ *(Diblokir Guard)* |
+| **Rekap Tim Binaan** | `/rekap-under-team` | ✅ *(via UnderTeamRoute)* | ❌ *(Diblokir Guard)* | ✅ *(Blind Audit)* | ✅ *(Blind Audit)* | ❌ *(Diblokir Guard)* |
+| **QA Policy Hub** | `/kebijakan` | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Sampling Ticket** | `/evaluasi-sampling` | ✅ *(Audit Global)* | ✅ *(Antrean Pribadi)* | ❌ *(Redirect `/rekap-under-team`)* | ❌ *(Redirect `/rekap-under-team`)* | ❌ *(Redirect)* |
+| **Real Monitoring** | `/real-monitoring` | ✅ *(Lihat Semua QA)* | ✅ *(Hanya Input Sendiri)* | ❌ *(Redirect `/rekap-under-team`)* | ❌ *(Redirect `/rekap-under-team`)* | ❌ *(Redirect)* |
+| **Ticketing / Auto Distribution** | `/auto-distribution` | ✅ **Eksklusif** | ❌ | ❌ | ❌ | ❌ |
+| **Data Master & Import** | `/settings` | ✅ **Eksklusif** | ❌ | ❌ | ❌ | ❌ |
+| **Cloud Backup (Google Drive)** | `/backup-drive` | ✅ **Eksklusif + Re-Auth** | ❌ | ❌ | ❌ | ❌ |
+| **User Setting & Kelola Akun** | `/kelola-akun` | ✅ **Eksklusif** | ❌ | ❌ | ❌ | ❌ |
+| **Riwayat NAKER** | `/riwayat-naker` | ✅ **Eksklusif** | ❌ | ❌ | ❌ | ❌ |
 
-- **Prinsip Utama Tri-Matching**:
-  - **Digilive (iChat)**: Mengacu **Nomor Transaksi iCRM**, BUKAN ID Pelanggan!
-  - **Non-Digilive (Inbound/Email/Sosmed/BO)**: Mengacu **Nama CSO NAKER**, BUKAN ID Pelanggan!
-  - **Sub-kategori**: Diambil otoritatif dari iCRM (`namaKondisi`).
-  - **Kategori**: Dipetakan secara baku ke 4 kategori: Informasi, Gangguan, Keluhan, Permohonan.
-</details>
+### 3. Protokol Kerahasiaan Identitas QA Evaluator (**Blind Audit Rule**)
+- Role **`team_leader`**, **`trainer`**, dan **`agent` / `cso`** **tidak diperbolehkan** melihat nama asli QA Evaluator.
+- Seluruh respons API (`AgentRecapController::assessmentScores`, `ImportController::exportQsf`, `SamplingDistributionController::bucketTickets`) serta tampilan UI dan file ekspor PDF/Excel (`QASamplingWorksheet.jsx`) otomatis menyamarkan identitas evaluator menjadi **`QA Evaluator (Terproteksi)`** / **`Terproteksi (Blind Audit)`**.
+- Hanya `supervisor`, `admin`, `superadmin`, dan QA Evaluator pemilik evaluasi terkait yang dapat melihat identitas evaluator secara terbuka.
 
-<details>
-<summary><b>▶ 2. Alur Penilaian Lembar Sampling QA & Siklus Tiket</b> (Klik untuk membuka)</summary>
-
-```mermaid
-stateDiagram-v2
-    [*] --> ASSIGNED: Dialokasikan oleh Auto-Distribution / + Kuota SPV
-    ASSIGNED --> IN_PROGRESS: QA Membuka & Memutar Audio / Membaca Chat
-    IN_PROGRESS --> HOLD: QA Menunda Tiket (Butuh Konfirmasi TL)
-    HOLD --> IN_PROGRESS: QA Melanjutkan Pengerjaan
-    IN_PROGRESS --> SKIPPED: Audio Kosong / Silent Call / Blank Chat
-    IN_PROGRESS --> COMPLETED: Penilaian Parameter Selesai & FCR Ditentukan
-    ASSIGNED --> ABANDONED: Usia Tiket > 7 Hari Kalender (Anti-Abandon Engine)
-    IN_PROGRESS --> ABANDONED: Usia Tiket > 7 Hari Kalender Belum Selesai
-    COMPLETED --> [*]
-    SKIPPED --> [*]
-    ABANDONED --> [*]
-```
-
-- **Mekanisme Tambah Kuota (`+ Kuota SPV`)**:
-  - Jika QA telah menyelesaikan kuota 13 tiket harian lebih awal, QA dapat mengajukan tiket ekstra melalui tombol `+ Ajukan Kuota`.
-  - Supervisor menyetujui penambahan kuota (+5, +10, +15 tiket) yang diambil langsung dari **Pool Cadangan Mentah**.
-  - Tiket kuota ekstra memiliki penanda khusus `is_extra_quota = true` dan **masa berlaku 24 Jam (1 Hari)** untuk mencegah penumpukan antrean kerja.
-</details>
-
-<details>
-<summary><b>▶ 3. Mekanisme Blind Audit Masking</b> (Klik untuk membuka)</summary>
-
-Untuk menjaga independensi evaluasi dan objektivitas coaching:
-- **Di Lapisan Backend (`AgentRecapController.php` & `SamplingDistributionController.php`)**:
-  ```php
-  $isBlindRole = in_array(strtolower($authUser->role), ['team_leader', 'tl', 'trainer', 'trn', 'agent', 'cso']);
-  if ($isBlindRole && $assignment->evaluator_name !== $authUserName) {
-      $assignment->evaluator_name = 'QA Evaluator (Terproteksi)';
-  }
-  ```
-- **Di Seluruh Ekspor File (Excel & PDF)**: Kolom nama evaluator otomatis tertulis `Terproteksi (Blind Audit)`.
-- Hanya Supervisor, Superadmin, dan QA Evaluator yang menilai tiket tersebut yang dapat melihat identitas aslinya.
-</details>
+> [!NOTE]
+> **Catatan Audit Middleware Backend**: Di `backend/routes/api.php`, grup middleware `auth:sanctum` saat ini membungkus rute `/me` dan `/logout`, sementara controller seperti `BackupSettingController` (`checkSupervisorAuth` + `verifyAuth`), `RealMonitoringController` (filter ownership QA), `AgentRecapController`, dan `SamplingDistributionController` menegakkan otorisasi langsung melalui `$request->user()` dan parameter kontekstual.
 
 ---
 
 ## 📊 Matriks Parameter SOP 7 Saluran Layanan
 
-Setiap saluran memiliki total bobot tepat **100 Poin**:
+Setiap saluran dievaluasi dengan total bobot baku **100 Poin**:
 
-```
-┌──────────────────┬──────────────┬───────────────┬────────────────────────────────────────────────────────┐
-│ Kanal Layanan    │ Jumlah Param │ Total Bobot   │ Parameter Kunci                                        │
-├──────────────────┼──────────────┼───────────────┼────────────────────────────────────────────────────────┤
-│ 1. DIGILIVE      │ 18 Parameter │ 100 Poin      │ Salam Standar, Probing Terstruktur, Verifikasi Data,   │
-│    (iChat/MyIcon)│              │               │ Etika & Empati, Solusi Akurat, Pencatatan CRM.         │
-├──────────────────┼──────────────┼───────────────┼────────────────────────────────────────────────────────┤
-│ 2. INBOUND CALL  │ 14 Parameter │ 100 Poin      │ Salam Pembuka, Verifikasi, Probing, Intonasi/Kejelasan,│
-│    (Telepon 123) │              │               │ Magic Words, Akurasi Solusi, Akad Transaksi.           │
-├──────────────────┼──────────────┼───────────────┼────────────────────────────────────────────────────────┤
-│ 3. EMAIL INBOUND │ 15 Parameter │ 100 Poin      │ Sapa Nama, Identifikasi No Tiket, Validasi Data,       │
-│                  │              │               │ Tata Penulisan Respons, Solusi Tuntas, Info Kanal Lain.│
-├──────────────────┼──────────────┼───────────────┼────────────────────────────────────────────────────────┤
-│ 4. SOSIAL MEDIA  │ 8 Parameter  │ 100 Poin      │ Sapa Nama Akun, Kreativitas Kalimat, Menyimak Kritis,  │
-│    (DM / Mention)│              │               │ Solusi Lengkap, Empati, Kemampuan Menulis.             │
-├──────────────────┼──────────────┼───────────────┼────────────────────────────────────────────────────────┤
-│ 5. OUTBOUND CALL │ 12 Parameter │ 100 Poin      │ Salam, Verifikasi, Kemampuan Negosiasi / Konfirmasi,   │
-│    (OBC)         │              │               │ Etika Komunikasi, Kelengkapan Informasi Solusi.        │
-├──────────────────┼──────────────┼───────────────┼────────────────────────────────────────────────────────┤
-│ 6. EMAIL OUTBOUND│ 15 Parameter │ 100 Poin      │ Kepatuhan Hubungi 3x Telepon, Penulisan Email,         │
-│                  │              │               │ Validasi Data, Konfirmasi Laporan, Kesesuaian CRM.     │
-├──────────────────┼──────────────┼───────────────┼────────────────────────────────────────────────────────┤
-│ 7. BACK OFFICE   │ 3 Parameter  │ 100 Poin      │ Kesesuaian Analisa (40 Poin), Kesesuaian Pencatatan &  │
-│    (BO Escalation│              │               │ Eskalasi (40 Poin), Penggunaan Kalimat (20 Poin).      │
-└──────────────────┴──────────────┴───────────────┴────────────────────────────────────────────────────────┘
-```
+| Saluran Layanan | Jumlah Parameter | Total Bobot | Fokus Parameter Utama |
+|:---|:---:|:---:|:---|
+| **Digilive (iChat / MyIcon+)** | 18 | 100 Poin | Salam pembuka/penutup, ejaan & tanda baca, probing terstruktur, proses hold, etika/empati, akurasi solusi & pencatatan CRM |
+| **Inbound Call** | 14 | 100 Poin | Salam pembuka/penutup, verifikasi data, intonasi & kejelasan suara, magic words, akurasi solusi & konfirmasi transaksi |
+| **Email Inbound** | 15 | 100 Poin | Sapaan & struktur penulisan email, verifikasi data, ketepatan identifikasi tiket, solusi tuntas & informasi kanal layanan |
+| **Social Media (DM / Socmed)** | 8 | 100 Poin | Sapa nama akun, kreativitas kalimat, menyimak kritis, empati, kelengkapan solusi & kemampuan menulis |
+| **Outbound Call (OBC)** | 12 | 100 Poin | Salam, verifikasi pelanggan, kemampuan negosiasi/konfirmasi, etika komunikasi & kelengkapan informasi |
+| **Email Outbound** | 15 | 100 Poin | Kepatuhan upaya telepon 3x sebelum email, tata penulisan email, validasi data, konfirmasi laporan & kesesuaian CRM |
+| **Back Office (BO Escalation)** | 3 | 100 Poin | Kesesuaian analisa (40), kesesuaian pencatatan & eskalasi (40), serta penggunaan kalimat efektif (20) |
 
 ---
 
-## 🛠️ Arsitektur Teknologi & Dependensi
+## 🛠️ Stack Teknologi & Struktur Direktori
 
-### Frontend Architecture
-- **Framework**: [React 18.2](https://react.dev/) + [Vite 5.4](https://vitejs.dev/)
-- **Routing**: [React Router DOM v6](https://reactrouter.com/) dengan RBAC Route Guards
-- **UI Styling**: [Tailwind CSS 3.4](https://tailwindcss.com/) dengan Custom Corporate Design System
-- **Komponen Ikon**: [Lucide React](https://lucide.dev/)
-- **Visualisasi Data**: [Recharts 2.x](https://recharts.org/)
-- **Ekspor Dokumen**: [SheetJS (xlsx)](https://sheetjs.com/) & [jsPDF](https://github.com/parallax/jsPDF) + [html2canvas](https://html2canvas.hertzen.com/)
-- **Manajemen Dialog**: Custom in-DOM Confirm/Alert/Toast context modal
-
-### Backend RESTful API Architecture
-- **Framework**: [Laravel 11.x](https://laravel.com/) (PHP 8.2+)
-- **ORM**: Eloquent ORM dengan relasi penuh dan chunk processing
-- **Autentikasi**: Laravel Sanctum (Token-based Session Auth via Cookies)
-- **Komunikasi Real-Time**: Server-Sent Events (SSE) `/api/realtime/stream`
-- **Pencadangan Cloud**: Google API Client (`google/apiclient`) untuk Google Drive V3 Integration
-- **Ekspor Server**: `maatwebsite/excel` (Sheet multi-tab export)
-
----
-
-## 📂 Struktur Direktori Repositori
+- **Backend**: Laravel 11 (PHP 8.2/8.3), Eloquent ORM, Laravel Sanctum, Google API Client (`google/apiclient`), `maatwebsite/excel`, `spatie/laravel-backup`, MySQL 8, Queue Worker & Laravel Scheduler.
+- **Frontend**: React 18, Vite 5, React Router DOM v6, Tailwind CSS 3, Lucide React, Recharts, SheetJS (`xlsx`), jsPDF + `html2canvas`.
 
 ```text
 digiQa/
-├── backend/                             # RESTful API Backend (Laravel 11)
+├── backend/
 │   ├── app/
-│   │   ├── Http/Controllers/Api/        # Dashboard, SamplingDistribution, Auth, Backup, dll.
-│   │   ├── Models/                      # CaAssessment, SamplingAssignment, Employee, dll.
+│   │   ├── Exports/                  # Multi-sheet workbook & per-entity export
+│   │   ├── Http/Controllers/Api/     # 13 REST controllers (Auth, Dashboard, Sampling, Import, Backup, dll.)
+│   │   ├── Jobs/                     # ProcessSystemBackup (Google Drive archive)
+│   │   ├── Models/                   # 42 Eloquent models
 │   │   └── Services/
-│   │       ├── Sampling/                # Engine V2: AutoDistribution, Roster, NakerVerification
-│   │       └── QsfImportService.php     # Engine Impor QSF 7 Kanal
+│   │       ├── Sampling/             # Engine Distribusi, Target 2W, Attendance, NAKER Verification, Workflow
+│   │       ├── GoogleDriveConfigService.php
+│   │       ├── NakerImportService.php
+│   │       ├── NotificationService.php
+│   │       └── QsfImportService.php
 │   ├── database/
-│   │   ├── migrations/                  # 30+ File Migrasi Skema Database Mutu
-│   │   └── seeders/                     # Seeder Akun Utama & Master Data Awal
-│   └── routes/api.php                   # Katalog Rute API RESTful (190+ Endpoints)
-│
-├── frontend/                            # Client SPA Application (React 18 + Vite)
-│   ├── src/
-│   │   ├── components/
-│   │   │   ├── common/                  # CustomSelect, ErrorBoundary, SupervisorReminder
-│   │   │   └── layout/                  # Navbar, Sidebar (RBAC Filtered), MobileNav
-│   │   ├── context/                     # AuthContext, DialogContext, SyncContext
-│   │   ├── pages/                       # 13 Halaman Modul Lengkap
-│   │   │   ├── AutoDistribution.jsx     # Modul 9: Mesin Auto-Distribusi
-│   │   │   ├── QASamplingWorksheet.jsx  # Modul 6: Lembar Sampling QA
-│   │   │   ├── SupervisorInput.jsx      # Modul 10: Satu Pintu Data Master
-│   │   │   └── ...                      # GlobalDashboard, Anev, AgentRecap, dll.
-│   │   └── services/api.js              # Jembatan Axios REST Client
-│
-├── FRD.md                               # Functional Requirements Document Resmi (832 Baris)
-├── FLOWAPPS_MANUAL_BOOK_PANDUAN_OPERASIONAL.md # Buku Panduan Operasional Lengkap
-├── docker-compose.yml                   # Orkestrasi Kontainer Docker (App, Webserver, DB)
-├── run_digiqa.bat                       # Script 1-Klik Otomatis (Windows)
-├── start_backend.bat                    # Script Menjalankan Laravel Server (Port 8000)
-├── start_frontend.bat                   # Script Menjalankan Vite Server (Port 5173)
-└── stop_digiqa.bat                      # Script Menghentikan Seluruh Servis
+│   │   ├── migrations/               # 44 skema migrasi database
+│   │   └── seeders/                  # DatabaseSeeder (root supervisor), QappsMasterSeeder, MonthlyTrendSeeder
+│   └── routes/
+│       ├── api.php                   # Katalog REST API & SSE stream
+│       └── console.php               # Custom Artisan commands & production cron schedule
+├── frontend/
+│   └── src/
+│       ├── components/               # Layout, Sidebar, MobileNav, Navbar, ProfileModal, Common
+│       ├── context/                  # AuthContext, DialogContext, SyncContext
+│       ├── pages/                    # 18 komponen halaman modul
+│       ├── services/api.js           # Dynamic base URL resolution & Axios client
+│       └── utils/                    # cookie, formatters, qsfTemplateGenerator, ticketValidation
+├── doc/                              # Dokumentasi terpusat (README sinkron & DOCX teknis lengkap)
+├── docker-compose.yml                # Kontainerisasi: frontend (Nginx), backend, queue, scheduler, db, redis
+└── run_digiqa.bat / stop_digiqa.bat  # Launcher lokal Windows 1-klik
 ```
 
 ---
 
-## ⚡ Panduan Cepat Instalasi & Menjalankan
+## ⚡ Panduan Instalasi & Menjalankan
 
-### Persyaratan Minimal:
-- **PHP** >= 8.2 (Ekstensi: `pdo_mysql`, `mbstring`, `fileinfo`, `zip`, `curl`, `gd`)
-- **Composer** (PHP Package Manager)
-- **Node.js** >= 18.x & **NPM**
-- **MySQL / MariaDB** (Port 3306)
+### Prasyarat Minimum
+- **PHP** ≥ 8.2 (`pdo_mysql`, `mbstring`, `fileinfo`, `zip`, `curl`, `gd`) & **Composer**
+- **Node.js** ≥ 18 & **NPM**
+- **MySQL / MariaDB** (Port `3306`)
 
----
-
-### Cara 1: Eksekusi 1-Klik di Windows (Paling Cepat)
-Cukup jalankan file batch pada root direktori:
+### 1. Mode Lokal Windows (1-Klik)
 ```cmd
 run_digiqa.bat
 ```
-Script otomatis memvalidasi MySQL, menjalankan backend di `http://127.0.0.1:8000`, dan membuka browser frontend di `http://127.0.0.1:5173`.
+Menjalankan backend Laravel di `http://127.0.0.1:8000` dan frontend Vite di `http://127.0.0.1:5173`. Gunakan `stop_digiqa.bat` untuk menghentikan seluruh layanan.
 
-Untuk mematikan seluruh servis:
-```cmd
-stop_digiqa.bat
-```
-
----
-
-### Cara 2: Instalasi Manual Langkah Demi Langkah
-
-#### 1. Konfigurasi Backend (Laravel 11)
+### 2. Instalasi Manual
 ```bash
+# Backend
 cd backend
 composer install
 cp .env.example .env
 php artisan key:generate
-```
-
-Sesuaikan koneksi database di file `backend/.env`:
-```env
-DB_CONNECTION=mysql
-DB_HOST=127.0.0.1
-DB_PORT=3306
-DB_DATABASE=qa_db
-DB_USERNAME=root
-DB_PASSWORD=
-```
-
-Jalankan migrasi database dan jalankan server:
-```bash
+# Sesuaikan DB_DATABASE=qa_db, DB_USERNAME, DB_PASSWORD pada backend/.env
 php artisan migrate --seed
 php artisan serve --port=8000
-```
 
-#### 2. Konfigurasi Frontend (React + Vite)
-Buka terminal baru:
-```bash
+# Frontend (terminal terpisah)
 cd frontend
 npm install
 npm run dev
 ```
-Buka browser: **`http://127.0.0.1:5173`**.
 
----
-
-## 🐳 Panduan Menjalankan dengan Docker
-
-Sistem telah dilengkapi konfigurasi Docker lengkap:
-
+### 3. Deployment Docker (`docker-compose.yml`)
 ```bash
-# 1. Jalankan seluruh container (Backend, Frontend, MySQL)
 docker-compose up -d --build
-
-# 2. Jalankan migrasi di dalam container
 docker-compose exec backend php artisan migrate --seed
-
-# 3. Akses aplikasi:
-# - Frontend: http://localhost:5173 (atau port 80/8080 sesuai compose)
-# - Backend API: http://localhost:8000/api/health
 ```
+Layanan yang dijalankan otomatis: `frontend` *(port `${APP_PORT:-8080}`)*, `backend` *(PHP-FPM)*, `queue` *(`queue:work`)*, `scheduler` *(`schedule:work`)*, `db` *(MySQL)*, dan `redis`.
+
+### 4. Akun Awal Sistem (`DatabaseSeeder`)
+- **Username**: `supervisor` | **Email**: `supervisor@digiqa.id` | **Password**: `password` | **Role**: `supervisor`
+- Akun QA, Team Leader, Trainer, dan CSO berikutnya dibuat otomatis via **User Setting → Injeksi dari Master NAKER** (`/kelola-akun`) atau tambah manual.
+
+### 5. Perintah Artisan & Jadwal Otomatis (`routes/console.php`)
+- `sampling:check-daily-import` *(06:30 WIB)* — Pengingat Supervisor bila tarikan CRM hari berjalan belum diunggah.
+- `sampling:distribute-daily` *(06:45 WIB)* — Pre-distribusi otomatis untuk QA berstatus `ON_DUTY`.
+- `backup:system {period}` *(01:00 / Senin 02:00 / Tgl 1 03:00 WIB)* & `backup:clean` *(04:00 WIB)* — Pencadangan terkompresi ke Google Drive.
+- `qapps:sync-fcr`, `sampling:generate-target {period}`, `sampling:distribute {period}`, `sampling:repair-digilive-icrm` — Utilitas sinkronisasi manual CLI.
 
 ---
 
-## 🔐 Akun Default & Hak Akses (RBAC)
+## 📚 Daftar Dokumen di Repositori
 
-| Peran (Role) | Username Default | Password | Akses Menu Utama |
-|:---|:---|:---|:---|
-| **Supervisor QA** | `supervisor` | `password` | Akses Penuh: Auto-Distribution, Data Master, Kelola Akun, Backup Drive, Reset Data. |
-| **QA Evaluator** | `qa` / `[nama.qa]` | `password` | Dashboard 1–4, Policy Hub (5), dan **Lembar Sampling QA (6)**. |
-| **Team Leader (TL)**| `team_leader` | `password` | Dashboard 1–4, Policy Hub (5), dan **Rekap Tim Binaan (8)** *(Blind Audit)*. |
-| **Trainer QA** | `trainer` | `password` | Dashboard 1–4, Policy Hub (5), dan **Rekap Kelas Bimbingan (8)** *(Blind Audit)*. |
-| **Superadmin** | `admin` | `password` | Hak Akses Tertinggi Sistem dan Audit Teknis. |
-
----
-
-## 📚 Dokumen Resmi Terkait
-
-- 📄 **[Functional Requirements Document (FRD)](file:///c:/xampp/htdocs/digiQa/FRD.md)**: Dokumen spesifikasi kebutuhan fungsional 832 baris lengkap dengan ERD, kamus data, dan katalog API.
-- 📘 **[Buku Panduan Operasional (Manual Book)](file:///c:/xampp/htdocs/digiQa/FLOWAPPS_MANUAL_BOOK_PANDUAN_OPERASIONAL.md)**: Panduan detail proses bisnis harian dan bulanan bagi SPV, QA, dan TL.
-- ☁️ **[Panduan Koneksi Google Drive Backup](file:///c:/xampp/htdocs/digiQa/PANDUAN_KONEKSI_GOOGLE_DRIVE_BACKUP.md)**: Panduan konfigurasi OAuth2 dan Service Account Google Drive.
-- 🐳 **[Docker Deployment Guide](file:///c:/xampp/htdocs/digiQa/DOCKER_DEPLOYMENT_GUIDE.md)**: Panduan kontainerisasi lingkungan staging dan production.
-
----
-
-<div align="center">
-
-*Diterbitkan secara resmi oleh Tim Tata Kelola Mutu & IT Contact Center DigiQA Enterprise.*  
-*Hak Cipta © 2026 DigiQA System. Seluruh hak cipta dilindungi undang-undang.*
-
-</div>
+| Dokumen | Lokasi | Keterangan |
+|:---|:---|:---|
+| **Dokumentasi Teknis Lengkap (.docx)** | [DigiQA_Dokumentasi_Teknis_Lengkap.docx](file:///c:/xampp/htdocs/digiQa/doc/DigiQA_Dokumentasi_Teknis_Lengkap.docx) | Panduan teknis menyeluruh dari arsitektur, alur bisnis, data separation, hingga flow RBAC & Blind Audit |
+| **User Journey Lengkap (.docx)** | [DigiQA_User_Journey_Lengkap.docx](file:///c:/xampp/htdocs/digiQa/doc/DigiQA_User_Journey_Lengkap.docx) | Peta perjalanan pengguna per peran RBAC, touchpoint antarmuka, & penanganan edge cases |
+| **README Terpusat (`doc/`)** | [doc/README.md](file:///c:/xampp/htdocs/digiQa/doc/README.md) | Versi Markdown ringkas di dalam folder dokumentasi |
+| **FRD & Kamus Data** | [FRD.md](file:///c:/xampp/htdocs/digiQa/FRD.md) | Spesifikasi kebutuhan fungsional & rancangan ERD awal |
+| **Manual Book Operasional** | [FLOWAPPS_MANUAL_BOOK_PANDUAN_OPERASIONAL.md](file:///c:/xampp/htdocs/digiQa/FLOWAPPS_MANUAL_BOOK_PANDUAN_OPERASIONAL.md) | Panduan prosedural operasional harian & bulanan |
+| **Panduan Google Drive & Docker** | [PANDUAN_KONEKSI_GOOGLE_DRIVE_BACKUP.md](file:///c:/xampp/htdocs/digiQa/PANDUAN_KONEKSI_GOOGLE_DRIVE_BACKUP.md) • [DOCKER_DEPLOYMENT_GUIDE.md](file:///c:/xampp/htdocs/digiQa/DOCKER_DEPLOYMENT_GUIDE.md) | Setup OAuth2/Service Account Google Drive & deployment container |
