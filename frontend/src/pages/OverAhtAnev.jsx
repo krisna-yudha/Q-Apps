@@ -21,7 +21,6 @@ import {
   ChevronsRight,
   X,
   Unlink,
-  Play,
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
@@ -34,17 +33,9 @@ import {
   Activity,
   Eye,
   EyeOff,
-  Sparkles
+  Sparkles,
+  ExternalLink
 } from 'lucide-react';
-import {
-  ResponsiveContainer,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip
-} from 'recharts';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useDialog } from '../context/DialogContext';
@@ -83,6 +74,68 @@ const parseDurationSecondsJS = (raw) => {
   return null;
 };
 
+const cleanAnevCellText = (raw) => {
+  const txt = String(raw ?? '').trim();
+  if (!txt || txt === '-') return '';
+  return txt
+    .replace(/^(KETIDAKSESUAIAN\s+(?:CA|FCR)|SARAN\s+PERBAIKAN\s+DARI\s+QA|KESIMPULAN\s+DARI\s+TEMUAN\s+WEEK\s*1\s*-\s*4\s*(?:CA|FCR)?|CA|FCR)\s*:\s*/i, '')
+    .trim();
+};
+
+const formatDisplayHeader = (header) => {
+  const raw = String(header || '').trim();
+  const up = raw.toUpperCase();
+  if (up.startsWith('REALISASI PERBANTUAN INB')) return 'REALISASI INB';
+  if (up === 'SISA KUOTA PERBANTUAN') return 'SISA KUOTA';
+  if (up === 'TEMUAN OVER AHT') return 'OVER AHT';
+  return raw;
+};
+
+const getCleanAnevCardData = (sec) => {
+  const items = sec?.items || [];
+  const caItem = items.find((it) => /CA/i.test(it.aspek || '')) || null;
+  const fcrItem = items.find((it) => /FCR/i.test(it.aspek || '')) || null;
+  const adviceItem = items.find((it) => /SARAN/i.test(it.aspek || '')) || null;
+
+  const extractWeeks = (item) =>
+    [1, 2, 3, 4].map((wk) => {
+      const score = cleanAnevCellText(item?.[`avg_w${wk}`]);
+      const detail = cleanAnevCellText(item?.[`w${wk}`]);
+      return { week: `W${wk}`, score, detail };
+    });
+
+  const caWeeks = extractWeeks(caItem);
+  const fcrWeeks = extractWeeks(fcrItem);
+  const adviceWeeks = extractWeeks(adviceItem);
+
+  const caLapbul = cleanAnevCellText(caItem?.lapbul);
+  const fcrLapbul = cleanAnevCellText(fcrItem?.lapbul);
+
+  const filledWeeksCount = [0, 1, 2, 3].filter(
+    (idx) =>
+      caWeeks[idx].score !== '' ||
+      caWeeks[idx].detail !== '' ||
+      fcrWeeks[idx].score !== '' ||
+      fcrWeeks[idx].detail !== '' ||
+      adviceWeeks[idx].detail !== ''
+  ).length;
+
+  const latestFinding =
+    [...caWeeks, ...fcrWeeks].reverse().find((w) => w.detail !== '')?.detail || '';
+  const latestAdvice = [...adviceWeeks].reverse().find((w) => w.detail !== '')?.detail || '';
+
+  return {
+    caWeeks,
+    fcrWeeks,
+    caLapbul,
+    fcrLapbul,
+    latestFinding,
+    latestAdvice,
+    filledWeeksCount,
+    hasAnyValue: filledWeeksCount > 0 || caLapbul !== '' || fcrLapbul !== '',
+  };
+};
+
 export const OverAhtAnev = () => {
   const { user } = useAuth();
   const { showToast, showConfirm } = useDialog();
@@ -95,7 +148,7 @@ export const OverAhtAnev = () => {
   const [selectedSlug, setSelectedSlug] = useState('');
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
-  const [viewMode, setViewMode] = useState('combined'); // 'combined' | 'analytics' | 'table'
+  const [showAllCols, setShowAllCols] = useState(false);
 
   // Filter & Table states
   const [search, setSearch] = useState('');
@@ -107,18 +160,11 @@ export const OverAhtAnev = () => {
   const [sortDir, setSortDir] = useState('asc');
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(25);
-  const tabsScrollRef = useRef(null);
   const selectedSlugRef = useRef('');
 
   useEffect(() => {
     selectedSlugRef.current = selectedSlug;
   }, [selectedSlug]);
-
-  const scrollSheetTabs = (direction) => {
-    if (!tabsScrollRef.current) return;
-    const offset = direction === 'left' ? -240 : 240;
-    tabsScrollRef.current.scrollBy({ left: offset, behavior: 'smooth' });
-  };
 
   // Supervisor-Only 1-Link Workbook Modal State
   const [showSettingsModal, setShowSettingsModal] = useState(false);
@@ -214,6 +260,7 @@ export const OverAhtAnev = () => {
     setStatusFilter('all');
     setOnlyOverAht(false);
     setSortCol('');
+    setShowAllCols(false);
     setPage(1);
     fetchData(slug);
   };
@@ -267,6 +314,7 @@ export const OverAhtAnev = () => {
           is_qa_restricted: sh.is_qa_restricted,
           header_row: Number(sh.header_row) || 0,
           sheet_category: sh.sheet_category,
+          shortcut_url: sh.shortcut_url || '',
         };
       });
 
@@ -313,6 +361,7 @@ export const OverAhtAnev = () => {
           is_qa_restricted: Boolean(sh.is_qa_restricted),
           header_row: Number(sh.header_row) || 0,
           sheet_category: sh.sheet_category,
+          shortcut_url: (sh.shortcut_url || '').trim(),
         };
       });
 
@@ -514,7 +563,17 @@ export const OverAhtAnev = () => {
   };
 
   const renderFormattedCell = (headerName, rawValue) => {
-    const val = rawValue === undefined || rawValue === null || rawValue === '' ? '-' : String(rawValue);
+    let val = rawValue === undefined || rawValue === null || rawValue === '' ? '-' : String(rawValue);
+    if (activeSheet?.sheet_category === 'ANEV_LAYANAN' && val !== '-' && headerName !== 'LAYANAN' && headerName !== 'ASPEK / INDIKATOR') {
+      const cleaned = cleanAnevCellText(val);
+      if (cleaned === '') {
+        return <span className="text-slate-300 select-none">—</span>;
+      }
+      val = cleaned;
+    }
+    if (val === '-') {
+      return <span className="text-slate-300 select-none">—</span>;
+    }
     if (val.toUpperCase() === 'QA EVALUATOR (TERPROTEKSI)') {
       return (
         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold">
@@ -524,10 +583,15 @@ export const OverAhtAnev = () => {
       );
     }
 
+    const hUp = String(headerName || '').trim().toUpperCase();
+    if (['NO', 'NO.', 'NOMOR', '#'].includes(hUp)) {
+      return <span className="font-mono text-slate-400 text-[11px]">{val}</span>;
+    }
+
     const cRole = colMeta[headerName]?.role || 'text';
     const upper = val.toUpperCase();
 
-    if (cRole === 'over_count' && val !== '-') {
+    if (cRole === 'over_count') {
       const cnt = Number(val.replace(',', '.'));
       if (!Number.isNaN(cnt)) {
         return cnt > 0 ? (
@@ -541,6 +605,19 @@ export const OverAhtAnev = () => {
           </span>
         );
       }
+    }
+
+    if (cRole === 'service') {
+      const compactSvc = val.replace(/^CSO\s+DIGILIVE\s+CHAT\s*-\s*/i, 'DIGILIVE • ').replace(/^CSO\s+/i, '');
+      return (
+        <span className="inline-flex px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200/70 text-slate-700 text-[10.5px] font-semibold max-w-[195px] truncate" title={val}>
+          {compactSvc}
+        </span>
+      );
+    }
+
+    if (cRole === 'tl' || hUp.includes('TRAINER')) {
+      return <span className="text-slate-600 font-medium text-[11.5px]">{val}</span>;
     }
 
     if (cRole === 'aht' && val !== '-') {
@@ -596,12 +673,28 @@ export const OverAhtAnev = () => {
     return val;
   };
 
-  const hasAnalyticsPanels =
-    (processed.anev_sections || []).length > 0 ||
-    (processed.by_service || []).length > 0 ||
-    (processed.top_agents || []).length > 0 ||
-    (processed.top_issues || []).length > 0 ||
-    (processed.by_tl || []).length > 0;
+  const visibleHeaders = useMemo(() => {
+    if (showAllCols || headers.length <= 14) {
+      return headers;
+    }
+    return headers.filter((h) => {
+      // In ringkas mode, hide empty daily calendar day columns (`Tgl 1..31`) unless they contain data
+      if (/^Tgl \d{1,2}$/i.test(String(h).trim())) {
+        return rawRows.some((r) => String(r[h] ?? '').trim() !== '');
+      }
+      // Hide redundant demographic noise columns in ringkas preview
+      if (['JK', 'SITE', 'TIER AGEN'].includes(String(h).trim().toUpperCase())) {
+        return false;
+      }
+      return true;
+    });
+  }, [headers, rawRows, showAllCols]);
+
+  const hiddenColsCount = Math.max(0, headers.length - visibleHeaders.length);
+  const hasExplicitNoCol = ['NO', 'NO.', 'NOMOR', '#'].includes(String(visibleHeaders[0] || '').trim().toUpperCase());
+  const isActuallyTruncated =
+    Number(processed.meta?.stored_rows || rawRows.length) < Number(processed.meta?.analyzed_rows || rawRows.length) ||
+    Number(processed.meta?.analyzed_rows || 0) >= 6000;
 
   return (
     <div className="space-y-4 pb-20 lg:pb-6 animate-fade-in">
@@ -701,82 +794,82 @@ export const OverAhtAnev = () => {
           </div>
         </div>
 
-        {/* Detected Multi-Sheet Switcher Bar */}
+        {/* Focused Multi-Sheet Dashboard Cards & Shortcut Links (Default: Sheet 1 & Sheet 2) */}
         {payload?.is_configured && sheets.length > 0 && (
-          <div className="mt-4 pt-3 border-t border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-2.5">
-            <div className="flex items-center gap-1 min-w-0 flex-1">
-              <button
-                type="button"
-                onClick={() => scrollSheetTabs('left')}
-                title="Geser tab ke kiri"
-                className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-500 hover:text-slate-800 shrink-0 cursor-pointer transition"
-              >
-                <ChevronLeft className="w-3.5 h-3.5" />
-              </button>
+          <div className="mt-4 pt-3.5 border-t border-slate-100 space-y-2.5">
+            <div className={`grid grid-cols-1 ${sheets.length >= 2 ? 'md:grid-cols-2' : ''} ${sheets.length > 4 ? 'xl:grid-cols-3' : ''} gap-3`}>
+              {sheets.map((sh, idx) => {
+                const catMeta = CATEGORY_META[sh.sheet_category] || CATEGORY_META.GENERAL;
+                const Icon = catMeta.icon;
+                const isActive = activeSheet?.sheet_slug === sh.sheet_slug;
+                const skpi = sh.kpis || {};
+                const summaryText =
+                  sh.sheet_category === 'OVER_AHT'
+                    ? `${skpi.unique_agents || sh.row_count || 0} CSO • ${skpi.over_aht_count || 0} Over AHT`
+                    : sh.sheet_category === 'ANEV_LAYANAN'
+                    ? `${skpi.unique_services || 0} Layanan Terpantau • ${sh.row_count || 0} Indikator`
+                    : `${(sh.row_count || 0).toLocaleString('id-ID')} Baris Data`;
 
-              <div
-                ref={tabsScrollRef}
-                className="flex items-center gap-1.5 overflow-x-auto no-scrollbar flex-1 min-w-0 py-0.5 scroll-smooth"
-              >
-                {sheets.map((sh) => {
-                  const catMeta = CATEGORY_META[sh.sheet_category] || CATEGORY_META.GENERAL;
-                  const Icon = catMeta.icon;
-                  const isActive = activeSheet?.sheet_slug === sh.sheet_slug;
-                  return (
-                    <button
-                      key={sh.sheet_slug}
-                      type="button"
-                      onClick={() => handleSelectSheet(sh.sheet_slug)}
-                      className={`shrink-0 px-2.5 py-1.5 rounded-xl text-[11.5px] font-bold flex items-center gap-1.5 transition cursor-pointer border ${
-                        isActive
-                          ? 'bg-[#0F2744] text-white border-[#0F2744] shadow-xs'
-                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                      }`}
-                    >
-                      <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-blue-200' : 'text-slate-500'}`} />
-                      <span className="whitespace-nowrap">{sh.sheet_name}</span>
-                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${isActive ? 'bg-white/20 text-white' : 'bg-slate-200/80 text-slate-700'}`}>
-                        {sh.row_count}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+                return (
+                  <div
+                    key={sh.sheet_slug}
+                    onClick={() => handleSelectSheet(sh.sheet_slug)}
+                    className={`p-3 rounded-2xl border transition cursor-pointer flex items-center justify-between gap-3 ${
+                      isActive
+                        ? 'bg-[#0F2744]/[0.03] border-[#0F2744] ring-1 ring-[#0F2744]/20 shadow-2xs'
+                        : 'bg-slate-50/70 border-slate-200 hover:bg-slate-100/70'
+                    }`}
+                  >
+                    <div className="min-w-0 flex items-center gap-2.5">
+                      <div
+                        className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
+                          isActive
+                            ? 'bg-[#0F2744] text-white border-[#0F2744]'
+                            : 'bg-white text-slate-600 border-slate-200'
+                        }`}
+                      >
+                        <Icon className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="px-1.5 py-0.5 rounded bg-slate-200/80 text-slate-700 text-[10px] font-black uppercase">
+                            Sheet {(sh.sheet_index ?? idx) + 1}
+                          </span>
+                          <span className={`px-1.5 py-0.5 rounded border text-[9.5px] font-bold ${catMeta.badge}`}>
+                            {catMeta.label}
+                          </span>
+                          {isActive && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#0F2744] text-white text-[9.5px] font-bold">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                              Aktif
+                            </span>
+                          )}
+                        </div>
+                        <h2 className="text-xs font-extrabold text-slate-900 truncate mt-0.5" title={sh.sheet_name}>
+                          {sh.sheet_name}
+                        </h2>
+                        <span className="text-[11px] text-slate-500 block truncate">{summaryText}</span>
+                      </div>
+                    </div>
 
-              <button
-                type="button"
-                onClick={() => scrollSheetTabs('right')}
-                title="Geser tab ke kanan"
-                className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-500 hover:text-slate-800 shrink-0 cursor-pointer transition"
-              >
-                <ChevronRight className="w-3.5 h-3.5" />
-              </button>
+                    <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                      {sh.shortcut_url && (
+                        <a
+                          href={sh.shortcut_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-blue-50 hover:border-blue-200 text-[#0F2744] font-bold text-[11px] inline-flex items-center gap-1 whitespace-nowrap transition shadow-2xs"
+                          title={`Buka langsung ${sh.sheet_name} di Google Spreadsheet`}
+                        >
+                          <ExternalLink className="w-3.5 h-3.5 shrink-0 text-blue-600" />
+                          <span>Shortcut Sheet</span>
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
-
-            {hasAnalyticsPanels && (
-              <div className="md:pl-3 md:border-l md:border-slate-200 shrink-0 self-start md:self-auto">
-                <div className="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200/60">
-                  {[
-                    { id: 'combined', label: 'Semua (Olahan)' },
-                    { id: 'analytics', label: 'Analitik' },
-                    { id: 'table', label: 'Tabel Bersih' },
-                  ].map((vm) => (
-                    <button
-                      key={vm.id}
-                      type="button"
-                      onClick={() => setViewMode(vm.id)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
-                        viewMode === vm.id
-                          ? 'bg-white text-[#0F2744] shadow-2xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      {vm.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
           </div>
         )}
       </div>
@@ -832,245 +925,162 @@ export const OverAhtAnev = () => {
         </div>
       ) : (
         <>
-          {/* 4 Smart Processed KPI Cards */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <div className="corp-card p-3.5 bg-white border border-slate-200 rounded-xl shadow-2xs">
-              <span className="text-[10px] font-bold text-slate-400 uppercase block">Total Data Sheet</span>
-              <span className="text-xl font-black text-slate-900 font-mono">{(kpis.total_rows || 0).toLocaleString('id-ID')}</span>
-              <span className="text-[11px] text-slate-500 block mt-0.5 truncate">
-                Sheet: {activeSheet.sheet_name} ({kpis.total_columns || headers.length} Kolom)
-              </span>
-            </div>
-
-            <div className="corp-card p-3.5 bg-white border border-slate-200 rounded-xl shadow-2xs">
-              <span className="text-[10px] font-bold text-slate-400 uppercase block">
-                {kpis.avg_aht_formatted ? 'Rata-Rata & Max AHT' : (kpis.avg_achievement_pct !== null && kpis.avg_achievement_pct !== undefined ? 'Rata-Rata Pencapaian' : 'Entitas Terdata')}
-              </span>
-              <span className="text-xl font-black text-blue-700 font-mono">
-                {kpis.avg_aht_formatted || (kpis.avg_achievement_pct !== null && kpis.avg_achievement_pct !== undefined ? `${kpis.avg_achievement_pct}%` : (kpis.unique_agents || kpis.unique_services || 0))}
-              </span>
-              <span className="text-[11px] text-slate-500 block mt-0.5 truncate">
-                {kpis.max_aht_formatted
-                  ? `Tertinggi: ${kpis.max_aht_formatted}`
-                  : (kpis.total_target > 0 ? `Target: ${kpis.total_target} • Aktual: ${kpis.total_actual}` : 'Tersinkron otomatis')}
-              </span>
-            </div>
-
-            <div className="corp-card p-3.5 bg-white border border-slate-200 rounded-xl shadow-2xs">
-              <span className="text-[10px] font-bold text-slate-400 uppercase block">Temuan Over AHT (&gt;{ahtThresholdMin}m)</span>
-              <span className="text-xl font-black text-rose-700 font-mono">{(kpis.over_aht_count || 0).toLocaleString('id-ID')}</span>
-              <span className="text-[11px] text-emerald-700 block mt-0.5">
-                Normal / Sesuai: {(kpis.within_aht_count || 0).toLocaleString('id-ID')}
-                {kpis.over_aht_pct !== null && kpis.over_aht_pct !== undefined ? ` (${kpis.over_aht_pct}% Over)` : ''}
-              </span>
-            </div>
-
-            <div className="corp-card p-3.5 bg-white border border-slate-200 rounded-xl shadow-2xs">
-              <span className="text-[10px] font-bold text-slate-400 uppercase block">Cakupan CSO &amp; Layanan</span>
-              <span className="text-xl font-black text-slate-900 font-mono">
-                {kpis.unique_agents > 0 ? `${kpis.unique_agents} CSO` : `${kpis.unique_services || 0} Layanan`}
-              </span>
-              <span className="text-[11px] text-slate-500 block mt-0.5 truncate">
-                {kpis.unique_services || 0} Layanan • {kpis.unique_issues || 0} Kategori/Kendala
-              </span>
-            </div>
-          </div>
-
-          {/* Processed Executive Analytics Panels */}
-          {(viewMode === 'combined' || viewMode === 'analytics') && hasAnalyticsPanels && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-              {/* Service Breakdown Chart */}
-              {(processed.by_service || []).length > 0 && (
-                <div className={`corp-card p-4 bg-white border border-slate-200 rounded-2xl shadow-xs ${(processed.top_agents || []).length > 0 ? 'lg:col-span-7' : 'lg:col-span-12'}`}>
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
-                    <div>
-                      <h2 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                        <BarChart3 className="w-4 h-4 text-blue-600" />
-                        <span>Analisa Per {colDetected.service || 'Layanan'} (Klik untuk Filter)</span>
-                      </h2>
-                      <p className="text-[11px] text-slate-500">
-                        Volume kasus, temuan Over AHT, serta rata-rata AHT per saluran layanan.
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-1.5 flex-wrap mb-3">
-                    {processed.by_service.slice(0, 8).map((sb) => (
-                      <button
-                        key={sb.name}
-                        type="button"
-                        onClick={() => {
-                          setServiceFilter((prev) => (prev === sb.name ? 'all' : sb.name));
-                          setPage(1);
-                        }}
-                        className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold border transition cursor-pointer ${
-                          serviceFilter === sb.name
-                            ? 'bg-blue-600 text-white border-blue-600'
-                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                        }`}
-                      >
-                        {sb.name}: {sb.count}
-                        {sb.avg_aht_formatted ? ` (${sb.avg_aht_formatted})` : ''}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="h-52 w-full">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={processed.by_service} margin={{ top: 5, right: 10, left: -15, bottom: 5 }}>
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
-                        <XAxis dataKey="name" tick={{ fontSize: 10, fill: '#475569' }} />
-                        <YAxis tick={{ fontSize: 10, fill: '#475569' }} />
-                        <Tooltip
-                          contentStyle={{ fontSize: '11px', borderRadius: '10px', borderColor: '#CBD5E1' }}
-                          formatter={(val, name) => [val, name === 'over_count' ? 'Over AHT' : 'Total Kasus']}
-                        />
-                        <Bar dataKey="count" name="Total Kasus" fill="#1D4ED8" radius={[5, 5, 0, 0]} maxBarSize={36} />
-                        <Bar dataKey="over_count" name="Over AHT" fill="#E11D48" radius={[5, 5, 0, 0]} maxBarSize={36} />
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
-                </div>
-              )}
-
-              {/* Top Agents Leaderboard OR Top Issues */}
-              {((processed.top_agents || []).length > 0 || (processed.top_issues || []).length > 0) && (
-                <div className={`corp-card p-4 bg-white border border-slate-200 rounded-2xl shadow-xs ${(processed.by_service || []).length > 0 ? 'lg:col-span-5' : 'lg:col-span-12'} space-y-4`}>
-                  {(processed.top_agents || []).length > 0 && (
-                    <div>
-                      <h2 className="text-xs font-bold text-slate-900 flex items-center gap-1.5 mb-2">
-                        <Users className="w-4 h-4 text-rose-600" />
-                        <span>Top CSO / Agen Perlu Monitoring (Klik untuk Filter)</span>
-                      </h2>
-                      <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
-                        {processed.top_agents.slice(0, 8).map((ag, idx) => (
-                          <button
-                            key={ag.name}
-                            type="button"
-                            onClick={() => {
-                              setSearch((prev) => (prev === ag.name ? '' : ag.name));
-                              setPage(1);
-                            }}
-                            className={`w-full text-left px-2.5 py-2 rounded-xl border transition cursor-pointer flex items-center justify-between gap-2 text-xs ${
-                              search === ag.name
-                                ? 'bg-rose-50 border-rose-400'
-                                : 'bg-slate-50/80 border-slate-200/80 hover:bg-slate-100'
-                            }`}
-                          >
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <span className="w-5 h-5 rounded-md bg-[#0F2744] text-white text-[10px] font-bold flex items-center justify-center shrink-0">
-                                  {idx + 1}
-                                </span>
-                                <span className="font-bold text-slate-900 truncate">{ag.name}</span>
-                              </div>
-                              <span className="text-[10.5px] text-slate-500 block ml-6 truncate">
-                                {ag.service}{ag.tl_name && ag.tl_name !== '-' ? ` • TL: ${ag.tl_name}` : ''}
-                              </span>
-                            </div>
-                            <div className="text-right shrink-0">
-                              <span className="px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 font-mono font-bold text-[10.5px] block">
-                                {ag.over_count > 0 ? `${ag.over_count} Over` : `${ag.count}x`}
-                              </span>
-                              {ag.avg_aht_formatted && (
-                                <span className="text-[10px] text-slate-500 font-mono block mt-0.5">
-                                  Avg {ag.avg_aht_formatted}
-                                </span>
-                              )}
-                            </div>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {(processed.top_issues || []).length > 0 && (
-                    <div>
-                      <h3 className="text-xs font-bold text-slate-900 flex items-center gap-1.5 mb-2">
-                        <AlertTriangle className="w-4 h-4 text-amber-600" />
-                        <span>Top Kategori / Kendala ({colDetected.issue})</span>
-                      </h3>
-                      <div className="space-y-1.5">
-                        {processed.top_issues.slice(0, 5).map((iss) => (
-                          <button
-                            key={iss.name}
-                            type="button"
-                            onClick={() => {
-                              setSearch((prev) => (prev === iss.name ? '' : iss.name));
-                              setPage(1);
-                            }}
-                            className="w-full text-left p-2 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200/70 transition cursor-pointer"
-                          >
-                            <div className="flex items-center justify-between text-[11px] font-semibold text-slate-800 mb-1">
-                              <span className="truncate pr-2">{iss.name}</span>
-                              <span className="font-mono text-slate-600 shrink-0">{iss.count} ({iss.pct}%)</span>
-                            </div>
-                            <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
-                              <div className="h-full bg-amber-500 rounded-full" style={{ width: `${Math.min(100, iss.pct)}%` }} />
-                            </div>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
+          {/* Active Sheet Bar (Shown separately for ANEV cards; integrated into table card below otherwise) */}
+          {(processed.anev_sections || []).length > 0 && (
+            <div className="corp-card p-3.5 sm:p-4 bg-white border border-slate-200 rounded-2xl shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-black text-[#0F2744]">{activeSheet.sheet_name}</span>
+                <span className="text-[11px] text-slate-400">•</span>
+                <span className="text-[11px] text-slate-600 font-semibold">
+                  Total: <strong className="text-slate-900 font-mono">{(kpis.unique_services || processed.anev_sections.length)}</strong> Layanan Terpantau
+                </span>
+              </div>
+              {activeSheet.shortcut_url && (
+                <a
+                  href={activeSheet.shortcut_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3 py-1.5 rounded-xl bg-[#0F2744] hover:bg-[#162E4D] text-white font-bold text-[11px] inline-flex items-center gap-1.5 whitespace-nowrap shadow-2xs transition shrink-0"
+                >
+                  <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                  <span>Buka Google Spreadsheet</span>
+                </a>
               )}
             </div>
           )}
 
           {/* Structured Multi-Service Cards when sheet is ANEV LAYANAN */}
-          {(viewMode === 'combined' || viewMode === 'analytics') && (processed.anev_sections || []).length > 0 && (
-            <div className="corp-card p-4 bg-white border border-slate-200 rounded-2xl shadow-xs space-y-3">
-              <div className="flex items-center justify-between flex-wrap gap-2">
-                <div>
-                  <h2 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                    <Layers className="w-4 h-4 text-blue-600" />
-                    <span>Evaluasi Mingguan &amp; Bulanan Per Layanan ({processed.anev_sections.length} Layanan)</span>
-                  </h2>
-                  <p className="text-[11px] text-slate-500">
-                    Struktur terolah dari laporan evaluasi CA, FCR, dan rekomendasi QA per channel layanan (Week 1–4 &amp; Lapbul).
-                  </p>
+          {(processed.anev_sections || []).length > 0 && (
+            <div className="corp-card p-4 sm:p-5 bg-white border border-slate-200 rounded-2xl shadow-xs space-y-4">
+              <div className="flex items-center justify-between flex-wrap gap-2 pb-3 border-b border-slate-100">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-xl bg-blue-50 border border-blue-200/70 text-[#0F2744] flex items-center justify-center shrink-0">
+                    <Layers className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h2 className="text-xs sm:text-sm font-extrabold text-slate-900">
+                      Evaluasi Mingguan &amp; Bulanan Per Layanan ({processed.anev_sections.length} Layanan)
+                    </h2>
+                    <p className="text-[11px] text-slate-500">
+                      Ringkasan skor CA, FCR, dan kesimpulan Lapbul tiap layanan (Week 1–4).
+                    </p>
+                  </div>
                 </div>
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
                 {processed.anev_sections.map((sec) => {
-                  const isActiveSvc = serviceFilter === sec.service;
+                  const parsed = getCleanAnevCardData(sec);
+
                   return (
                     <div
                       key={sec.service}
-                      onClick={() => {
-                        setServiceFilter((prev) => (prev === sec.service ? 'all' : sec.service));
-                        setPage(1);
-                      }}
-                      className={`p-3 rounded-xl border transition cursor-pointer ${
-                        isActiveSvc
-                          ? 'bg-blue-50/70 border-blue-400 ring-1 ring-blue-300'
-                          : 'bg-slate-50/80 border-slate-200 hover:bg-slate-100/80'
-                      }`}
+                      className="rounded-2xl border p-3.5 transition-all duration-150 bg-white border-slate-200/90 hover:border-slate-300 hover:shadow-xs flex flex-col justify-between gap-3"
                     >
-                      <div className="flex items-center justify-between gap-2 mb-2">
-                        <span className="text-xs font-black text-[#0F2744] truncate">{sec.service}</span>
-                        <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 text-[10px] font-bold text-slate-600 shrink-0">
-                          {(sec.items || []).length} Indikator
+                      {/* Service Card Header */}
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className={`w-2 h-2 rounded-full shrink-0 ${
+                              parsed.hasAnyValue ? 'bg-emerald-500' : 'bg-slate-300'
+                            }`}
+                          />
+                          <h3 className="text-xs font-black text-[#0F2744] truncate" title={sec.service}>
+                            {sec.service}
+                          </h3>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded-full border text-[10px] font-bold shrink-0 ${
+                            parsed.hasAnyValue
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-slate-50 text-slate-500 border-slate-200'
+                          }`}
+                        >
+                          {parsed.hasAnyValue ? `${parsed.filledWeeksCount}/4 Week` : 'Belum Diisi'}
                         </span>
                       </div>
-                      <div className="space-y-1.5 text-[11px]">
-                        {(sec.items || []).slice(0, 3).map((it, i) => (
-                          <div key={i} className="p-2 rounded-lg bg-white border border-slate-200/80">
-                            <span className="font-bold text-slate-800 block truncate">{it.aspek || 'Indikator'}</span>
-                            <div className="grid grid-cols-2 gap-1 mt-1 text-[10px] text-slate-500">
-                              <span>W1: <strong className="text-slate-700">{it.avg_w1 || it.w1 || '-'}</strong></span>
-                              <span>W2: <strong className="text-slate-700">{it.avg_w2 || it.w2 || '-'}</strong></span>
-                              <span>W3: <strong className="text-slate-700">{it.avg_w3 || it.w3 || '-'}</strong></span>
-                              <span>W4: <strong className="text-slate-700">{it.avg_w4 || it.w4 || '-'}</strong></span>
-                            </div>
-                            {it.lapbul && (
-                              <span className="text-[10px] text-blue-700 font-semibold block mt-1 truncate" title={it.lapbul}>
-                                Lapbul: {it.lapbul}
+
+                      {/* Aligned Week 1-4 Score Grid (CA & FCR) */}
+                      <div className="space-y-2">
+                        <div className="p-2 rounded-xl bg-slate-50/90 border border-slate-200/70">
+                          <div className="flex items-center justify-between text-[10px] font-bold text-slate-500 mb-1.5">
+                            <span>RATA-RATA CA</span>
+                            {parsed.caLapbul && (
+                              <span className="text-blue-700 truncate max-w-[110px]" title={parsed.caLapbul}>
+                                {parsed.caLapbul}
                               </span>
                             )}
                           </div>
-                        ))}
+                          <div className="grid grid-cols-4 gap-1">
+                            {parsed.caWeeks.map((w) => (
+                              <div
+                                key={w.week}
+                                title={w.detail || (w.score ? `${w.week}: ${w.score}` : `${w.week}: Belum diisi`)}
+                                className={`px-1 py-1 rounded-lg text-center border ${
+                                  w.score
+                                    ? 'bg-white border-blue-200 text-[#0F2744]'
+                                    : 'bg-white/60 border-slate-200/60 text-slate-400'
+                                }`}
+                              >
+                                <span className="text-[9px] font-bold block leading-none">{w.week}</span>
+                                <span className="text-[11px] font-mono font-extrabold block mt-0.5 truncate">
+                                  {w.score || '—'}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="p-2 rounded-xl bg-slate-50/90 border border-slate-200/70">
+                          <div className="flex items-center justify-between text-[10px] font-bold text-slate-500 mb-1.5">
+                            <span>RATA-RATA FCR</span>
+                            {parsed.fcrLapbul && (
+                              <span className="text-emerald-700 truncate max-w-[110px]" title={parsed.fcrLapbul}>
+                                {parsed.fcrLapbul}
+                              </span>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-4 gap-1">
+                            {parsed.fcrWeeks.map((w) => (
+                              <div
+                                key={w.week}
+                                title={w.detail || (w.score ? `${w.week}: ${w.score}` : `${w.week}: Belum diisi`)}
+                                className={`px-1 py-1 rounded-lg text-center border ${
+                                  w.score
+                                    ? 'bg-white border-emerald-200 text-emerald-700'
+                                    : 'bg-white/60 border-slate-200/60 text-slate-400'
+                                }`}
+                              >
+                                <span className="text-[9px] font-bold block leading-none">{w.week}</span>
+                                <span className="text-[11px] font-mono font-extrabold block mt-0.5 truncate">
+                                  {w.score || '—'}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Concise Findings / QA Notes Footer */}
+                      <div className="pt-2 border-t border-slate-100 text-[10.5px]">
+                        {parsed.latestAdvice || parsed.latestFinding ? (
+                          <div className="space-y-1 text-slate-600">
+                            {parsed.latestFinding && (
+                              <p className="line-clamp-2 leading-snug" title={parsed.latestFinding}>
+                                <strong className="text-slate-800">Temuan:</strong> {parsed.latestFinding}
+                              </p>
+                            )}
+                            {parsed.latestAdvice && (
+                              <p className="line-clamp-2 leading-snug text-blue-800" title={parsed.latestAdvice}>
+                                <strong>Saran QA:</strong> {parsed.latestAdvice}
+                              </p>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-slate-400 italic block">
+                            Menunggu pengisian evaluasi QA pada spreadsheet
+                          </span>
+                        )}
                       </div>
                     </div>
                   );
@@ -1079,18 +1089,59 @@ export const OverAhtAnev = () => {
             </div>
           )}
 
-          {/* Cleaned & Processed Table View */}
-          {(viewMode === 'combined' || viewMode === 'table') && (
+          {/* Cleaned & Focused Table View (Hidden on ANEV service cards sheet) */}
+          {(processed.anev_sections || []).length === 0 && (
             <div className="corp-card bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
-              {processed.meta?.is_truncated && (
+              {/* Integrated Sheet Summary Header inside Table Card */}
+              <div className="px-4 py-3 border-b border-slate-100 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs sm:text-sm font-black text-[#0F2744]">{activeSheet.sheet_name}</span>
+                  <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10.5px] font-bold">
+                    {kpis.unique_agents > 0 ? `${kpis.unique_agents} CSO` : `${(kpis.total_rows || 0).toLocaleString('id-ID')} Baris`}
+                  </span>
+                  {(kpis.over_aht_count > 0 || activeSheet.sheet_category === 'OVER_AHT') && (
+                    <span className={`px-2 py-0.5 rounded-md text-[10.5px] font-bold border ${
+                      kpis.over_aht_count > 0
+                        ? 'bg-rose-50 text-rose-700 border-rose-200'
+                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    }`}>
+                      Over AHT (&gt;{ahtThresholdMin}m): {kpis.over_aht_count || 0}
+                    </span>
+                  )}
+                  {kpis.avg_aht_formatted && (
+                    <span className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-800 border border-blue-200 text-[10.5px] font-bold">
+                      Avg AHT: {kpis.avg_aht_formatted}
+                    </span>
+                  )}
+                  {kpis.avg_achievement_pct !== null && kpis.avg_achievement_pct !== undefined && (
+                    <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10.5px] font-bold">
+                      Pencapaian: {kpis.avg_achievement_pct}%
+                    </span>
+                  )}
+                </div>
+
+                {activeSheet.shortcut_url && (
+                  <a
+                    href={activeSheet.shortcut_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-3 py-1.5 rounded-xl bg-[#0F2744] hover:bg-[#162E4D] text-white font-bold text-[11px] inline-flex items-center gap-1.5 whitespace-nowrap shadow-2xs transition shrink-0 self-start sm:self-auto"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                    <span>Buka Google Spreadsheet</span>
+                  </a>
+                )}
+              </div>
+
+              {isActuallyTruncated && (
                 <div className="px-4 py-2 bg-amber-50 border-b border-amber-200 text-[11px] text-amber-800 flex items-center justify-between gap-2 flex-wrap">
                   <span>
-                    Menampilkan <strong>{(activeSheet?.stored_row_count || rawRows.length).toLocaleString('id-ID')}</strong> baris data terbaru pada tabel interaktif dari total <strong>{(processed.meta?.source_rows || activeSheet?.row_count || rawRows.length).toLocaleString('id-ID')}</strong> baris sumber.
+                    Menampilkan <strong>{(activeSheet?.stored_row_count || rawRows.length).toLocaleString('id-ID')}</strong> baris data terbaru pada tabel interaktif dari total <strong>{(processed.meta?.analyzed_rows || activeSheet?.row_count || rawRows.length).toLocaleString('id-ID')}</strong> baris terisi.
                   </span>
-                  <span className="font-semibold">Analitik &amp; KPI di atas tetap terhitung dari data terolah.</span>
+                  <span className="font-semibold">Analitik &amp; KPI tetap dihitung dari dataset terolah.</span>
                 </div>
               )}
-              <div className="p-3.5 border-b border-slate-200 bg-slate-50/70 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+              <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/60 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
                 <div className="flex items-center gap-2 flex-wrap flex-1">
                   <div className="relative w-full sm:w-64">
                     <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -1182,50 +1233,70 @@ export const OverAhtAnev = () => {
                 </div>
 
                 <div className="flex items-center gap-2 text-xs text-slate-600 shrink-0">
-                  <span>Tampil: <strong>{filteredRows.length}</strong> / {rawRows.length}</span>
-                  <select
-                    value={perPage}
-                    onChange={(e) => {
-                      setPerPage(Number(e.target.value));
-                      setPage(1);
-                    }}
-                    className="px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-semibold"
-                  >
-                    <option value={15}>15 / hal</option>
-                    <option value={25}>25 / hal</option>
-                    <option value={50}>50 / hal</option>
-                    <option value={100}>100 / hal</option>
-                  </select>
+                  {hiddenColsCount > 0 || showAllCols ? (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllCols((v) => !v)}
+                      className="px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-bold text-slate-700 cursor-pointer transition whitespace-nowrap"
+                    >
+                      {showAllCols ? 'Mode Ringkas' : `Kolom Tanggal (${headers.length})`}
+                    </button>
+                  ) : null}
+                  <span className="whitespace-nowrap">Tampil: <strong>{filteredRows.length}</strong> / {rawRows.length}</span>
+                  <div className="w-28">
+                    <CustomSelect
+                      value={String(perPage)}
+                      onChange={(e) => {
+                        setPerPage(Number(e.target.value));
+                        setPage(1);
+                      }}
+                      options={[
+                        { value: '15', label: '15 / hal' },
+                        { value: '25', label: '25 / hal' },
+                        { value: '50', label: '50 / hal' },
+                        { value: '100', label: '100 / hal' },
+                      ]}
+                    />
+                  </div>
                 </div>
               </div>
 
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs border-collapse">
                   <thead>
-                    <tr className="bg-slate-50 text-slate-600 border-b border-slate-200 text-[10.5px] uppercase font-bold">
-                      <th className="py-2.5 px-3 w-12 text-center">No</th>
-                      {headers.map((h) => (
-                        <th
-                          key={h}
-                          onClick={() => handleSort(h)}
-                          className="py-2.5 px-3 whitespace-nowrap cursor-pointer hover:bg-slate-100 select-none transition"
-                        >
-                          <div className="inline-flex items-center gap-1">
-                            <span>{h}</span>
-                            {sortCol === h ? (
-                              sortDir === 'asc' ? <ArrowUp className="w-3 h-3 text-blue-600" /> : <ArrowDown className="w-3 h-3 text-blue-600" />
-                            ) : (
-                              <ArrowUpDown className="w-3 h-3 text-slate-300" />
-                            )}
-                          </div>
-                        </th>
-                      ))}
+                    <tr className="corp-table-header">
+                      {!hasExplicitNoCol && (
+                        <th className="py-2.5 px-2.5 w-12 text-center">No</th>
+                      )}
+                      {visibleHeaders.map((h) => {
+                        const shortLbl = formatDisplayHeader(h);
+                        const isNo = ['NO', 'NO.', 'NOMOR', '#'].includes(String(h || '').trim().toUpperCase());
+                        return (
+                          <th
+                            key={h}
+                            onClick={() => handleSort(h)}
+                            title={h}
+                            className={`py-2.5 px-2.5 whitespace-nowrap cursor-pointer hover:bg-slate-100/80 select-none transition ${
+                              isNo ? 'w-12 text-center' : ''
+                            }`}
+                          >
+                            <div className={`inline-flex items-center gap-1 ${isNo ? 'justify-center' : ''}`}>
+                              <span>{shortLbl}</span>
+                              {sortCol === h ? (
+                                sortDir === 'asc' ? <ArrowUp className="w-3 h-3 text-[#0F2744]" /> : <ArrowDown className="w-3 h-3 text-[#0F2744]" />
+                              ) : (
+                                <ArrowUpDown className="w-3 h-3 text-slate-300" />
+                              )}
+                            </div>
+                          </th>
+                        );
+                      })}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {paginatedRows.length === 0 ? (
                       <tr>
-                        <td colSpan={Math.max(2, headers.length + 1)} className="py-10 text-center text-slate-400">
+                        <td colSpan={Math.max(2, visibleHeaders.length + (hasExplicitNoCol ? 0 : 1))} className="py-10 text-center text-slate-400">
                           Tidak ada baris data yang cocok dengan filter pencarian.
                         </td>
                       </tr>
@@ -1233,13 +1304,23 @@ export const OverAhtAnev = () => {
                       paginatedRows.map((row, idx) => {
                         const rowNum = (safePage - 1) * perPage + idx + 1;
                         return (
-                          <tr key={idx} className="hover:bg-slate-50/80 transition-colors">
-                            <td className="py-2.5 px-3 text-center font-mono text-slate-400 text-[11px]">{rowNum}</td>
-                            {headers.map((h) => (
-                              <td key={h} className="py-2.5 px-3 text-slate-800 whitespace-nowrap max-w-[320px] truncate" title={String(row[h] ?? '')}>
-                                {renderFormattedCell(h, row[h])}
-                              </td>
-                            ))}
+                          <tr key={idx} className="hover:bg-slate-50/90 transition-colors even:bg-slate-50/30">
+                            {!hasExplicitNoCol && (
+                              <td className="py-2 px-2.5 text-center font-mono text-slate-400 text-[11px]">{rowNum}</td>
+                            )}
+                            {visibleHeaders.map((h) => {
+                              const hUp = String(h || '').trim().toUpperCase();
+                              const isCenter = ['NO', 'NO.', 'NOMOR', '#'].includes(hUp) || hUp === 'TEMUAN OVER AHT' || hUp.startsWith('REALISASI') || hUp.startsWith('SISA KUOTA');
+                              return (
+                                <td
+                                  key={h}
+                                  className={`py-2 px-2.5 text-slate-800 whitespace-nowrap max-w-[260px] truncate ${isCenter ? 'text-center' : ''}`}
+                                  title={String(row[h] ?? '')}
+                                >
+                                  {renderFormattedCell(h, row[h])}
+                                </td>
+                              );
+                            })}
                           </tr>
                         );
                       })
@@ -1439,29 +1520,43 @@ export const OverAhtAnev = () => {
                     </div>
                   )}
 
-                  {/* Detected Sheets List & Visibility / Blind Audit Controls */}
+                  {/* Detected Sheets List & Visibility / Shortcut Link / Blind Audit Controls */}
                   {detectedSheets.length > 0 && (
                     <div className="border border-slate-200 rounded-2xl overflow-hidden bg-white shadow-2xs">
-                      <div className="px-4 py-3 bg-slate-50/90 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
+                      <div className="px-4 py-3 bg-slate-50/90 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <div>
                           <strong className="text-slate-900 block text-xs">
                             {detectedSheets.length} Sheet Terdeteksi di Workbook
                           </strong>
                           <span className="text-[11px] text-slate-500">
-                            Atur visibilitas tab monitoring. Gunakan status <strong>Privat QA</strong> khusus untuk tab rincian personal QA (tersembunyi dari TL/Trainer/Agent).
+                            Default Dashboard hanya menampilkan <strong>Sheet 1 &amp; Sheet 2</strong> agar ringkas. SPV dapat mengubah visibilitas atau menautkan <strong>Link Shortcut</strong> per sheet.
                           </span>
                         </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDetectedSheets((prev) =>
+                              prev.map((it, idx) => ({
+                                ...it,
+                                is_visible: idx < 2,
+                                is_qa_restricted: idx < 2 ? false : it.is_qa_restricted,
+                              }))
+                            )
+                          }
+                          className="px-3 py-1.5 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-[#0F2744] font-bold text-[11px] whitespace-nowrap cursor-pointer transition shrink-0"
+                        >
+                          Fokus Sheet 1 &amp; 2 Saja
+                        </button>
                       </div>
-                      <div className="max-h-60 overflow-y-auto">
+                      <div className="max-h-64 overflow-y-auto">
                         <table className="w-full text-left text-[11.5px] border-collapse">
                           <thead>
                             <tr className="corp-table-header">
                               <th className="py-2.5 px-3.5">Nama Sheet</th>
-                              <th className="py-2.5 px-3">Kategori Olahan</th>
-                              <th className="py-2.5 px-3 text-center">Dimensi</th>
-                              <th className="py-2.5 px-3 text-center">Baris Header</th>
-                              <th className="py-2.5 px-3 text-center">Tampilkan</th>
-                              <th className="py-2.5 px-3 text-center">Akses Tab (Blind)</th>
+                              <th className="py-2.5 px-2.5">Kategori</th>
+                              <th className="py-2.5 px-2.5">Link Shortcut Spreadsheet</th>
+                              <th className="py-2.5 px-2.5 text-center">Tampilkan</th>
+                              <th className="py-2.5 px-2.5 text-center">Akses Tab</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100">
@@ -1469,30 +1564,46 @@ export const OverAhtAnev = () => {
                               const catInfo = CATEGORY_META[sh.sheet_category] || CATEGORY_META.GENERAL;
                               return (
                                 <tr key={sh.sheet_slug} className="hover:bg-slate-50/70 transition-colors">
-                                  <td className="py-2 px-3.5 font-bold text-slate-900">{sh.sheet_name}</td>
-                                  <td className="py-2 px-3">
-                                    <span className={`px-2 py-0.5 rounded-md border text-[10px] font-bold ${catInfo.badge}`}>
+                                  <td className="py-2 px-3.5">
+                                    <div className="font-bold text-slate-900">
+                                      <span className="text-[10px] font-mono text-slate-400 mr-1">#{sIdx + 1}</span>
+                                      {sh.sheet_name}
+                                    </div>
+                                    <span className="text-[10px] font-mono text-slate-400">
+                                      {sh.row_count} × {sh.col_count} • Header row {sh.header_row || 0}
+                                    </span>
+                                  </td>
+                                  <td className="py-2 px-2.5">
+                                    <span className={`px-2 py-0.5 rounded-md border text-[10px] font-bold whitespace-nowrap ${catInfo.badge}`}>
                                       {catInfo.label}
                                     </span>
                                   </td>
-                                  <td className="py-2 px-3 text-center font-mono text-slate-600">
-                                    {sh.row_count} × {sh.col_count}
+                                  <td className="py-2 px-2.5 min-w-[210px]">
+                                    <div className="flex items-center gap-1">
+                                      <input
+                                        type="text"
+                                        value={sh.shortcut_url || ''}
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          setDetectedSheets((prev) => prev.map((it, i) => (i === sIdx ? { ...it, shortcut_url: val } : it)));
+                                        }}
+                                        placeholder="Otomatis dari workbook link..."
+                                        className="w-full px-2 py-1 rounded-lg border border-slate-300 bg-white font-mono text-[10.5px] text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#0F2744]"
+                                      />
+                                      {sh.shortcut_url && (
+                                        <a
+                                          href={sh.shortcut_url}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="p-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-blue-50 text-[#0F2744] shrink-0"
+                                          title="Tes buka link shortcut"
+                                        >
+                                          <ExternalLink className="w-3 h-3" />
+                                        </a>
+                                      )}
+                                    </div>
                                   </td>
-                                  <td className="py-2 px-3 text-center">
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      max="30"
-                                      value={sh.header_row || 0}
-                                      onChange={(e) => {
-                                        const val = Math.max(0, Number(e.target.value) || 0);
-                                        setDetectedSheets((prev) => prev.map((it, i) => (i === sIdx ? { ...it, header_row: val } : it)));
-                                      }}
-                                      className="w-14 py-1 px-1.5 rounded-lg border border-slate-300 text-center font-mono text-[11px] bg-white focus:outline-none focus:ring-1 focus:ring-[#0F2744]"
-                                      title="0 = Deteksi otomatis"
-                                    />
-                                  </td>
-                                  <td className="py-2 px-3 text-center">
+                                  <td className="py-2 px-2.5 text-center">
                                     <button
                                       type="button"
                                       onClick={() =>
@@ -1508,7 +1619,7 @@ export const OverAhtAnev = () => {
                                       <span>{sh.is_visible ? 'Tampil' : 'Sembunyi'}</span>
                                     </button>
                                   </td>
-                                  <td className="py-2 px-3 text-center">
+                                  <td className="py-2 px-2.5 text-center">
                                     <button
                                       type="button"
                                       onClick={() =>
@@ -1519,7 +1630,7 @@ export const OverAhtAnev = () => {
                                           ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
                                           : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
                                       }`}
-                                      title="Privat QA = tab ini disembunyikan dari TL, Trainer & Agent; Publik = tampil ke semua role (identitas QA di dalam kolom tetap di-mask)"
+                                      title="Privat QA = tab ini disembunyikan dari TL, Trainer & Agent; Publik = tampil ke semua role"
                                     >
                                       {sh.is_qa_restricted ? <Lock className="w-3 h-3 text-amber-700" /> : <Users className="w-3 h-3 text-slate-400" />}
                                       <span>{sh.is_qa_restricted ? 'Privat QA' : 'Publik'}</span>

@@ -127,6 +127,38 @@ class GoogleSpreadsheetSyncService
         ];
     }
 
+    public static function buildDefaultSheetShortcutUrl(?string $spreadsheetId, ?string $gid = null): ?string
+    {
+        $sid = trim((string)$spreadsheetId);
+        if ($sid === '' || !preg_match('/^[a-zA-Z0-9_-]+$/', $sid)) {
+            return null;
+        }
+        $cleanGid = ($gid !== null && preg_match('/^\d+$/', (string)$gid)) ? (string)$gid : null;
+        return $cleanGid !== null
+            ? "https://docs.google.com/spreadsheets/d/{$sid}/edit?gid={$cleanGid}#gid={$cleanGid}"
+            : "https://docs.google.com/spreadsheets/d/{$sid}/edit";
+    }
+
+    public static function sanitizeShortcutUrl(?string $rawUrl): ?string
+    {
+        $url = trim((string)$rawUrl);
+        if ($url === '') {
+            return null;
+        }
+        $parsed = parse_url($url);
+        if (!$parsed || empty($parsed['scheme']) || empty($parsed['host'])) {
+            return null;
+        }
+        $scheme = strtolower($parsed['scheme']);
+        if (!in_array($scheme, ['https', 'http'], true)) {
+            return null;
+        }
+        if (!filter_var($url, FILTER_VALIDATE_URL)) {
+            return null;
+        }
+        return mb_substr($url, 0, 2000);
+    }
+
     /**
      * Fetch ALL sheets/tabs in a workbook from ONE Google Spreadsheet URL + classify & process every sheet.
      */
@@ -176,10 +208,15 @@ class GoogleSpreadsheetSyncService
             $headerRow = isset($override['header_row']) ? max(0, (int)$override['header_row']) : 0;
 
             $isHiddenSheet = (bool)($rawSheet['is_hidden_sheet'] ?? false);
-            $classification = self::classifySheet($sheetName, $qaFirstNames, $isHiddenSheet);
+            $classification = self::classifySheet($sheetName, $qaFirstNames, $isHiddenSheet, $idx);
             $isVisible = array_key_exists('is_visible', $override) ? (bool)$override['is_visible'] : $classification['default_visible'];
             $isQaRestricted = array_key_exists('is_qa_restricted', $override) ? (bool)$override['is_qa_restricted'] : $classification['is_qa_restricted'];
             $category = !empty($override['sheet_category']) ? (string)$override['sheet_category'] : $classification['category'];
+            $customShortcut = array_key_exists('shortcut_url', $override)
+                ? self::sanitizeShortcutUrl((string)$override['shortcut_url'])
+                : null;
+            $sheetGid = $rawSheet['gid'] ?? null;
+            $resolvedShortcut = $customShortcut ?: self::buildDefaultSheetShortcutUrl($parsed['spreadsheet_id'] ?? null, $sheetGid);
 
             $table = $this->normalizeMatrixToTable($rawSheet['matrix'] ?? [], $headerRow);
             $processed = self::processSheetAnalytics($table['headers'], $table['rows'], $category, $ahtThresholdMin);
@@ -217,16 +254,17 @@ class GoogleSpreadsheetSyncService
             }
 
             $processed['meta'] = [
-                'source_rows'      => $sourceTotalRows,
+                'source_rows'      => $totalAnalyzedRows,
                 'analyzed_rows'    => $totalAnalyzedRows,
                 'stored_rows'      => count($storedRows),
-                'is_truncated'     => $isTruncated || ($sourceTotalRows > $totalAnalyzedRows),
+                'is_truncated'     => $isTruncated || ($sourceTotalRows >= self::MAX_PARSE_ROWS_PER_SHEET),
                 'is_hidden_in_xlsx'=> $isHiddenSheet,
             ];
 
             $processedSheets[] = [
                 'sheet_index'       => $idx,
-                'gid'               => $rawSheet['gid'] ?? null,
+                'gid'               => $sheetGid,
+                'shortcut_url'      => $resolvedShortcut,
                 'sheet_name'        => $sheetName,
                 'sheet_slug'        => $slug,
                 'sheet_category'    => $category,
@@ -284,6 +322,7 @@ class GoogleSpreadsheetSyncService
                     'is_qa_restricted' => (bool)$es->is_qa_restricted,
                     'header_row'       => (int)$es->header_row,
                     'sheet_category'   => $es->sheet_category,
+                    'shortcut_url'     => $es->shortcut_url,
                 ];
             }
         }
@@ -315,6 +354,7 @@ class GoogleSpreadsheetSyncService
                         [
                             'sheet_index'       => $sh['sheet_index'],
                             'gid'               => $sh['gid'],
+                            'shortcut_url'      => $sh['shortcut_url'] ?? null,
                             'sheet_name'        => $sh['sheet_name'],
                             'sheet_category'    => $sh['sheet_category'],
                             'is_visible'        => $sh['is_visible'],
@@ -433,9 +473,22 @@ class GoogleSpreadsheetSyncService
                     $clean = preg_replace('/\s*-\s*Google\s+(Sheets|Spreadsheet).*$/i', '', $raw);
                     $title = trim((string)$clean) ?: null;
                 }
+                // Parse modern Google htmlview JS tab metadata: {name: "...", pageUrl: "...", gid: "123"}
+                if (preg_match_all('/\{\s*name:\s*"((?:[^"\\\\]|\\\\.)*)"[^}]*?\bgid:\s*"?(\d+)"?/si', $html, $jsMatches, PREG_SET_ORDER)) {
+                    foreach ($jsMatches as $jm) {
+                        $decodedName = self::decodeJsEscapedString($jm[1]);
+                        if ($decodedName !== '') {
+                            $gidMap[$decodedName] = $jm[2];
+                        }
+                    }
+                }
+                // Fallback for legacy htmlview button markup
                 if (preg_match_all('/id=["\']sheet-button-(\d+)["\'][^>]*>.*?<a[^>]*>([^<]+)<\/a>/si', $html, $matches, PREG_SET_ORDER)) {
                     foreach ($matches as $m) {
-                        $gidMap[html_entity_decode(trim($m[2]), ENT_QUOTES | ENT_HTML5, 'UTF-8')] = $m[1];
+                        $name = html_entity_decode(trim($m[2]), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                        if (!isset($gidMap[$name])) {
+                            $gidMap[$name] = $m[1];
+                        }
                     }
                 }
             }
@@ -443,6 +496,14 @@ class GoogleSpreadsheetSyncService
             // Optional metadata only
         }
         return ['gid_map' => $gidMap, 'title' => $title];
+    }
+
+    protected static function decodeJsEscapedString(string $raw): string
+    {
+        $decoded = preg_replace_callback('/\\\\x([0-9a-fA-F]{2})/', fn($m) => chr(hexdec($m[1])), $raw);
+        $decoded = preg_replace_callback('/\\\\u([0-9a-fA-F]{4})/', fn($m) => mb_convert_encoding(pack('H*', $m[1]), 'UTF-8', 'UCS-2BE'), (string)$decoded);
+        $decoded = str_replace(['\\/', '\\"', "\\'", '\\\\'], ['/', '"', "'", '\\'], (string)$decoded);
+        return trim($decoded);
     }
 
     /**
@@ -1051,11 +1112,12 @@ class GoogleSpreadsheetSyncService
     }
 
     /**
-     * Auto-classify each sheet tab & determine default visibility + Blind Audit QA restriction.
+     * Auto-classify each sheet tab & focus default dashboard view on Sheet 1 & Sheet 2 only (index 0 & 1).
      */
-    public static function classifySheet(string $sheetName, array $qaNames = [], bool $isHiddenSheet = false): array
+    public static function classifySheet(string $sheetName, array $qaNames = [], bool $isHiddenSheet = false, int $sheetIndex = 0): array
     {
         $upper = strtoupper(trim($sheetName));
+        $isPrimaryDashboardSheet = (!$isHiddenSheet && $sheetIndex < 2);
 
         if ($isHiddenSheet) {
             $cat = 'GENERAL';
@@ -1076,13 +1138,13 @@ class GoogleSpreadsheetSyncService
         }
 
         if (str_contains($upper, 'AHT') || str_contains($upper, 'BADRAT')) {
-            return ['category' => 'OVER_AHT', 'default_visible' => true, 'is_qa_restricted' => false];
+            return ['category' => 'OVER_AHT', 'default_visible' => $isPrimaryDashboardSheet, 'is_qa_restricted' => false];
         }
         if (str_contains($upper, 'ANEV') || str_contains($upper, 'LAYANAN')) {
-            return ['category' => 'ANEV_LAYANAN', 'default_visible' => true, 'is_qa_restricted' => false];
+            return ['category' => 'ANEV_LAYANAN', 'default_visible' => $isPrimaryDashboardSheet, 'is_qa_restricted' => false];
         }
         if (str_contains($upper, 'TARGET') || str_contains($upper, 'PENCAPAIAN')) {
-            return ['category' => 'TARGET_PENCAPAIAN', 'default_visible' => true, 'is_qa_restricted' => false];
+            return ['category' => 'TARGET_PENCAPAIAN', 'default_visible' => $isPrimaryDashboardSheet, 'is_qa_restricted' => false];
         }
         if (str_contains($upper, 'VALIDATION')) {
             return ['category' => 'VALIDATION', 'default_visible' => false, 'is_qa_restricted' => false];
@@ -1097,11 +1159,11 @@ class GoogleSpreadsheetSyncService
         // Check if tab name matches a QA Evaluator (e.g., ALMIRA, DEWI, AULIA, DIAN, FINA, HANI, IIN, AFNAN)
         foreach ($qaNames as $qn) {
             if ($upper === $qn || str_starts_with($upper, $qn . ' ')) {
-                return ['category' => 'QA_TRACKER', 'default_visible' => true, 'is_qa_restricted' => true];
+                return ['category' => 'QA_TRACKER', 'default_visible' => false, 'is_qa_restricted' => true];
             }
         }
 
-        return ['category' => 'GENERAL', 'default_visible' => true, 'is_qa_restricted' => false];
+        return ['category' => 'GENERAL', 'default_visible' => $isPrimaryDashboardSheet, 'is_qa_restricted' => false];
     }
 
     /**

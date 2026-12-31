@@ -36,6 +36,15 @@ class OverAhtAnevController extends Controller
         return in_array($role, ['team_leader', 'tl', 'trainer', 'trn', 'agent', 'cso'], true);
     }
 
+    protected function resolveSheetShortcutUrl(ExternalSpreadsheetSource $source, ExternalSpreadsheetSheet $sh): ?string
+    {
+        $custom = GoogleSpreadsheetSyncService::sanitizeShortcutUrl($sh->shortcut_url);
+        if ($custom !== null) {
+            return $custom;
+        }
+        return GoogleSpreadsheetSyncService::buildDefaultSheetShortcutUrl($source->spreadsheet_id, $sh->gid);
+    }
+
     protected function assertSupervisor(Request $request): ?JsonResponse
     {
         $user = $request->user();
@@ -140,14 +149,20 @@ class OverAhtAnevController extends Controller
             $activeSheet = $accessibleSheets->first();
         }
 
-        $sheetTabs = $accessibleSheets->map(fn(ExternalSpreadsheetSheet $sh) => [
-            'sheet_slug'       => $sh->sheet_slug,
-            'sheet_name'       => $sh->sheet_name,
-            'sheet_category'   => $sh->sheet_category,
-            'row_count'        => (int)$sh->row_count,
-            'col_count'        => (int)$sh->col_count,
-            'is_qa_restricted' => (bool)$sh->is_qa_restricted,
-        ])->values();
+        $sheetTabs = $accessibleSheets->map(function (ExternalSpreadsheetSheet $sh) use ($source) {
+            $processedMeta = is_array($sh->processed_payload) ? ($sh->processed_payload['kpis'] ?? []) : [];
+            return [
+                'sheet_index'      => (int)$sh->sheet_index,
+                'sheet_slug'       => $sh->sheet_slug,
+                'sheet_name'       => $sh->sheet_name,
+                'sheet_category'   => $sh->sheet_category,
+                'shortcut_url'     => $this->resolveSheetShortcutUrl($source, $sh),
+                'row_count'        => (int)$sh->row_count,
+                'col_count'        => (int)$sh->col_count,
+                'is_qa_restricted' => (bool)$sh->is_qa_restricted,
+                'kpis'             => $processedMeta,
+            ];
+        })->values();
 
         $activePayload = null;
         if ($activeSheet) {
@@ -172,9 +187,11 @@ class OverAhtAnevController extends Controller
             }
 
             $activePayload = [
+                'sheet_index'      => (int)$activeSheet->sheet_index,
                 'sheet_slug'       => $activeSheet->sheet_slug,
                 'sheet_name'       => $activeSheet->sheet_name,
                 'sheet_category'   => $activeSheet->sheet_category,
+                'shortcut_url'     => $this->resolveSheetShortcutUrl($source, $activeSheet),
                 'row_count'        => (int)($activeSheet->row_count ?: count($rows)),
                 'stored_row_count' => count($rows),
                 'col_count'        => count($headers),
@@ -243,6 +260,7 @@ class OverAhtAnevController extends Controller
         $sheets = $source->sheets->map(fn(ExternalSpreadsheetSheet $sh) => [
             'sheet_index'      => (int)$sh->sheet_index,
             'gid'              => $sh->gid,
+            'shortcut_url'     => $this->resolveSheetShortcutUrl($source, $sh),
             'sheet_name'       => $sh->sheet_name,
             'sheet_slug'       => $sh->sheet_slug,
             'sheet_category'   => $sh->sheet_category,
@@ -316,6 +334,7 @@ class OverAhtAnevController extends Controller
             $previewSheets = array_map(fn($sh) => [
                 'sheet_index'      => $sh['sheet_index'],
                 'gid'              => $sh['gid'],
+                'shortcut_url'     => $sh['shortcut_url'] ?? null,
                 'sheet_name'       => $sh['sheet_name'],
                 'sheet_slug'       => $sh['sheet_slug'],
                 'sheet_category'   => $sh['sheet_category'],
