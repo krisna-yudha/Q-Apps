@@ -231,8 +231,8 @@ export const AutoDistribution = () => {
   const [importing, setImporting] = useState(false);
   const [importProgress, setImportProgress] = useState(null);
   const [importStatus, setImportStatus] = useState({ type: '', message: '' });
-  const [injectLimitMode, setInjectLimitMode] = useState('custom'); // 'auto_need' | 'custom' | 'all'
-  const [customInjectLimit, setCustomInjectLimit] = useState(1500);
+  const [injectLimitMode, setInjectLimitMode] = useState('all'); // 'auto_need' | 'custom' | 'all'
+  const [customInjectLimit, setCustomInjectLimit] = useState(0);
   const [bufferReserveCount, setBufferReserveCount] = useState(50);
   const fileInputRef = useRef(null);
   const icrmFileInputRef = useRef(null);
@@ -4794,11 +4794,7 @@ export const AutoDistribution = () => {
     setParsedRows(rowsToUse);
 
     if (rowsToUse.length > 0) {
-      if (rowsToUse.length < 1500) {
-        setCustomInjectLimit(rowsToUse.length);
-      } else {
-        setCustomInjectLimit(1500);
-      }
+      setCustomInjectLimit(rowsToUse.length);
     }
 
     // Enrich unresolved iCRM refs (e.g. cross-day refs / iChat direct refs missing from uploaded ListTicketingRetail) from DB before preview & submit
@@ -4875,13 +4871,26 @@ export const AutoDistribution = () => {
       }).catch(() => rowsToUse)
       : Promise.resolve(rowsToUse);
 
-    // Trigger preview payload audit
+    // Trigger preview payload audit (ambil sampel representatif iCRM & iChat beserta asal berkas per baris)
     enrichPromise.then(finalRowsForPreview => {
-      const sampleRows = finalRowsForPreview.slice(0, 50);
+      const icrmSample = finalRowsForPreview.filter(r => r.tarikan_source !== 'ICHAT').slice(0, 25);
+      const ichatSample = finalRowsForPreview.filter(r => r.tarikan_source === 'ICHAT').slice(0, 25);
+      const sampleRows = [...icrmSample, ...ichatSample].map(r => ({
+        ...r,
+        tarikan_source: r.tarikan_source === 'ICHAT' ? 'ICHAT' : 'ICRM',
+        source_file: r.tarikan_source === 'ICHAT'
+          ? (ichatFileName || 'report-conversation.xlsx')
+          : (icrmFileName || 'ListTicketingRetail_iCRM.xlsx')
+      }));
+      const previewFileName = (icrmSample.length > 0 && ichatSample.length > 0)
+        ? 'Matched_iCRM_NonDigilive_iChat_Digilive.xlsx'
+        : (ichatSample.length > 0
+          ? (ichatFileName || 'report-conversation.xlsx')
+          : (icrmFileName || 'ListTicketingRetail_iCRM.xlsx'));
       const payload = {
         import_type: 'CRM_RAW',
         rows: sampleRows,
-        file_name: ichatFileName || icrmFileName || 'Matched_iCRM_iChat_2027.xlsx',
+        file_name: previewFileName,
         channel: 'Auto',
       };
       return api.previewImport(payload);
@@ -5166,13 +5175,30 @@ export const AutoDistribution = () => {
     setImporting(true);
     setImportStatus({ type: '', message: '' });
 
-    // Batch size 100 baris per request
+    // Pisahkan pengiriman berdasarkan sumber tarikan (iCRM Non-Digilive vs iChat Digilive All)
+    // agar file_name batch & header SipImport tidak saling menimpa antar kanal.
     const BATCH_SIZE = 100;
-    const chunks = [];
-    for (let i = 0; i < rowsToInject.length; i += BATCH_SIZE) {
-      chunks.push(rowsToInject.slice(i, i + BATCH_SIZE));
+    const uploadGroups = [];
+    const icrmRowsToSend = rowsToInject.filter(r => r.tarikan_source !== 'ICHAT');
+    const ichatRowsToSend = rowsToInject.filter(r => r.tarikan_source === 'ICHAT');
+    if (icrmRowsToSend.length > 0) {
+      uploadGroups.push({
+        sourceType: 'ICRM',
+        fileName: icrmFileName || 'ListTicketingRetail_iCRM.xlsx',
+        label: 'iCRM Non-Digilive',
+        rows: icrmRowsToSend,
+      });
     }
-    const totalChunks = chunks.length;
+    if (ichatRowsToSend.length > 0) {
+      uploadGroups.push({
+        sourceType: 'ICHAT',
+        fileName: ichatFileName || 'report-conversation-ichat.xlsx',
+        label: 'iChat Digilive All',
+        rows: ichatRowsToSend,
+      });
+    }
+
+    const totalChunks = uploadGroups.reduce((acc, g) => acc + Math.ceil(g.rows.length / BATCH_SIZE), 0);
 
     setImportProgress({
       currentBatch: 1,
@@ -5184,84 +5210,95 @@ export const AutoDistribution = () => {
     });
 
     try {
-      let activeImportId = null;
-      let activeBatchId = null;
       let totalSuccess = 0;
       let totalFailed = 0;
+      let globalChunkNum = 0;
+      let processedOverall = 0;
 
-      for (let b = 0; b < totalChunks; b++) {
-        const currentChunk = chunks[b];
-        const isFirst = (b === 0);
-        const isLast = (b === totalChunks - 1);
+      for (const group of uploadGroups) {
+        const groupChunks = [];
+        for (let i = 0; i < group.rows.length; i += BATCH_SIZE) {
+          groupChunks.push(group.rows.slice(i, i + BATCH_SIZE));
+        }
 
-        setImportProgress({
-          currentBatch: b + 1,
-          totalBatches: totalChunks,
-          processedRows: b * BATCH_SIZE,
-          totalRows: rowsToInject.length,
-          percent: Math.round((b / totalChunks) * 100),
-          statusText: `Menginjeksi Batch ${b + 1} dari ${totalChunks} (${currentChunk.length} baris tiket CRM Matched)...`
-        });
+        let activeImportId = null;
+        let activeBatchId = null;
 
-        const payload = {
-          import_type: 'CRM_RAW',
-          rows: currentChunk.map(r => ({
-            ...r,
-            source_file: r.tarikan_source === 'ICHAT'
-              ? (ichatFileName || 'report-conversation.xlsx')
-              : (icrmFileName || '62 Kolom iCRM.xlsx')
-          })),
-          file_name: ichatFileName || icrmFileName || 'Matched_iCRM_NonDigilive_iChat_Digilive.xlsx',
-          channel: selectedChannel,
-          import_mode: importMode,
-          is_first_batch: isFirst,
-          is_last_batch: isLast,
-          batch_index: b + 1,
-          total_batches: totalChunks,
-          import_id: activeImportId,
-          batch_id: activeBatchId,
-          total_expected_rows: rowsToInject.length
-        };
+        for (let b = 0; b < groupChunks.length; b++) {
+          const currentChunk = groupChunks[b];
+          const isFirstInGroup = (b === 0);
+          const isLastInGroup = (b === groupChunks.length - 1);
+          globalChunkNum += 1;
+          const isOverallLast = (globalChunkNum === totalChunks);
 
-        let res = null;
-        let lastError = null;
-        for (let attempt = 1; attempt <= 2; attempt++) {
-          try {
-            res = await api.processImport(payload);
-            if (res?.success) break;
-            throw new Error(res?.message || `Gagal pada Batch ${b + 1}`);
-          } catch (err) {
-            lastError = err;
-            if (attempt < 2) {
-              setImportProgress(prev => ({
-                ...prev,
-                statusText: `Mencoba ulang Batch ${b + 1}... (${err.message})`
-              }));
-              await new Promise(r => setTimeout(r, 1500));
+          setImportProgress({
+            currentBatch: globalChunkNum,
+            totalBatches: totalChunks,
+            processedRows: processedOverall,
+            totalRows: rowsToInject.length,
+            percent: Math.round(((globalChunkNum - 1) / totalChunks) * 100),
+            statusText: `Menginjeksi Batch ${globalChunkNum}/${totalChunks} [${group.label}] (${currentChunk.length} baris)...`
+          });
+
+          const payload = {
+            import_type: 'CRM_RAW',
+            rows: currentChunk.map(r => ({
+              ...r,
+              tarikan_source: group.sourceType,
+              source_file: group.fileName,
+            })),
+            file_name: group.fileName,
+            channel: selectedChannel,
+            import_mode: importMode,
+            is_first_batch: isFirstInGroup,
+            is_last_batch: isLastInGroup,
+            batch_index: b + 1,
+            total_batches: groupChunks.length,
+            import_id: activeImportId,
+            batch_id: activeBatchId,
+            total_expected_rows: group.rows.length
+          };
+
+          let res = null;
+          let lastError = null;
+          for (let attempt = 1; attempt <= 2; attempt++) {
+            try {
+              res = await api.processImport(payload);
+              if (res?.success) break;
+              throw new Error(res?.message || `Gagal pada Batch ${globalChunkNum}`);
+            } catch (err) {
+              lastError = err;
+              if (attempt < 2) {
+                setImportProgress(prev => ({
+                  ...prev,
+                  statusText: `Mencoba ulang Batch ${globalChunkNum}... (${err.message})`
+                }));
+                await new Promise(r => setTimeout(r, 1500));
+              }
             }
           }
+
+          if (!res?.success) {
+            throw new Error(lastError?.response?.data?.message || lastError?.message || `Gagal pada Batch ${globalChunkNum}`);
+          }
+
+          if (res.import_id) activeImportId = res.import_id;
+          if (res.batch_id) activeBatchId = res.batch_id;
+          if (res.batch_success_rows !== undefined) totalSuccess += res.batch_success_rows;
+          if (res.batch_failed_rows !== undefined) totalFailed += res.batch_failed_rows;
+
+          processedOverall = Math.min(processedOverall + currentChunk.length, rowsToInject.length);
+          setImportProgress({
+            currentBatch: globalChunkNum,
+            totalBatches: totalChunks,
+            processedRows: processedOverall,
+            totalRows: rowsToInject.length,
+            percent: Math.round((globalChunkNum / totalChunks) * 100),
+            statusText: isOverallLast
+              ? `Finalisasi penyimpanan data tiket matched ke pool cadangan...`
+              : `Batch ${globalChunkNum}/${totalChunks} [${group.label}] selesai (${processedOverall.toLocaleString('id-ID')}/${rowsToInject.length.toLocaleString('id-ID')} data)`
+          });
         }
-
-        if (!res?.success) {
-          throw new Error(lastError?.response?.data?.message || lastError?.message || `Gagal pada Batch ${b + 1}`);
-        }
-
-        if (res.import_id) activeImportId = res.import_id;
-        if (res.batch_id) activeBatchId = res.batch_id;
-        if (res.batch_success_rows !== undefined) totalSuccess += res.batch_success_rows;
-        if (res.batch_failed_rows !== undefined) totalFailed += res.batch_failed_rows;
-
-        const updatedProcessed = Math.min((b + 1) * BATCH_SIZE, rowsToInject.length);
-        setImportProgress({
-          currentBatch: b + 1,
-          totalBatches: totalChunks,
-          processedRows: updatedProcessed,
-          totalRows: rowsToInject.length,
-          percent: Math.round(((b + 1) / totalChunks) * 100),
-          statusText: isLast
-            ? `Finalisasi penyimpanan data tiket matched ke pool cadangan...`
-            : `Batch ${b + 1} selesai (${updatedProcessed.toLocaleString('id-ID')}/${rowsToInject.length.toLocaleString('id-ID')} data)`
-        });
       }
 
       // Jika terdapat berkas Bad Rating iChat, sinkronkan eliminasi & penandaan bad rating ke backend
@@ -5378,8 +5415,8 @@ export const AutoDistribution = () => {
     setPreviewResult(null);
     setImportProgress(null);
     setImportStatus({ type: '', message: '' });
-    setInjectLimitMode('custom');
-    setCustomInjectLimit(1500);
+    setInjectLimitMode('all');
+    setCustomInjectLimit(0);
     setBufferReserveCount(50);
     if (fileInputRef.current) fileInputRef.current.value = '';
     if (icrmFileInputRef.current) icrmFileInputRef.current.value = '';

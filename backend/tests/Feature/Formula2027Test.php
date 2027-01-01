@@ -306,4 +306,134 @@ class Formula2027Test extends TestCase
         $this->assertSame('ADELLA DINDA SAVIRA', $locks['data'][0]['agent_name']);
         $this->assertSame('CSO DIGILIVE CHAT - MY ICON+', $locks['data'][0]['sub_channel']);
     }
+
+    public function test_mixed_ichat_filename_does_not_poison_icrm_non_digilive_and_recognizes_outbound_cx(): void
+    {
+        $smg = Site::create(['code' => 'SMG', 'name' => 'SEMARANG', 'status' => true]);
+        $inbound = Service::create(['code' => 'INBOUND', 'name' => 'Inbound', 'status' => true]);
+        $digilive = Service::create(['code' => 'DIGILIVE', 'name' => 'Digilive', 'status' => true]);
+        $emailOut = Service::create(['code' => 'EMAIL_OUTBOUND', 'name' => 'Email Outbound', 'status' => true]);
+        $outboundCall = Service::create(['code' => 'OUTBOUND_CALL', 'name' => 'Outbound Call', 'status' => true]);
+
+        User::create(['name' => 'SPV AUDIT', 'username' => 'spv_audit', 'email' => 'spv@digiqa.id', 'role' => 'supervisor', 'status' => 'active']);
+        User::create(['name' => 'QA 2027 SATU', 'username' => 'qa_2027', 'email' => 'qa2027@digiqa.id', 'role' => 'quality_assurance', 'status' => 'active']);
+
+        Category::create(['service_id' => $digilive->id, 'code' => 'INF', 'name' => 'INFORMASI', 'status' => true]);
+        Category::create(['service_id' => $inbound->id, 'code' => 'INF_INB', 'name' => 'INFORMASI', 'status' => true]);
+
+        $empDig = Employee::create(['name' => 'DIGILIVE CSO SATU', 'sip_id' => 'digilive.satu', 'site_id' => $smg->id, 'status' => true]);
+        $empInb = Employee::create(['name' => 'INBOUND CSO SATU', 'sip_id' => 'inbound.satu', 'site_id' => $smg->id, 'status' => true]);
+        $empEml = Employee::create(['name' => 'EMAIL CSO SATU', 'sip_id' => 'email.satu', 'site_id' => $smg->id, 'status' => true]);
+        $empObCx = Employee::create(['name' => 'OUTBOUND CX SATU', 'sip_id' => 'outbound.cx', 'site_id' => $smg->id, 'sub_service' => 'CSO OUTBOUND - CX', 'status' => true]);
+
+        EmployeeAssignment::create(['employee_id' => $empDig->id, 'service_id' => $digilive->id, 'sub_service' => 'CSO DIGILIVE CHAT - MY ICON+', 'site_id' => $smg->id, 'status' => true]);
+        EmployeeAssignment::create(['employee_id' => $empInb->id, 'service_id' => $inbound->id, 'sub_service' => 'CSO INBOUND', 'site_id' => $smg->id, 'status' => true]);
+        EmployeeAssignment::create(['employee_id' => $empEml->id, 'service_id' => $emailOut->id, 'sub_service' => 'CSO EMAIL', 'site_id' => $smg->id, 'status' => true]);
+        EmployeeAssignment::create(['employee_id' => $empObCx->id, 'service_id' => $inbound->id, 'sub_service' => 'CSO OUTBOUND - CX', 'site_id' => $smg->id, 'status' => true]);
+
+        NakerVerificationService::syncAllAgentsFromNaker();
+
+        $mixedRows = [
+            [
+                'ticket_id' => '900101',
+                'ichat_ticket_id' => '900101',
+                'source_ca' => '900101',
+                'agent_name' => 'DIGILIVE CSO SATU',
+                'channel' => 'Digilive',
+                'ichat_sub_service' => 'I-Chat',
+                'hashtag' => '#ICHAT:900101 #ICHAT_VIA:I_CHAT',
+                'category' => 'INFORMASI',
+                'sub_category' => 'BILLING',
+                'transaction_at' => '2027-01-01 10:00:00',
+                'tarikan_source' => 'ICHAT',
+                'source_file' => 'report-conversation-2027-01-01.xlsx',
+            ],
+            [
+                'ticket_id' => 'ENAEJ101',
+                'source_ca' => 'ENAEJ101',
+                'agent_name' => 'INBOUND CSO SATU',
+                'channel' => 'Inbound',
+                'via' => 'Phone',
+                'hashtag' => '#ICRM:ENAEJ101',
+                'category' => 'INFORMASI',
+                'sub_category' => 'TAGIHAN',
+                'transaction_at' => '2027-01-01 10:05:00',
+                'tarikan_source' => 'ICRM',
+                'source_file' => 'ListTicketingRetail.xls',
+            ],
+            [
+                'ticket_id' => 'ENAEJ102',
+                'source_ca' => 'ENAEJ102',
+                'agent_name' => 'EMAIL CSO SATU',
+                'channel' => 'Email',
+                'hashtag' => '#ICRM:ENAEJ102',
+                'category' => 'KELUHAN',
+                'sub_category' => 'DEAKTIVASI',
+                'transaction_at' => '2027-01-01 10:10:00',
+                'tarikan_source' => 'ICRM',
+                'source_file' => 'ListTicketingRetail.xls',
+            ],
+            [
+                'ticket_id' => 'ENAEJ103',
+                'source_ca' => 'ENAEJ103',
+                'agent_name' => 'OUTBOUND CX SATU',
+                'channel' => 'Inbound',
+                'hashtag' => '#ICRM:ENAEJ103',
+                'category' => 'INFORMASI',
+                'sub_category' => 'BILLING',
+                'transaction_at' => '2027-01-01 10:15:00',
+                'tarikan_source' => 'ICRM',
+                'source_file' => 'ListTicketingRetail.xls',
+            ],
+        ];
+
+        $svc = app(QsfImportService::class);
+
+        // Even when batch file_name is 'report-conversation-2027-01-01.xlsx', ICRM rows MUST NOT become I-Chat
+        $preview = $svc->preview($mixedRows, 'Auto', 'report-conversation-2027-01-01.xlsx', 'CRM_RAW');
+        $this->assertTrue($preview['items'][1]['is_valid']);
+        $this->assertSame('Inbound', $preview['items'][1]['source_layanan']);
+
+        $importRes = $svc->import($mixedRows, 'Auto', 'report-conversation-2027-01-01.xlsx', 'upsert', null, [
+            'import_type' => 'CRM_RAW',
+        ]);
+        $this->assertTrue($importRes['success']);
+
+        $inbAsm = CaAssessment::where('ticket_id', 'ENAEJ101')->firstOrFail();
+        $emlAsm = CaAssessment::where('ticket_id', 'ENAEJ102')->firstOrFail();
+        $obCxAsm = CaAssessment::where('ticket_id', 'ENAEJ103')->firstOrFail();
+
+        $this->assertSame($inbound->id, $inbAsm->service_id);
+        $this->assertSame('Inbound', $inbAsm->source_layanan);
+        $this->assertStringNotContainsString('#ICHAT', (string)$inbAsm->hashtag);
+
+        $emailInboundSvc = Service::where('code', 'EMAIL_INBOUND')->first();
+        $this->assertNotNull($emailInboundSvc);
+        $this->assertSame($emailInboundSvc->id, $emlAsm->service_id);
+        $this->assertNotSame($digilive->id, $emlAsm->service_id);
+        $this->assertSame('Email', $emlAsm->source_layanan);
+        $this->assertStringNotContainsString('#ICHAT', (string)$emlAsm->hashtag);
+
+        $this->assertSame('OUTBOND', SamplingTargetEngineService::classifyAgentServiceGroup('Inbound', 'CSO OUTBOUND - CX'));
+        [$okObCx, $obSvcId, $obCh, , , $obLay] = AutoDistributionEngineService::validateCandidateAgainstMasterNaker($obCxAsm->load('category', 'subCategory', 'service'));
+        $this->assertTrue($okObCx);
+        $this->assertSame($outboundCall->id, $obSvcId);
+        $this->assertSame('OUTBOND', $obLay);
+
+        $distRes = AutoDistributionEngineService::runDailyDistribution(
+            '2027-01',
+            '2027-01-02',
+            ['QA 2027 SATU'],
+            false,
+            ['INFORMASI' => 2, 'GANGGUAN' => 0, 'KELUHAN' => 1, 'PERMOHONAN' => 0],
+            ['I-CHAT' => 1, 'LAYANAN DM' => 0, 'COMMENT INSTAGRAM' => 0, 'GOOGLE PLAY' => 0, 'INBOUND' => 1, 'EMAIL' => 0, 'OUTBOND' => 0],
+            'layanan'
+        );
+
+        $this->assertSame(4, $distRes['total_inserted']);
+        $this->assertDatabaseHas('sampling_assignments', ['ticket_id' => '900101', 'channel' => 'Digilive']);
+        $this->assertDatabaseHas('sampling_assignments', ['ticket_id' => 'ENAEJ101', 'channel' => 'Inbound']);
+        $this->assertDatabaseHas('sampling_assignments', ['ticket_id' => 'ENAEJ102', 'channel' => 'Email']);
+        $this->assertDatabaseHas('sampling_assignments', ['ticket_id' => 'ENAEJ103', 'channel' => 'Outbound Call']);
+    }
 }

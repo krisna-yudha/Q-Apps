@@ -476,8 +476,9 @@ class QsfImportService
                 'source_layanan' => $rawSourceLayanan,
             ];
 
-            $prevIchatVia = self::extractValue($row, ['ichat_sub_service', 'ichat_via', 'via', 'Via', 'idVia', 'id_via', 'ichat_ticket_id', 'ichat_id']);
-            $prevIsIchat = !empty($prevIchatVia) || str_contains($lowerFile, 'conversation') || str_contains($lowerFile, 'ichat') || str_contains(strtoupper((string)$rawHashtag), '#ICHAT');
+            $rawIchatPrev = self::extractValue($row, ['ichat_ticket_id', 'ichat_id', 'ID Chat', 'id_chat', 'idChat']);
+            $prevIchatCtx = self::resolveRowIchatContext($row, $lowerFile, $rawIchatPrev, $rawHashtag, $rawSourceLayanan);
+            $prevIsIchat = $prevIchatCtx['is_ichat'];
 
             if ($isCrmRaw && (self::isNoResponseCondition($rawSubCategory) || self::isNoResponseCondition($rawCategory))) {
                 $isValid = false;
@@ -958,12 +959,9 @@ class QsfImportService
                 }
 
                 // Channel & iChat sub-service resolution (2027 Rule: Digilive All -> iChat 4 categories; Non-Digilive -> iCRM)
-                $rawIchatViaField = self::extractValue($row, ['ichat_sub_service', 'ichat_via', 'via', 'Via', 'idVia', 'id_via']);
-                $isIchatContext = !empty($rawIchatRef)
-                    || str_contains(strtoupper((string)$rawHashtag), '#ICHAT')
-                    || str_contains($lowerFileImport, 'conversation')
-                    || str_contains($lowerFileImport, 'ichat')
-                    || !empty($rawIchatViaField);
+                $ichatContext = self::resolveRowIchatContext($row, $lowerFileImport, $rawIchatRef, $rawHashtag, $rawSourceLayanan);
+                $rawIchatViaField = $ichatContext['via_field'];
+                $isIchatContext = $ichatContext['is_ichat'];
 
                 if ($isCrmRaw && $isIchatContext) {
                     $ichatViaCanon = \App\Services\Sampling\AutoDistributionEngineService::resolveIchatSubService((object)[
@@ -1688,6 +1686,74 @@ class QsfImportService
     public static function syncAllAgentsFromNaker(): int
     {
         return \App\Services\Sampling\NakerVerificationService::syncAllAgentsFromNaker();
+    }
+
+    /**
+     * Resolve whether a raw CRM row originates from iChat (Digilive) or iCRM (Non-Digilive) per row
+     * so shared batch filenames cannot override explicit iCRM rows.
+     */
+    private static function resolveRowIchatContext(
+        array $row,
+        string $batchLowerFile,
+        ?string $rawIchatRef = null,
+        ?string $rawHashtag = null,
+        ?string $rawSourceLayanan = null
+    ): array {
+        $rowTarikanSource = strtoupper(trim((string)(self::extractValue($row, ['tarikan_source', 'source_system_origin']) ?? '')));
+        $rowSourceFileLower = strtolower(trim((string)(self::extractValue($row, ['source_file', 'source_filename', 'file_name']) ?? '')));
+        $upperHashtag = strtoupper((string)$rawHashtag);
+        $explicitIchatVia = self::extractValue($row, ['ichat_sub_service', 'ichat_via', 'idVia', 'id_via']);
+        $genericVia = self::extractValue($row, ['via', 'Via']);
+        $hasExplicitIchatTag = !empty($rawIchatRef) || str_contains($upperHashtag, '#ICHAT') || !empty($explicitIchatVia);
+
+        $rowIsExplicitIcrmFile = $rowSourceFileLower !== ''
+            && (str_contains($rowSourceFileLower, 'listticketing')
+                || str_contains($rowSourceFileLower, 'ticketingretail')
+                || str_contains($rowSourceFileLower, 'icrm'))
+            && !str_contains($rowSourceFileLower, 'conversation')
+            && !str_contains($rowSourceFileLower, 'ichat');
+
+        $rowIsExplicitIchatFile = $rowSourceFileLower !== ''
+            && (str_contains($rowSourceFileLower, 'conversation') || str_contains($rowSourceFileLower, 'ichat'));
+
+        // Per-row origin strictly precedes batch-level filename
+        if ($rowTarikanSource === 'ICRM' || $rowIsExplicitIcrmFile) {
+            return [
+                'is_ichat'  => $hasExplicitIchatTag,
+                'via_field' => $hasExplicitIchatTag ? ($explicitIchatVia ?: $genericVia) : null,
+            ];
+        }
+
+        if ($rowTarikanSource === 'ICHAT' || $rowIsExplicitIchatFile || $hasExplicitIchatTag) {
+            return [
+                'is_ichat'  => true,
+                'via_field' => $explicitIchatVia ?: $genericVia,
+            ];
+        }
+
+        $batchIsIcrmFile = str_contains($batchLowerFile, 'listticketing')
+            || str_contains($batchLowerFile, 'ticketingretail')
+            || (str_contains($batchLowerFile, 'icrm') && !str_contains($batchLowerFile, 'conversation') && !str_contains($batchLowerFile, 'ichat'));
+        if ($batchIsIcrmFile) {
+            return ['is_ichat' => false, 'via_field' => null];
+        }
+
+        $chanUpper = strtoupper(trim((string)$rawSourceLayanan));
+        $isExplicitNonDigilive = in_array($chanUpper, [
+            'INBOUND', 'EMAIL', 'EMAIL INBOUND', 'EMAIL OUTBOUND',
+            'OUTBOUND CALL', 'OUTBOND CALL', 'OUTBOUND', 'OUTBOND',
+            'PHONE', 'VOICE', 'BACK OFFICE', 'INTERNAL',
+        ], true);
+        if ($isExplicitNonDigilive && empty($genericVia)) {
+            return ['is_ichat' => false, 'via_field' => null];
+        }
+
+        $batchIsIchatFile = str_contains($batchLowerFile, 'conversation') || str_contains($batchLowerFile, 'ichat');
+        $isIchat = $batchIsIchatFile || !empty($genericVia);
+        return [
+            'is_ichat'  => $isIchat,
+            'via_field' => $isIchat ? $genericVia : null,
+        ];
     }
 
     /**

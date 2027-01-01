@@ -788,7 +788,10 @@ class AutoDistributionEngineService
             if (!empty($cso['employee'])) {
                 $asn = $nakerCaches['assignments']->get($cso['employee']->id) ?? null;
                 $svcCode = strtoupper((string)($asn->service?->code ?? ''));
-                if ($svcCode === 'OUTBOUND_CALL' || ($svcCode === '' && $asn->service_id == 6)) {
+                $subSvcUpper = strtoupper(trim((string)($asn->sub_service ?? '')));
+                if ($svcCode === 'OUTBOUND_CALL'
+                    || ($svcCode === '' && $asn->service_id == 6)
+                    || (!str_contains($subSvcUpper, 'EMAIL') && (str_contains($subSvcUpper, 'OUTBOUND') || str_contains($subSvcUpper, 'OUTBOND')))) {
                     return 'OUTBOND';
                 }
                 if (in_array($svcCode, ['EMAIL_INBOUND', 'EMAIL_OUTBOUND', 'EMAIL'], true)) {
@@ -965,12 +968,14 @@ class AutoDistributionEngineService
             return [false, null, null, null, "Tiket Email di-handling oleh agen '{$emp->name}' yang bertugas pada '{$agentMasterChannel}'", null];
         }
 
-        // Telepon (Inbound Call vs Outbound Call)
+        // Telepon (Inbound Call vs Outbound Call, termasuk sub_service 'CSO OUTBOUND - CX' pada NAKER)
         $isAgentOutboundCall = ($agentMasterServiceCode === 'OUTBOUND_CALL'
             || str_contains($agentMasterServiceName, 'OUTBOUND CALL')
             || str_contains($agentMasterServiceName, 'OUTBOND CALL')
             || str_contains($subServiceUpper, 'OUTBOUND CALL')
             || str_contains($subServiceUpper, 'OUTBOND CALL')
+            || (!str_contains($subServiceUpper, 'EMAIL') && (str_contains($subServiceUpper, 'OUTBOUND') || str_contains($subServiceUpper, 'OUTBOND')))
+            || (!str_contains($agentMasterServiceName, 'EMAIL') && (str_contains($agentMasterServiceName, 'OUTBOUND') || str_contains($agentMasterServiceName, 'OUTBOND')))
             || $agentMasterChannel === 'Outbound Call'
             || ($agentMasterServiceCode === '' && $agentServiceId === 6));
         $isAgentInboundCall = ($agentMasterServiceCode === 'INBOUND'
