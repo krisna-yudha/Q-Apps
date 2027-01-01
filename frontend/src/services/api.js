@@ -815,10 +815,11 @@ export const api = {
     return res.data;
   },
 
-  async getExtraQuotaDeficitAnalysis(period = getCurrentPeriod(), evaluator = null) {
+  async getExtraQuotaDeficitAnalysis(period = getCurrentPeriod(), evaluator = null, targetDate = null) {
     try {
       const params = { period };
       if (evaluator && evaluator !== 'all') params.evaluator = evaluator;
+      if (targetDate) params.target_date = targetDate;
       const res = await apiClient.get('/sampling/extra-quota/deficit-analysis', { params });
       return res.data;
     } catch (e) {

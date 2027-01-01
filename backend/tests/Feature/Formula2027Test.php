@@ -602,4 +602,123 @@ class Formula2027Test extends TestCase
         $this->assertDatabaseHas('ca_assessments', ['id' => $rawDone->id]);
         $this->assertDatabaseHas('sampling_assignments', ['ticket_id' => 'ENAEJ902', 'status' => 'COMPLETED']);
     }
+
+    public function test_grant_extra_quota_and_deficit_analysis_align_with_2027_distribution_rules(): void
+    {
+        $smg = Site::create(['code' => 'SMG', 'name' => 'SEMARANG', 'status' => true]);
+        $inbound = Service::create(['code' => 'INBOUND', 'name' => 'Inbound', 'status' => true]);
+        $digilive = Service::create(['code' => 'DIGILIVE', 'name' => 'Digilive', 'status' => true]);
+        $outboundCall = Service::create(['code' => 'OUTBOUND_CALL', 'name' => 'Outbound Call', 'status' => true]);
+
+        $spv = User::create(['name' => 'SPV AUDIT', 'username' => 'spv_audit', 'email' => 'spv@digiqa.id', 'role' => 'supervisor', 'status' => 'active']);
+        User::create(['name' => 'HANI DWI SURYO', 'username' => 'hani.suryo', 'email' => 'hani@digiqa.id', 'role' => 'quality_assurance', 'status' => 'active']);
+
+        $catInfoDig = Category::create(['service_id' => $digilive->id, 'code' => 'INF', 'name' => 'INFORMASI', 'status' => true]);
+        $catKelDig = Category::create(['service_id' => $digilive->id, 'code' => 'KLH', 'name' => 'KELUHAN', 'status' => true]);
+        $catInfoInb = Category::create(['service_id' => $inbound->id, 'code' => 'INF_INB', 'name' => 'INFORMASI', 'status' => true]);
+
+        // Active NAKER Under-Team CSOs
+        $empObCx = Employee::create(['name' => 'DEISSY NUR', 'sip_id' => 'deissy.nur', 'sub_service' => 'CSO OUTBOUND - CX', 'site_id' => $smg->id, 'status' => true]);
+        $empDig = Employee::create(['name' => 'ERIKA SARI', 'sip_id' => 'erika.sari', 'sub_service' => 'CSO DIGILIVE CHAT - MY ICON+', 'site_id' => $smg->id, 'status' => true]);
+        EmployeeAssignment::create(['employee_id' => $empObCx->id, 'service_id' => $inbound->id, 'sub_service' => 'CSO OUTBOUND - CX', 'site_id' => $smg->id, 'status' => true]);
+        EmployeeAssignment::create(['employee_id' => $empDig->id, 'service_id' => $digilive->id, 'sub_service' => 'CSO DIGILIVE CHAT - MY ICON+', 'site_id' => $smg->id, 'status' => true]);
+        NakerVerificationService::syncAllAgentsFromNaker();
+
+        // Extra stale/non-Under-Team agent MUST be ignored by both getDeficitAnalysis and grantExtraQuota
+        Agent::create(['name' => 'LEGACY GHOST', 'nik' => 'legacy.ghost', 'channel' => 'Digilive', 'site_id' => $smg->id, 'cso_classification' => 'VERIFIED_NAKER', 'is_naker_verified' => true]);
+
+        $agObCx = Agent::where('nik', 'deissy.nur')->firstOrFail();
+        $agDig = Agent::where('nik', 'erika.sari')->firstOrFail();
+
+        // 1. Valid H-1 Under-Team CSO OUTBOUND - CX ticket (INFORMASI)
+        CaAssessment::create([
+            'idca' => 'CA-EX-OB', 'ticket_id' => 'ENAEJ888', 'agent_id' => $agObCx->id, 'agent_name' => $agObCx->name,
+            'employee_id' => $empObCx->id, 'site_id' => $smg->id, 'service_id' => $inbound->id, 'category_id' => $catInfoInb->id,
+            'source' => 'CRM_RAW', 'source_layanan' => 'Inbound', 'hashtag' => '#ICRM:ENAEJ888', 'source_file' => 'ListTicketingRetail.xls',
+            'cso_classification' => 'VERIFIED_NAKER', 'is_naker_verified' => true, 'summary' => 'Info billing outbound CX',
+            'transaction_at' => '2027-01-01 10:00:00',
+        ]);
+        // 2. Valid H-1 Under-Team Digilive ticket (KELUHAN)
+        CaAssessment::create([
+            'idca' => 'CA-EX-DIG', 'ticket_id' => '990101', 'ichat_ticket_id' => '990101', 'agent_id' => $agDig->id, 'agent_name' => $agDig->name,
+            'employee_id' => $empDig->id, 'site_id' => $smg->id, 'service_id' => $digilive->id, 'category_id' => $catKelDig->id,
+            'source' => 'CRM_RAW', 'source_layanan' => 'I-Chat', 'hashtag' => '#ICHAT:990101 #ICHAT_VIA:I_CHAT', 'source_file' => 'report-conversation-2027-01-01.xlsx',
+            'cso_classification' => 'VERIFIED_NAKER', 'is_naker_verified' => true, 'summary' => 'Keluhan iChat valid',
+            'transaction_at' => '2027-01-01 10:05:00',
+        ]);
+        // 3. Invalid rows that MUST NOT inflate pool_availability or be granted: Bad Rating + Non-Under-Team + Stale Date
+        CaAssessment::create([
+            'idca' => 'CA-EX-BR', 'ticket_id' => '990102', 'ichat_ticket_id' => '990102', 'agent_id' => $agDig->id, 'agent_name' => $agDig->name,
+            'employee_id' => $empDig->id, 'site_id' => $smg->id, 'service_id' => $digilive->id, 'category_id' => $catInfoDig->id,
+            'source' => 'CRM_RAW', 'source_layanan' => 'I-Chat', 'hashtag' => '#ICHAT:990102 #ICHAT_VIA:I_CHAT', 'is_bad_rating' => true,
+            'cso_classification' => 'VERIFIED_NAKER', 'is_naker_verified' => true, 'transaction_at' => '2027-01-01 10:10:00',
+        ]);
+        CaAssessment::create([
+            'idca' => 'CA-EX-STALE', 'ticket_id' => '990103', 'ichat_ticket_id' => '990103', 'agent_id' => $agDig->id, 'agent_name' => $agDig->name,
+            'employee_id' => $empDig->id, 'site_id' => $smg->id, 'service_id' => $digilive->id, 'category_id' => $catInfoDig->id,
+            'source' => 'CRM_RAW', 'source_layanan' => 'I-Chat', 'hashtag' => '#ICHAT:990103 #ICHAT_VIA:I_CHAT',
+            'cso_classification' => 'VERIFIED_NAKER', 'is_naker_verified' => true, 'transaction_at' => '2026-12-20 10:10:00',
+        ]);
+        CaAssessment::create([
+            'idca' => 'CA-EX-GHOST', 'ticket_id' => '990104', 'ichat_ticket_id' => '990104', 'agent_name' => 'LEGACY GHOST',
+            'site_id' => $smg->id, 'service_id' => $digilive->id, 'category_id' => $catInfoDig->id,
+            'source' => 'CRM_RAW', 'source_layanan' => 'I-Chat', 'hashtag' => '#ICHAT:990104 #ICHAT_VIA:I_CHAT',
+            'cso_classification' => 'VERIFIED_NAKER', 'is_naker_verified' => true, 'transaction_at' => '2027-01-01 10:15:00',
+        ]);
+
+        $ctrl = app(\App\Http\Controllers\Api\SamplingDistributionController::class);
+
+        // getDeficitAnalysis must see ONLY the 2 eligible H-1 Under-Team tickets (1 INFORMASI + 1 KELUHAN)
+        $defReq = Request::create('/api/sampling/extra-quota/deficit-analysis', 'GET', [
+            'period' => '2027-01',
+            'evaluator' => 'HANI.DWI.SURYO',
+            'target_date' => '2027-01-02',
+        ]);
+        $defReq->setUserResolver(static fn () => $spv);
+        $defData = json_decode($ctrl->getDeficitAnalysis($defReq)->getContent(), true);
+        $this->assertTrue($defData['success']);
+        $this->assertSame('2027-01-02', $defData['effective_target_date']);
+        $this->assertSame(1, $defData['pool_availability']['INFORMASI']);
+        $this->assertSame(1, $defData['pool_availability']['KELUHAN']);
+        $this->assertSame(2, $defData['pool_availability']['TOTAL']);
+
+        // Grant +2 extra quota using dot-formatted evaluator name ('HANI.DWI.SURYO') on target_date '2027-01-02'
+        $grantReq = Request::create('/api/sampling/extra-quota/grant', 'POST', [
+            'period' => '2027-01',
+            'evaluator_name' => 'HANI.DWI.SURYO',
+            'extra_count' => 2,
+            'target_date' => '2027-01-02',
+            'reason' => 'Uji keselarasan 2027',
+        ]);
+        $grantReq->setUserResolver(static fn () => $spv);
+        $grantRes = $ctrl->grantExtraQuota($grantReq);
+        $this->assertSame(200, $grantRes->getStatusCode());
+        $grantJson = json_decode($grantRes->getContent(), true);
+        $this->assertSame('HANI DWI SURYO', $grantJson['evaluator_name']);
+        $this->assertSame(2, $grantJson['granted_count']);
+
+        $this->assertDatabaseHas('sampling_assignments', [
+            'ticket_id' => 'ENAEJ888',
+            'service_id' => $outboundCall->id,
+            'channel' => 'Outbound Call',
+            'evaluator_name' => 'HANI DWI SURYO',
+        ]);
+        $this->assertDatabaseHas('sampling_assignments', [
+            'ticket_id' => '990101',
+            'service_id' => $digilive->id,
+            'channel' => 'Digilive',
+            'evaluator_name' => 'HANI DWI SURYO',
+        ]);
+
+        // All eligible Under-Team tickets exhausted -> second call MUST return 422 cleanly (never HTTP 500 or granted=0 success)
+        $grantReq2 = Request::create('/api/sampling/extra-quota/grant', 'POST', [
+            'period' => '2027-01',
+            'evaluator_name' => 'HANI DWI SURYO',
+            'extra_count' => 1,
+            'target_date' => '2027-01-02',
+        ]);
+        $grantReq2->setUserResolver(static fn () => $spv);
+        $grantRes2 = $ctrl->grantExtraQuota($grantReq2);
+        $this->assertSame(422, $grantRes2->getStatusCode());
+    }
 }

@@ -1374,7 +1374,12 @@ class SamplingDistributionController extends Controller
         $dailyTotalFromTargets = array_sum($dailySvc) ?: (array_sum($dailyComp) ?: AutoDistributionEngineService::DAILY_TOTAL_PER_QA);
         $singleDailyTarget = $dailyTotalFromTargets;
 
-        $today = now()->startOfDay();
+        $dateWindow = AutoDistributionEngineService::resolveTargetDateWindow($request->query('target_date'), $periodCode);
+        $targetDateCarbon = $dateWindow['target_date'];
+        $targetDateStr = $dateWindow['target_date_str'];
+        $allowedMaxPastDays = $dateWindow['allowed_max_past_days'];
+        $earliestAllowedDate = $dateWindow['earliest'];
+        $latestAllowedDate = $dateWindow['latest'];
 
         // Ambil semua nama QA aktif dari users, targets, roster, dan assignments
         $qaNamesFromUsers = \App\Models\User::where('role', 'quality_assurance')
@@ -1398,69 +1403,108 @@ class SamplingDistributionController extends Controller
             ->unique()
             ->toArray();
 
-        $allQaNames = collect(array_unique(array_filter(array_merge(
-            $qaNamesFromUsers,
+        $qaCanonicalLookup = SamplingTargetEngineService::buildQaCanonicalLookup(array_merge(
+            $qaNamesFromRoster,
             $qaNamesFromAssignments,
-            $qaNamesFromTargets,
-            $qaNamesFromRoster
+            $qaNamesFromUsers,
+            $qaNamesFromTargets
+        ));
+        $allQaNames = collect(array_unique(array_filter(array_map(
+            fn($qn) => SamplingTargetEngineService::resolveCanonicalQaName((string)$qn, $qaCanonicalLookup),
+            array_merge($qaNamesFromUsers, $qaNamesFromTargets, $qaNamesFromRoster, $qaNamesFromAssignments)
         ))))->values();
 
-        // Ambil tiket hari ini untuk semua QA dalam periode ini
+        // Ambil tiket pada target_date acuan untuk semua QA dalam periode ini
         $allTodayAssignments = SamplingAssignment::where('sampling_period_id', $period->id)
-            ->whereDate('assigned_at', $today)
+            ->whereDate('assigned_at', $targetDateStr)
             ->where('status', '!=', 'CANCELLED')
             ->get();
 
-        // Hitung ketersediaan kandidat mentah di pool cadangan per kategori
-        $assignedTicketIds = SamplingAssignment::where('sampling_period_id', $period->id)
-            ->pluck('ticket_id')
-            ->filter()
-            ->toArray();
-        $assignedAssessmentIds = SamplingAssignment::where('sampling_period_id', $period->id)
-            ->whereNotNull('assessment_id')
-            ->pluck('assessment_id')
-            ->toArray();
+        // Hitung ketersediaan kandidat mentah H-1 yang lolos seluruh filter SOP (NAKER, Under-Team, Eliminasi, & tanggal H-1)
+        $assignedTicketLookup = [];
+        $assignedAssessmentLookup = [];
+        $periodAssignments = SamplingAssignment::with('assessment:id,ticket_id,icrm_ticket_id,ichat_ticket_id,omni_ticket_id,idca')
+            ->where('sampling_period_id', $period->id)
+            ->get(['id', 'ticket_id', 'icrm_ticket_id', 'ichat_ticket_id', 'omni_ticket_id', 'assessment_id']);
+        foreach ($periodAssignments as $pa) {
+            foreach ([$pa->ticket_id, $pa->icrm_ticket_id, $pa->ichat_ticket_id, $pa->omni_ticket_id] as $tk) {
+                $tClean = trim((string)$tk);
+                if ($tClean !== '') $assignedTicketLookup[$tClean] = true;
+            }
+            if (!empty($pa->assessment_id)) {
+                $assignedAssessmentLookup[$pa->assessment_id] = true;
+            }
+            if ($pa->assessment) {
+                $assignedAssessmentLookup[$pa->assessment->id] = true;
+                foreach ([$pa->assessment->ticket_id, $pa->assessment->icrm_ticket_id, $pa->assessment->ichat_ticket_id, $pa->assessment->idca] as $atk) {
+                    $atClean = trim((string)$atk);
+                    if ($atClean !== '') $assignedTicketLookup[$atClean] = true;
+                }
+            }
+        }
 
-        $poolQuery = \App\Models\CaAssessment::where('ca_assessments.source', 'CRM_RAW')
-            ->whereNotIn('ca_assessments.ticket_id', $assignedTicketIds)
-            ->whereNotIn('ca_assessments.id', $assignedAssessmentIds)
-            ->where(function($q) {
-                $q->whereNull('ca_assessments.summary')
-                  ->orWhere(function($sq) {
-                      $sq->where('ca_assessments.summary', 'not like', '%DUMMY%')
-                         ->where('ca_assessments.summary', 'not like', '%TEST%');
-                  });
-            });
+        $smgSiteId = \App\Services\Sampling\NakerVerificationService::getSemarangSiteId();
+        $nakerCaches = \App\Services\Sampling\NakerVerificationService::loadNakerCaches();
+        $underTeamLookup = AutoDistributionEngineService::buildUnderTeamLookup();
+        $underTeamKeySet = $underTeamLookup['key_set'];
+        $eliminationLookup = AutoDistributionEngineService::getEliminationLookup();
 
-        $poolCountsRaw = (clone $poolQuery)
-            ->leftJoin('categories', 'ca_assessments.category_id', '=', 'categories.id')
-            ->leftJoin('sub_categories', 'ca_assessments.sub_category_id', '=', 'sub_categories.id')
-            ->selectRaw("
-                CASE
-                    WHEN UPPER(COALESCE(categories.name, '')) REGEXP 'GANGGUAN|GGN|INCIDENT|TROUBLE' THEN 'GANGGUAN'
-                    WHEN UPPER(COALESCE(categories.name, '')) REGEXP 'KELUHAN|KOMPLAIN|COMPLAINT|KLH' THEN 'KELUHAN'
-                    WHEN UPPER(COALESCE(categories.name, '')) REGEXP 'PERMOHONAN|REQUEST|PASANG|MUTASI' THEN 'PERMOHONAN'
-                    WHEN UPPER(COALESCE(categories.name, '')) REGEXP 'INFORMASI|INFO|BILLING|TAGIHAN' THEN 'INFORMASI'
-                    WHEN UPPER(COALESCE(sub_categories.name, '')) REGEXP '^(GANGGUAN)[[:space:]]*[-:]' THEN 'GANGGUAN'
-                    WHEN UPPER(COALESCE(sub_categories.name, '')) REGEXP '^(KELUHAN)[[:space:]]*[-:]' THEN 'KELUHAN'
-                    WHEN UPPER(COALESCE(sub_categories.name, '')) REGEXP '^(PERMOHONAN)[[:space:]]*[-:]' THEN 'PERMOHONAN'
-                    WHEN UPPER(COALESCE(sub_categories.name, '')) REGEXP '^(INFORMASI)[[:space:]]*[-:]' THEN 'INFORMASI'
-                    WHEN UPPER(COALESCE(sub_categories.name, '')) REGEXP 'GANGGUAN|GGN|LOS|RUSAK|DEVICE DOWN|INTERNET DOWN|PUTUS|NO INTERNET|INTERNET SLOW|LAMBAT|SLOW|RED BLINK|LINK LOSS|PON LOSS|INTERMITTEN|ONT PROBLEM|ONT OFFLINE|MATI TOTAL|CABLE PROBLEM|NO ACCESS|AKSES WEB|KENDALA JARINGAN|KENDALA KONEKSI|KENDALA WIFI|KENDALA INTERNET' THEN 'GANGGUAN'
-                    WHEN UPPER(COALESCE(sub_categories.name, '')) REGEXP 'PASANG BARU|PSB|MUTASI|RELOKASI|PENDAFTARAN|PERMOHONAN' THEN 'PERMOHONAN'
-                    WHEN UPPER(COALESCE(sub_categories.name, '')) REGEXP 'KOMPLAIN|KELUHAN|SLA|ISOLIR|UNISOLIR|REFUND|RESTITUSI|PENGADUAN|PETUGAS|PEMASANGAN|PENGECEKAN NORMAL|KENDALA PELANGGAN|PEMELIHARAAN|PEMAKAIAN TIDAK WAJAR|SUSPECT RESELLING|SETTING ONT|PERANGKAT PELANGGAN|ICON PLAY' THEN 'KELUHAN'
-                    ELSE 'INFORMASI'
-                END as cat, count(*) as total
-            ")
-            ->groupBy('cat')
-            ->pluck('total', 'cat')
-            ->toArray();
-
+        $poolCandidates = AutoDistributionEngineService::queryRawCandidatesForDateWindow($earliestAllowedDate, $latestAllowedDate, $smgSiteId)->get();
         $poolAvailability = [
-            'INFORMASI'  => (int)($poolCountsRaw['INFORMASI'] ?? 0),
-            'GANGGUAN'   => (int)($poolCountsRaw['GANGGUAN'] ?? 0),
-            'KELUHAN'    => (int)($poolCountsRaw['KELUHAN'] ?? 0),
-            'PERMOHONAN' => (int)($poolCountsRaw['PERMOHONAN'] ?? 0),
+            'INFORMASI'  => 0,
+            'GANGGUAN'   => 0,
+            'KELUHAN'    => 0,
+            'PERMOHONAN' => 0,
         ];
+        $seenPoolIds = [];
+        foreach ($poolCandidates as $asm) {
+            $bakuInfo = AutoDistributionEngineService::resolveBakuTicketInfo($asm);
+            $canonTid = $bakuInfo['canonical_id'];
+            $rawTid = trim((string)$asm->ticket_id) ?: (trim((string)$asm->idca) ?: "TCK-{$asm->id}");
+            if (isset($assignedAssessmentLookup[$asm->id])
+                || isset($assignedTicketLookup[$canonTid])
+                || isset($assignedTicketLookup[$rawTid])
+                || isset($seenPoolIds[$canonTid])
+                || isset($seenPoolIds[$rawTid])) {
+                continue;
+            }
+            if (AutoDistributionEngineService::isEliminatedTicket($asm, $eliminationLookup)) {
+                continue;
+            }
+            if (!AutoDistributionEngineService::isValidHumanAgentTicket($asm)) {
+                continue;
+            }
+            [$isValidNaker, , , $valEmpId] = AutoDistributionEngineService::validateCandidateAgainstMasterNaker($asm, $nakerCaches);
+            if (!$isValidNaker) {
+                continue;
+            }
+            if (!empty($underTeamKeySet)) {
+                $empSip = $valEmpId ? ($nakerCaches['employees_by_id'][$valEmpId]?->sip_id ?? null) : ($asm->employee_id ?? null);
+                $csoKeys = AutoDistributionEngineService::getCsoIdentityKeys($empSip, $asm->agent_name, $asm->agent_id);
+                $inUnderTeam = false;
+                foreach ($csoKeys as $ck) {
+                    if (isset($underTeamKeySet[$ck])) {
+                        $inUnderTeam = true;
+                        break;
+                    }
+                }
+                if (!$inUnderTeam) {
+                    continue;
+                }
+            }
+            [$isValidDate] = AutoDistributionEngineService::evaluateTransactionDateForSampling($asm, $targetDateStr, $periodCode, $allowedMaxPastDays);
+            if (!$isValidDate) {
+                continue;
+            }
+
+            $seenPoolIds[$canonTid] = true;
+            $seenPoolIds[$rawTid] = true;
+            $cat = AutoDistributionEngineService::resolveCategoryName($asm);
+            if (!isset($poolAvailability[$cat])) {
+                $poolAvailability[$cat] = 0;
+            }
+            $poolAvailability[$cat]++;
+        }
         $poolAvailability['TOTAL'] = array_sum($poolAvailability);
 
         $evaluatorAnalyses = [];
@@ -1543,17 +1587,23 @@ class SamplingDistributionController extends Controller
 
         // Resolusi target evaluator yang dipilih
         $selectedAnalysis = null;
-        if ($targetEvaluator && isset($evaluatorAnalyses[$targetEvaluator])) {
-            $selectedAnalysis = $evaluatorAnalyses[$targetEvaluator];
-        } elseif (!empty($evaluatorAnalyses)) {
-            // Default: ambil QA yang memiliki defisit pertama, atau QA pertama
+        if ($targetEvaluator) {
+            $canonTarget = SamplingTargetEngineService::resolveCanonicalQaName((string)$targetEvaluator, $qaCanonicalLookup);
+            if (isset($evaluatorAnalyses[$canonTarget])) {
+                $selectedAnalysis = $evaluatorAnalyses[$canonTarget];
+            } elseif (isset($evaluatorAnalyses[$targetEvaluator])) {
+                $selectedAnalysis = $evaluatorAnalyses[$targetEvaluator];
+            }
+        }
+        if (!$selectedAnalysis && !empty($evaluatorAnalyses)) {
             $firstDeficitQa = collect($evaluatorAnalyses)->first(fn($a) => !$a['is_balanced']);
             $selectedAnalysis = $firstDeficitQa ?: reset($evaluatorAnalyses);
         }
 
         $responseData = [
             'period'                    => $periodCode,
-            'today_date'                => $today->format('Y-m-d'),
+            'today_date'                => $targetDateStr,
+            'effective_target_date'     => $targetDateStr,
             'single_daily_target'       => $singleDailyTarget,
             'daily_total_target'        => $singleDailyTarget,
             'daily_composition'         => $dailyComp,
@@ -1606,26 +1656,34 @@ class SamplingDistributionController extends Controller
 
         $targetDate = $request->input('target_date');
 
-        $result = AutoDistributionEngineService::grantExtraQuota(
-            $request->period,
-            $request->evaluator_name,
-            (int)$request->extra_count,
-            $request->reason,
-            $requestId ? (int)$requestId : null,
-            !empty($targetCats) ? $targetCats : null,
-            $targetDate
-        );
+        try {
+            $result = AutoDistributionEngineService::grantExtraQuota(
+                $request->period,
+                $request->evaluator_name,
+                (int)$request->extra_count,
+                $request->reason,
+                $requestId ? (int)$requestId : null,
+                !empty($targetCats) ? $targetCats : null,
+                $targetDate
+            );
 
-        $catText = !empty($targetCats) ? " kategori " . implode(' & ', $targetCats) : "";
-        \App\Services\NotificationService::send([
-            'title'       => "Kuota Tambahan QA Disetujui",
-            'message'     => "Supervisor menyetujui +{$request->extra_count} tiket{$catText} untuk {$request->evaluator_name} (Masa berlaku 1 hari).",
-            'type'        => 'sampling',
-            'action_url'  => '/lembar-sampling-qa',
-            'target_role' => 'quality_assurance',
-        ]);
+            $grantedActual = (int)($result['granted_count'] ?? $request->extra_count);
+            $catText = !empty($targetCats) ? " kategori " . implode(' & ', $targetCats) : "";
+            \App\Services\NotificationService::send([
+                'title'       => "Kuota Tambahan QA Disetujui",
+                'message'     => "Supervisor menyetujui +{$grantedActual} tiket{$catText} untuk " . ($result['evaluator_name'] ?? $request->evaluator_name) . " (Masa berlaku 1 hari).",
+                'type'        => 'sampling',
+                'action_url'  => '/lembar-sampling-qa',
+                'target_role' => 'quality_assurance',
+            ]);
 
-        return response()->json($result);
+            return response()->json($result);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage(),
+            ], 422);
+        }
     }
 
     /**

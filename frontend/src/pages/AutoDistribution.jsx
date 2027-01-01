@@ -1782,7 +1782,11 @@ export const AutoDistribution = () => {
   const fetchDeficitAnalysis = async (targetEvaluator = null) => {
     setLoadingDeficitAnalysis(true);
     try {
-      const res = await api.getExtraQuotaDeficitAnalysis(selectedMonth, targetEvaluator || extraQuotaTargetQa || undefined);
+      const res = await api.getExtraQuotaDeficitAnalysis(
+        selectedMonth,
+        targetEvaluator || extraQuotaTargetQa || undefined,
+        dailyTargetDate || undefined
+      );
       const payload = res?.data || (res?.success ? res : null);
       if (payload) {
         setDeficitAnalysis(payload);
@@ -1901,7 +1905,8 @@ export const AutoDistribution = () => {
         evaluator_name: req.evaluator_name,
         extra_count: req.requested_count || 10,
         reason: req.reason || 'Persetujuan SPV atas permintaan kuota QA',
-        quota_request_id: req.id
+        quota_request_id: req.id,
+        target_date: dailyTargetDate
       });
       if (res?.success) {
         showToast(`Kuota QA ${req.evaluator_name} (+${req.requested_count} tiket) disetujui.`);

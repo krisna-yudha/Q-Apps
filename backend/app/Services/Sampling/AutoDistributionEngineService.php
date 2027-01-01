@@ -1044,6 +1044,201 @@ class AutoDistributionEngineService
      * 4. Klastering A/B/C/D per Week + Auto-Ignore CSO yang sudah achieve.
      * 5. Checklist Sub-Kategori & Pengecualian Distribusi per QA untuk kejar kategori belum achieve.
      */
+    /**
+     * Resolve effective H-1 target date & transaction window consistent across Daily Distribution,
+     * Extra Quota SPV, and Deficit Analysis.
+     */
+    public static function resolveTargetDateWindow(?string $dateStr, string $periodCode): array
+    {
+        if (!empty($dateStr)) {
+            $targetDate = Carbon::parse($dateStr);
+        } else {
+            $latestTx = CaAssessment::where('source', 'CRM_RAW')
+                ->where(function ($q) use ($periodCode) {
+                    $q->where(\Illuminate\Support\Facades\DB::raw("LEFT(COALESCE(measurement_at, transaction_at), 7)"), '=', $periodCode)
+                      ->orWhere('source_file', 'LIKE', "%{$periodCode}%");
+                })
+                ->whereNotNull('transaction_at')
+                ->max('transaction_at');
+
+            if ($latestTx) {
+                $txC = Carbon::parse($latestTx);
+                $targetDate = ($txC->dayOfWeek === Carbon::FRIDAY)
+                    ? $txC->copy()->addDays(3)
+                    : $txC->copy()->addDay();
+            } else {
+                $targetDate = now();
+            }
+        }
+
+        $allowedMaxPastDays = ($targetDate->dayOfWeek === Carbon::MONDAY) ? 3 : 1;
+        return [
+            'target_date'           => $targetDate,
+            'target_date_str'       => $targetDate->format('Y-m-d'),
+            'allowed_max_past_days' => $allowedMaxPastDays,
+            'earliest'              => $targetDate->copy()->subDays($allowedMaxPastDays)->startOfDay()->format('Y-m-d H:i:s'),
+            'latest'                => $targetDate->copy()->subDay()->endOfDay()->format('Y-m-d H:i:s'),
+        ];
+    }
+
+    /**
+     * Build active Under-Team CSO identity key lookup & service groups from latest Master NAKER plotting.
+     */
+    public static function buildUnderTeamLookup(?array $roster = null): array
+    {
+        $underTeamRoster = $roster ?? SamplingTargetEngineService::getUnderTeamRoster();
+        $keySet = [];
+        $byGroup = [
+            'DIGILIVE' => [],
+            'INBOUND'  => [],
+            'EMAIL'    => [],
+            'OUTBOND'  => [],
+        ];
+
+        foreach ($underTeamRoster['all_operational'] as $rosterAg) {
+            $agKeys = self::getCsoIdentityKeys($rosterAg->nik, $rosterAg->name, $rosterAg->id);
+            $g = $rosterAg->service_group ?? 'INBOUND';
+            if (!isset($byGroup[$g])) {
+                $byGroup[$g] = [];
+            }
+            $byGroup[$g][] = ['agent' => $rosterAg, 'keys' => $agKeys];
+            foreach ($agKeys as $uk) {
+                $keySet[$uk] = true;
+            }
+        }
+
+        return [
+            'roster'   => $underTeamRoster,
+            'key_set'  => $keySet,
+            'by_group' => $byGroup,
+        ];
+    }
+
+    /**
+     * Auto-verify unmapped Semarang CRM_RAW assessments inside the active H-1 window against Master NAKER.
+     */
+    public static function autoVerifyRawAssessmentsForWindow(
+        string $earliestAllowedDate,
+        string $latestAllowedDate,
+        array $nakerCaches,
+        ?int $smgSiteId,
+        callable $resolveAgentId
+    ): void {
+        $unmappedRaw = CaAssessment::where('source', 'CRM_RAW')
+            ->where('is_naker_verified', false)
+            ->where(function ($q) use ($earliestAllowedDate, $latestAllowedDate) {
+                $q->whereBetween('transaction_at', [$earliestAllowedDate, $latestAllowedDate])
+                  ->orWhere(function ($sub) use ($earliestAllowedDate, $latestAllowedDate) {
+                      $sub->whereNull('transaction_at')
+                          ->whereBetween('measurement_at', [$earliestAllowedDate, $latestAllowedDate]);
+                  });
+            })
+            ->get();
+
+        foreach ($unmappedRaw as $uRaw) {
+            if (NakerVerificationService::isNonSemarangSiteId((int)($uRaw->site_id ?? 0))
+                || preg_match('/(\.0?1\b|\b(CSO|OB|AS|BO|IB|KOOPS|QA|TL)[\s._]*0?1\b|\bJKT\b|JAKARTA)/i', (string)$uRaw->agent_name)) {
+                continue;
+            }
+            $cso = NakerVerificationService::classifyCso($uRaw->agent_name, $uRaw->employee_id, $nakerCaches);
+            if ($cso['is_naker_verified'] && $cso['is_semarang'] && !NakerVerificationService::isNonSemarangSiteId((int)($cso['site_id'] ?? 0))) {
+                $agId = $resolveAgentId($uRaw);
+                $uRaw->update([
+                    'cso_classification' => NakerVerificationService::CLASSIFICATION_VERIFIED_NAKER,
+                    'is_naker_verified'  => true,
+                    'agent_id'           => $agId ?: $uRaw->agent_id,
+                    'site_id'            => $smgSiteId ?: 1,
+                ]);
+            }
+        }
+    }
+
+    /**
+     * Query eligible Semarang CRM_RAW candidate rows inside the strict H-1 window (shared by Distribution, Extra Quota, & Deficit Analysis).
+     */
+    public static function queryRawCandidatesForDateWindow(string $earliestAllowedDate, string $latestAllowedDate, ?int $smgSiteId = null)
+    {
+        return CaAssessment::where('source', 'CRM_RAW')
+            ->with(['category', 'subCategory'])
+            ->select(
+                'id', 'ticket_id', 'icrm_ticket_id', 'ichat_ticket_id', 'omni_ticket_id', 'idca', 'agent_id', 'employee_id', 'site_id', 'agent_name',
+                'source_layanan', 'source', 'source_ca', 'source_file', 'service_id', 'category_id', 'sub_category_id', 'transaction_at',
+                'measurement_at', 'created_at', 'transaction_duration_seconds', 'cso_classification', 'is_naker_verified', 'is_bad_rating', 'hashtag',
+                'summary', 'customer_name', 'customer_type', 'customer_idpel', 'customer_phone'
+            )
+            ->where('cso_classification', NakerVerificationService::CLASSIFICATION_VERIFIED_NAKER)
+            ->where('is_naker_verified', true)
+            ->where(function ($q) use ($smgSiteId) {
+                if ($smgSiteId) {
+                    $q->where('site_id', $smgSiteId)->orWhereNull('site_id');
+                } else {
+                    $q->where('site_id', 1)->orWhereNull('site_id');
+                }
+            })
+            ->where(function ($q) use ($earliestAllowedDate, $latestAllowedDate) {
+                $q->whereBetween('transaction_at', [$earliestAllowedDate, $latestAllowedDate])
+                  ->orWhere(function ($sub) use ($earliestAllowedDate, $latestAllowedDate) {
+                      $sub->whereNull('transaction_at')
+                          ->whereBetween('measurement_at', [$earliestAllowedDate, $latestAllowedDate]);
+                  });
+            })
+            ->where(function ($q) {
+                $q->where('agent_name', 'not like', '%.01%')
+                  ->where('agent_name', 'not like', '%CSO.01%')
+                  ->where('agent_name', 'not like', '%CSO 01%')
+                  ->where('agent_name', 'not like', '%OB.01%')
+                  ->where('agent_name', 'not like', '%OB 01%')
+                  ->where('agent_name', 'not like', '%BO.01%')
+                  ->where('agent_name', 'not like', '%BO 01%')
+                  ->where('agent_name', 'not like', '%AS.01%')
+                  ->where('agent_name', 'not like', '%JKT%')
+                  ->where('agent_name', 'not like', '%JAKARTA%')
+                  ->where('agent_name', 'not like', '%NOC%')
+                  ->where('agent_name', 'not like', '%NGAOSS%')
+                  ->where('agent_name', 'not like', '%RSBS-INT%');
+            })
+            ->where(function ($q) {
+                $q->where('is_bad_rating', false)->orWhereNull('is_bad_rating');
+            })
+            ->where(function ($q) {
+                self::applyExcludeNgaossTicketFilter($q, 'ticket_id', true);
+                self::applyExcludeNgaossTicketFilter($q, 'icrm_ticket_id', true);
+            })
+            ->where(function ($q) {
+                $q->whereNull('summary')
+                  ->orWhere(function ($sq) {
+                      $sq->where('summary', 'not like', '%TIDAK ADA RESPON%')
+                         ->where('summary', 'not like', '%NO RESPONSE%')
+                         ->where('summary', 'not like', '%NO RESPON%')
+                         ->where('summary', 'not like', '%TIDAK RESPON%')
+                         ->where('summary', 'not like', '%DUMMY%')
+                         ->where('summary', 'not like', '%TEST%');
+                  });
+            })
+            ->whereDoesntHave('subCategory', function ($sq) {
+                $sq->where('name', 'like', '%TIDAK ADA RESPON%')
+                   ->orWhere('name', 'like', '%NO RESPONSE%')
+                   ->orWhere('name', 'like', '%NO RESPON%')
+                   ->orWhere('name', 'like', '%TIDAK RESPON%');
+            });
+    }
+
+    /**
+     * Map canonical 2027 service label (I-CHAT, LAYANAN DM, INBOUND, EMAIL, OUTBOND, ...) to [channelName, serviceId].
+     */
+    public static function resolveCanonicalChannelForLayanan(string $layanan, array $svcIdsByCode, $candidate = null): array
+    {
+        return match ($layanan) {
+            'EMAIL' => ['Email', $svcIdsByCode['EMAIL_INBOUND'] ?? ($svcIdsByCode['EMAIL_OUTBOUND'] ?? ($svcIdsByCode['EMAIL'] ?? ($candidate?->validated_service_id ?? 4)))],
+            'I-CHAT', 'LAYANAN DM', 'COMMENT INSTAGRAM', 'GOOGLE PLAY' => ['Digilive', $svcIdsByCode['DIGILIVE'] ?? ($candidate?->validated_service_id ?? 2)],
+            'OUTBOND' => ['Outbound Call', $svcIdsByCode['OUTBOUND_CALL'] ?? ($candidate?->validated_service_id ?? 6)],
+            default => ['Inbound', $svcIdsByCode['INBOUND'] ?? ($candidate?->validated_service_id ?? 1)],
+        };
+    }
+
+    /**
+     * Distribution Engine V2
+     */
     public static function runDailyDistribution(
         string $periodCode = '2026-08',
         ?string $dateStr = null,
@@ -1336,22 +1531,9 @@ class AutoDistributionEngineService
         $digiliveLockMap = SamplingTargetEngineService::getDigiliveServiceLockMap($period->id);
         $activeLockSlot = ($halfPeriodKey === '2w_awal') ? 's1' : 's2';
 
-        $underTeamKeySet = [];
-        $underTeamByGroup = [
-            'DIGILIVE' => [],
-            'INBOUND'  => [],
-            'EMAIL'    => [],
-            'OUTBOND'  => [],
-        ];
-        foreach ($underTeamRoster['all_operational'] as $rosterAg) {
-            $agKeys = self::getCsoIdentityKeys($rosterAg->nik, $rosterAg->name, $rosterAg->id);
-            $g = $rosterAg->service_group ?? 'INBOUND';
-            if (!isset($underTeamByGroup[$g])) $underTeamByGroup[$g] = [];
-            $underTeamByGroup[$g][] = ['agent' => $rosterAg, 'keys' => $agKeys];
-            foreach ($agKeys as $uk) {
-                $underTeamKeySet[$uk] = true;
-            }
-        }
+        $underTeamLookup = self::buildUnderTeamLookup($underTeamRoster);
+        $underTeamKeySet = $underTeamLookup['key_set'];
+        $underTeamByGroup = $underTeamLookup['by_group'];
 
         $existingAssignments = SamplingAssignment::with(['assessment', 'agent'])->where('sampling_period_id', $period->id)->get();
         $assignedTicketIds = [];
@@ -1499,110 +1681,10 @@ class AutoDistributionEngineService
         }
 
         // Auto-verifikasi instan pada assessment CRM_RAW yang belum ter-link ke NAKER
-        $unmappedRaw = CaAssessment::where('source', 'CRM_RAW')
-            ->where('is_naker_verified', false)
-            ->where(function($q) use ($earliestAllowedDate, $latestAllowedDate) {
-                $q->whereBetween('transaction_at', [$earliestAllowedDate, $latestAllowedDate])
-                  ->orWhere(function($sub) use ($earliestAllowedDate, $latestAllowedDate) {
-                      $sub->whereNull('transaction_at')
-                          ->whereBetween('measurement_at', [$earliestAllowedDate, $latestAllowedDate]);
-                  });
-            })
-            ->get();
-
-        if ($unmappedRaw->isNotEmpty()) {
-            foreach ($unmappedRaw as $uRaw) {
-                // Jangan verifikasi tiket dari Site 2 (Jakarta) atau ber-prefix Jakarta .01
-                if (NakerVerificationService::isNonSemarangSiteId((int)($uRaw->site_id ?? 0)) || preg_match('/(\.0?1\b|\b(CSO|OB|AS|BO|IB|KOOPS|QA|TL)[\s._]*0?1\b|\bJKT\b|JAKARTA)/i', (string)$uRaw->agent_name)) {
-                    continue;
-                }
-                $cso = NakerVerificationService::classifyCso($uRaw->agent_name, $uRaw->employee_id, $nakerCaches);
-                if ($cso['is_naker_verified'] && $cso['is_semarang'] && !NakerVerificationService::isNonSemarangSiteId((int)($cso['site_id'] ?? 0))) {
-                    $agId = $resolveAgentId($uRaw);
-                    $uRaw->update([
-                        'cso_classification' => NakerVerificationService::CLASSIFICATION_VERIFIED_NAKER,
-                        'is_naker_verified'  => true,
-                        'agent_id'           => $agId ?: $uRaw->agent_id,
-                        'site_id'            => $smgSiteId ?: 1,
-                    ]);
-                }
-            }
-        }
+        self::autoVerifyRawAssessmentsForWindow($earliestAllowedDate, $latestAllowedDate, $nakerCaches, $smgSiteId, $resolveAgentId);
 
         // 3. Query all eligible raw CRM assessments from DB across verified sites (excluding TIDAK ADA RESPON)
-        // Strictly filter candidates within the allowed transaction date window [earliestAllowedDate .. latestAllowedDate]
-        // Strictly enforce Site Semarang (site_id: 1, excluding site_id: 2 and Jakarta codes)
-        $allAssessments = CaAssessment::where('source', 'CRM_RAW')
-            ->with(['category', 'subCategory'])
-            ->select(
-                'id', 'ticket_id', 'icrm_ticket_id', 'ichat_ticket_id', 'omni_ticket_id', 'idca', 'agent_id', 'employee_id', 'site_id', 'agent_name',
-                'source_layanan', 'source', 'source_ca', 'source_file', 'service_id', 'category_id', 'sub_category_id', 'transaction_at',
-                'measurement_at', 'created_at', 'transaction_duration_seconds', 'cso_classification', 'is_naker_verified', 'is_bad_rating', 'hashtag',
-                'summary', 'customer_name', 'customer_type', 'customer_idpel', 'customer_phone'
-            )
-            ->where('cso_classification', NakerVerificationService::CLASSIFICATION_VERIFIED_NAKER)
-            ->where('is_naker_verified', true)
-            ->where(function($q) use ($smgSiteId) {
-                if ($smgSiteId) {
-                    $q->where('site_id', $smgSiteId)
-                      ->orWhereNull('site_id');
-                } else {
-                    $q->where('site_id', 1)
-                      ->orWhereNull('site_id');
-                }
-            })
-            ->where(function($q) use ($earliestAllowedDate, $latestAllowedDate) {
-                $q->whereBetween('transaction_at', [$earliestAllowedDate, $latestAllowedDate])
-                  ->orWhere(function($sub) use ($earliestAllowedDate, $latestAllowedDate) {
-                      $sub->whereNull('transaction_at')
-                          ->whereBetween('measurement_at', [$earliestAllowedDate, $latestAllowedDate]);
-                  });
-            })
-            ->where(function($q) {
-                $q->where('agent_name', 'not like', '%.01%')
-                  ->where('agent_name', 'not like', '%CSO.01%')
-                  ->where('agent_name', 'not like', '%CSO 01%')
-                  ->where('agent_name', 'not like', '%OB.01%')
-                  ->where('agent_name', 'not like', '%OB 01%')
-                  ->where('agent_name', 'not like', '%BO.01%')
-                  ->where('agent_name', 'not like', '%BO 01%')
-                  ->where('agent_name', 'not like', '%AS.01%')
-                  ->where('agent_name', 'not like', '%JKT%')
-                  ->where('agent_name', 'not like', '%JAKARTA%')
-                  ->where('agent_name', 'not like', '%NOC%')
-                  ->where('agent_name', 'not like', '%NGAOSS%')
-                  ->where('agent_name', 'not like', '%RSBS-INT%');
-            })
-            ->where(function ($q) {
-                $q->where('is_bad_rating', false)->orWhereNull('is_bad_rating');
-            })
-            ->where(function ($q) {
-                self::applyExcludeNgaossTicketFilter($q, 'ticket_id', true);
-                self::applyExcludeNgaossTicketFilter($q, 'icrm_ticket_id', true);
-            })
-            ->where(function ($q) {
-                $q->where('is_bad_rating', false)->orWhereNull('is_bad_rating');
-            })
-            ->where(function ($q) {
-                self::applyExcludeNgaossTicketFilter($q, 'ticket_id', true);
-                self::applyExcludeNgaossTicketFilter($q, 'icrm_ticket_id', true);
-            })
-            ->where(function($q) {
-                $q->whereNull('summary')
-                  ->orWhere(function($sq) {
-                      $sq->where('summary', 'not like', '%TIDAK ADA RESPON%')
-                         ->where('summary', 'not like', '%NO RESPONSE%')
-                         ->where('summary', 'not like', '%NO RESPON%')
-                         ->where('summary', 'not like', '%TIDAK RESPON%');
-                  });
-            })
-            ->whereDoesntHave('subCategory', function($sq) {
-                $sq->where('name', 'like', '%TIDAK ADA RESPON%')
-                   ->orWhere('name', 'like', '%NO RESPONSE%')
-                   ->orWhere('name', 'like', '%NO RESPON%')
-                   ->orWhere('name', 'like', '%TIDAK RESPON%');
-            })
-            ->get();
+        $allAssessments = self::queryRawCandidatesForDateWindow($earliestAllowedDate, $latestAllowedDate, $smgSiteId)->get();
 
         if ($allAssessments->isEmpty()) {
             throw new \Exception("Tiket transaksi mentah CRM untuk tanggal distribusi {$targetDateString} (skema transaksi H-1) belum tersedia di pool cadangan. Pastikan file tarikan CRM harian terbaru telah diunggah di Modul 7.");
@@ -1795,14 +1877,7 @@ class AutoDistributionEngineService
 
         // Resolusi canonical channel & service_id standar berbasis ID layanan aktual di DB
         $svcIdsByCode = $nakerCaches['services_by_code'] ?? [];
-        $resolveCanonicalChannelInfo = function($layanan, $candidate) use ($svcIdsByCode) {
-            return match ($layanan) {
-                'EMAIL' => ['Email', $svcIdsByCode['EMAIL_INBOUND'] ?? ($svcIdsByCode['EMAIL_OUTBOUND'] ?? ($svcIdsByCode['EMAIL'] ?? ($candidate->validated_service_id ?? 4)))],
-                'I-CHAT', 'LAYANAN DM', 'COMMENT INSTAGRAM', 'GOOGLE PLAY' => ['Digilive', $svcIdsByCode['DIGILIVE'] ?? ($candidate->validated_service_id ?? 2)],
-                'OUTBOND' => ['Outbound Call', $svcIdsByCode['OUTBOUND_CALL'] ?? ($candidate->validated_service_id ?? 6)],
-                default => ['Inbound', $svcIdsByCode['INBOUND'] ?? ($candidate->validated_service_id ?? 1)],
-            };
-        };
+        $resolveCanonicalChannelInfo = fn($layanan, $candidate) => self::resolveCanonicalChannelForLayanan((string)$layanan, $svcIdsByCode, $candidate);
 
         // Helper: Resolve QA Active Cluster for the week
         $resolveQaCluster = function (string $qaName) use ($weeklyRotation): ?string {
@@ -2616,7 +2691,8 @@ class AutoDistributionEngineService
 
     /**
      * SPV Extra Quota Grant (Rule 1):
-     * Grants $extraCount additional tickets to $evaluatorName with 1-day (24-hour) expiration.
+     * Grants $extraCount additional tickets to $evaluatorName with 1-day (24-hour) expiration,
+     * applying the exact same 2027 Under-Team, NAKER Point 5, SPV Digilive Lock, and H-1 rules as runDailyDistribution.
      */
     public static function grantExtraQuota(
         string $periodCode,
@@ -2628,13 +2704,14 @@ class AutoDistributionEngineService
         ?string $targetDateStr = null
     ): array {
         $period = SamplingTargetEngineService::getOrCreatePeriod($periodCode);
+        SamplingTargetEngineService::generatePeriodTargets($periodCode);
         $smgSite = Site::firstOrCreate(['code' => 'SMG'], ['name' => 'SEMARANG', 'status' => true]);
         $smgSiteId = $smgSite?->id;
 
-        $validUntil = now()->addHours(24);
         $now = now();
+        $validUntil = $now->copy()->addHours(24);
 
-        // Normalisasi Target Multi-Kategori (dukungan array atau string comma-separated):
+        // Normalize multi-category targets (accept array or comma-separated string)
         $targetCats = [];
         if (is_array($targetCategory)) {
             $targetCats = array_filter(array_map('strtoupper', array_map('trim', $targetCategory)));
@@ -2644,43 +2721,64 @@ class AutoDistributionEngineService
         $targetCats = array_values(array_filter($targetCats, fn($c) => $c !== 'ALL'));
         $targetCatUpper = !empty($targetCats) ? implode(', ', $targetCats) : null;
 
-        // Tentukan Target Tanggal Sampling H-1 untuk Kuota Tambahan SPV:
-        // Prioritas: parameter targetDateStr -> tanggal transaksi pool terbaru + 1 hari -> hari ini
-        if (!empty($targetDateStr)) {
-            $targetDateCarbon = Carbon::parse($targetDateStr);
-        } else {
-            $latestTx = CaAssessment::where('source', 'CRM_RAW')
-                ->where(function($q) use ($periodCode) {
-                    $q->where(\Illuminate\Support\Facades\DB::raw("LEFT(COALESCE(measurement_at, transaction_at), 7)"), '=', $periodCode)
-                      ->orWhere('source_file', 'LIKE', "%{$periodCode}%");
-                })
-                ->whereNotNull('transaction_at')
-                ->max('transaction_at');
-            if ($latestTx) {
-                $txC = Carbon::parse($latestTx);
-                // Jika transaksi hari Jumat, target hari Senin (+3 hari) atau Sabtu (+1 hari)
-                $targetDateCarbon = ($txC->dayOfWeek === Carbon::FRIDAY) ? $txC->copy()->addDays(3) : $txC->copy()->addDay();
-            } else {
-                $targetDateCarbon = now();
-            }
-        }
+        // Shared H-1 window resolver (identical to runDailyDistribution / getDeficitAnalysis)
+        $dateWindow = self::resolveTargetDateWindow($targetDateStr, $periodCode);
+        $targetDateCarbon = $dateWindow['target_date'];
+        $allowedMaxPastDays = $dateWindow['allowed_max_past_days'];
+        $earliestAllowedDate = $dateWindow['earliest'];
+        $latestAllowedDate = $dateWindow['latest'];
+        $assignedAt = $targetDateCarbon->copy()->setTime($now->hour, $now->minute, $now->second);
 
-        // Aturan Baku KETAT H-1 (Strict H-1 Rule):
-        // Hari Senin: toleransi 3 hari (Jumat, Sabtu, Minggu)
-        // Hari Biasa: toleransi KETAT 1 hari (Strict H-1)
-        $allowedMaxPastDays = ($targetDateCarbon->dayOfWeek === Carbon::MONDAY) ? 3 : 1;
-        $earliestAllowedDate = $targetDateCarbon->copy()->subDays($allowedMaxPastDays)->startOfDay()->format('Y-m-d H:i:s');
-        $latestAllowedDate = $targetDateCarbon->copy()->subDay()->endOfDay()->format('Y-m-d H:i:s'); // Maksimal H-1 (Hari sama / masa depan dieliminasi)
+        // Resolve canonical QA evaluator name across dot/space variants (SamplingTarget / User always takes canonical priority)
+        $allKnownQas = array_values(array_unique(array_merge(
+            [$evaluatorName],
+            \App\Models\User::where('role', 'quality_assurance')->whereNotIn('name', ['QA Lead 1', 'QA.INBOUND'])->pluck('name')->all(),
+            SamplingTarget::where('sampling_period_id', $period->id)->where('type', 'QA')->pluck('evaluator_name')->all()
+        )));
+        $qaCanonicalLookup = SamplingTargetEngineService::buildQaCanonicalLookup($allKnownQas);
+        $canonicalEvaluator = SamplingTargetEngineService::resolveCanonicalQaName($evaluatorName, $qaCanonicalLookup);
 
         $activeAgents = Agent::where('cso_classification', NakerVerificationService::CLASSIFICATION_VERIFIED_NAKER)
             ->where('is_naker_verified', true)
+            ->where(function ($q) {
+                $q->where('name', 'not like', '%.01%')
+                  ->where('name', 'not like', '%CSO.01%')
+                  ->where('name', 'not like', '%OB.01%')
+                  ->where('name', 'not like', '%AS.01%');
+            })
             ->get();
         if ($activeAgents->isEmpty()) {
-            $activeAgents = Agent::all();
+            $activeAgents = Agent::whereNotIn('name', ['VIA MY ICONNET MOBILE', 'VIA BOTIKA', 'VIA PLN MOBILE', 'VIA NGAOSS', 'SYSTEM', 'BOT'])->get();
         }
+        $agentsById = $activeAgents->keyBy('id');
+        $agentsByNik = $activeAgents->keyBy(fn($a) => strtoupper(trim((string)$a->nik)));
+        $agentsByName = $activeAgents->keyBy(fn($a) => strtoupper(trim((string)$a->name)));
+        $employeesById = \App\Models\Employee::pluck('sip_id', 'id');
+        $firstAgentId = $activeAgents->first()?->id ?? 1;
+
+        $resolveExtraAgentId = function ($cand) use ($agentsById, $agentsByNik, $agentsByName, $employeesById, $firstAgentId) {
+            if (!empty($cand->agent_id) && $agentsById->has($cand->agent_id)) return $cand->agent_id;
+            if (!empty($cand->employee_id)) {
+                $empVal = trim((string)$cand->employee_id);
+                if (is_numeric($empVal) && $employeesById->has((int)$empVal)) {
+                    $sipUp = strtoupper(trim((string)$employeesById->get((int)$empVal)));
+                    if ($sipUp !== '' && $agentsByNik->has($sipUp)) return $agentsByNik->get($sipUp)->id;
+                }
+            }
+            if (!empty($cand->agent_name)) {
+                $nameUp = strtoupper(trim((string)$cand->agent_name));
+                if ($agentsByName->has($nameUp)) return $agentsByName->get($nameUp)->id;
+            }
+            return $cand->agent_id ?: $firstAgentId;
+        };
+
+        $nakerCachesExtra = NakerVerificationService::loadNakerCaches();
+        self::autoVerifyRawAssessmentsForWindow($earliestAllowedDate, $latestAllowedDate, $nakerCachesExtra, $smgSiteId, $resolveExtraAgentId);
+
+        $underTeamLookup = self::buildUnderTeamLookup();
+        $underTeamKeySet = $underTeamLookup['key_set'];
 
         $halfPeriodKey = SamplingTargetEngineService::getHalfPeriodKey($targetDateCarbon);
-        // Fetch already assigned tickets in this period & track CSO identities assigned today + 2-week/monthly per evaluator
         $existingAssignments = SamplingAssignment::with(['assessment', 'agent'])->where('sampling_period_id', $period->id)->get();
         $assignedTicketIds = [];
         $assignedAssessmentIds = [];
@@ -2689,8 +2787,8 @@ class AutoDistributionEngineService
         $qaCsoHalfCounts = [];
         $qaCsoMonthlyCounts = [];
 
-        $resolveExtraCsoKeys = function($obj, ?int $agId = null) use ($activeAgents): array {
-            $ag = $agId ? $activeAgents->firstWhere('id', $agId) : ($obj->agent ?? null);
+        $resolveExtraCsoKeys = function ($obj, ?int $agId = null) use ($agentsById): array {
+            $ag = $agId ? $agentsById->get($agId) : ($obj->agent ?? null);
             return self::getCsoIdentityKeys(
                 $ag?->nik ?? ($obj->employee_id ?? null),
                 $ag?->name ?? ($obj->agent_name ?? null),
@@ -2715,7 +2813,8 @@ class AutoDistributionEngineService
 
             if ($ea->status !== 'CANCELLED') {
                 $eaKeys = $resolveExtraCsoKeys($ea, $ea->agent_id);
-                $isSameQa = strcasecmp(trim((string)$ea->evaluator_name), trim((string)$evaluatorName)) === 0;
+                $eaCanonQa = SamplingTargetEngineService::resolveCanonicalQaName($ea->evaluator_name, $qaCanonicalLookup);
+                $isSameQa = strcasecmp($eaCanonQa, $canonicalEvaluator) === 0;
                 $isSameHalf = ($ea->assigned_at ? SamplingTargetEngineService::getHalfPeriodKey($ea->assigned_at) : '2w_awal') === $halfPeriodKey;
 
                 if ($ea->assigned_at && $ea->assigned_at->isSameDay($targetDateCarbon)) {
@@ -2740,7 +2839,8 @@ class AutoDistributionEngineService
         // Merge persistent sticky locks for this evaluator in active Target 1 / Target 2
         $stickyMapExtra = SamplingTargetEngineService::getStickyLockedMap($period);
         foreach (($stickyMapExtra['per_qa'] ?? []) as $sQa => $halves) {
-            if (strcasecmp(trim((string)$sQa), trim((string)$evaluatorName)) !== 0) continue;
+            $canonLockedQa = SamplingTargetEngineService::resolveCanonicalQaName((string)$sQa, $qaCanonicalLookup);
+            if (strcasecmp($canonLockedQa, $canonicalEvaluator) !== 0) continue;
             foreach (($halves[$halfPeriodKey] ?? []) as $ck => $isL) {
                 if ($isL && ($qaCsoHalfCounts[$ck] ?? 0) < 1) {
                     $qaCsoHalfCounts[$ck] = 1;
@@ -2751,72 +2851,25 @@ class AutoDistributionEngineService
             }
         }
 
-        // Get unassigned raw CRM assessments (strictly excluding TIDAK ADA RESPON, DUMMY/TEST, Jakarta site, and lampau tickets)
-        $candidateQuery = CaAssessment::where('source', 'CRM_RAW')
-            ->with(['category', 'subCategory'])
-            ->where('cso_classification', NakerVerificationService::CLASSIFICATION_VERIFIED_NAKER)
-            ->where('is_naker_verified', true)
-            ->where(function($q) use ($smgSiteId) {
-                if ($smgSiteId) {
-                    $q->where('site_id', $smgSiteId)->orWhereNull('site_id');
-                } else {
-                    $q->where('site_id', 1)->orWhereNull('site_id');
-                }
-            })
-            ->where(function($q) {
-                $q->where('agent_name', 'not like', '%.01%')
-                  ->where('agent_name', 'not like', '%CSO.01%')
-                  ->where('agent_name', 'not like', '%CSO 01%')
-                  ->where('agent_name', 'not like', '%OB.01%')
-                  ->where('agent_name', 'not like', '%OB 01%')
-                  ->where('agent_name', 'not like', '%BO.01%')
-                  ->where('agent_name', 'not like', '%BO 01%')
-                  ->where('agent_name', 'not like', '%AS.01%')
-                  ->where('agent_name', 'not like', '%JKT%')
-                  ->where('agent_name', 'not like', '%JAKARTA%')
-                  ->where('agent_name', 'not like', '%NOC%')
-                  ->where('agent_name', 'not like', '%NGAOSS%')
-                  ->where('agent_name', 'not like', '%RSBS-INT%');
-            })
-            ->where(function ($q) {
-                $q->where('is_bad_rating', false)->orWhereNull('is_bad_rating');
-            })
-            ->where(function ($q) {
-                self::applyExcludeNgaossTicketFilter($q, 'ticket_id', true);
-                self::applyExcludeNgaossTicketFilter($q, 'icrm_ticket_id', true);
-            })
-            ->where(function($q) use ($earliestAllowedDate, $latestAllowedDate) {
-                $q->whereBetween('transaction_at', [$earliestAllowedDate, $latestAllowedDate])
-                  ->orWhere(function($sub) use ($earliestAllowedDate, $latestAllowedDate) {
-                      $sub->whereNull('transaction_at')
-                          ->whereBetween('measurement_at', [$earliestAllowedDate, $latestAllowedDate]);
-                  });
-            })
-            ->where(function($q) {
-                $q->whereNull('summary')
-                  ->orWhere(function($sq) {
-                      $sq->where('summary', 'not like', '%TIDAK ADA RESPON%')
-                         ->where('summary', 'not like', '%NO RESPONSE%')
-                         ->where('summary', 'not like', '%NO RESPON%')
-                         ->where('summary', 'not like', '%TIDAK RESPON%')
-                         ->where('summary', 'not like', '%DUMMY%')
-                         ->where('summary', 'not like', '%TEST%');
-                  });
-            })
-            ->whereDoesntHave('subCategory', function($sq) {
-                $sq->where('name', 'like', '%TIDAK ADA RESPON%')
-                   ->orWhere('name', 'like', '%NO RESPONSE%')
-                   ->orWhere('name', 'like', '%NO RESPON%')
-                   ->orWhere('name', 'like', '%TIDAK RESPON%');
-            });
-
-        $candidates = $candidateQuery->get()->shuffle();
+        $candidates = self::queryRawCandidatesForDateWindow($earliestAllowedDate, $latestAllowedDate, $smgSiteId)->get()->shuffle();
 
         $seenCandidates = [];
         $eliminationLookup = self::getEliminationLookup();
-        $nakerCachesExtra = NakerVerificationService::loadNakerCaches();
 
-        $availableCandidates = $candidates->filter(function($asm) use ($assignedTicketIds, $assignedAssessmentIds, &$seenCandidates, $eliminationLookup, $targetCatUpper, $nakerCachesExtra, $targetDateCarbon, $periodCode, $allowedMaxPastDays) {
+        $availableCandidates = $candidates->filter(function ($asm) use (
+            $assignedTicketIds,
+            $assignedAssessmentIds,
+            &$seenCandidates,
+            $eliminationLookup,
+            $nakerCachesExtra,
+            $targetDateCarbon,
+            $periodCode,
+            $allowedMaxPastDays,
+            $targetCats,
+            $underTeamKeySet,
+            $resolveExtraAgentId,
+            $resolveExtraCsoKeys
+        ) {
             $bakuInfo = self::resolveBakuTicketInfo($asm);
             $canonicalTid = $bakuInfo['canonical_id'];
             $tid = trim((string)$asm->ticket_id) ?: (trim((string)$asm->idca) ?: "TCK-{$asm->id}");
@@ -2837,13 +2890,30 @@ class AutoDistributionEngineService
             }
 
             // Validasi ketat kesesuaian data tiket dan layanan Master NAKER agen
-            [$isValidNaker, $valSvcId, $valChan, $valEmpId] = self::validateCandidateAgainstMasterNaker($asm, $nakerCachesExtra);
+            [$isValidNaker, $valSvcId, $valChan, $valEmpId, , $valLayanan] = self::validateCandidateAgainstMasterNaker($asm, $nakerCachesExtra);
             if (!$isValidNaker) {
                 return false;
             }
             $asm->validated_service_id = $valSvcId;
             $asm->validated_channel = $valChan;
             $asm->validated_employee_id = $valEmpId;
+            $asm->validated_layanan = $valLayanan;
+
+            // Strict Under-Team NAKER roster check (match runDailyDistribution base pool)
+            if (!empty($underTeamKeySet)) {
+                $candAgId = $resolveExtraAgentId($asm);
+                $csoKeys = $resolveExtraCsoKeys($asm, $candAgId);
+                $inUnderTeam = false;
+                foreach ($csoKeys as $ck) {
+                    if (isset($underTeamKeySet[$ck])) {
+                        $inUnderTeam = true;
+                        break;
+                    }
+                }
+                if (!$inUnderTeam) {
+                    return false;
+                }
+            }
 
             // Exclude dummy or test tickets
             $tidUpper = strtoupper($tid);
@@ -2862,8 +2932,7 @@ class AutoDistributionEngineService
                 return false;
             }
 
-            // Validasi kelayakan tanggal transaksi untuk mitigasi kuota harian (cegah tiket terpaut lampau)
-            [$isValidDate, $daysGap, $dateTier] = self::evaluateTransactionDateForSampling(
+            [$isValidDate, , $dateTier] = self::evaluateTransactionDateForSampling(
                 $asm,
                 $targetDateCarbon->format('Y-m-d'),
                 $periodCode,
@@ -2874,7 +2943,6 @@ class AutoDistributionEngineService
             }
             $asm->sampling_date_tier = $dateTier;
 
-            // Target Category Filter (Multi-kategori)
             if (!empty($targetCats)) {
                 $cat = self::resolveCategoryName($asm);
                 if (!in_array(strtoupper($cat), $targetCats)) {
@@ -2911,25 +2979,31 @@ class AutoDistributionEngineService
             $quotaPerCategory[$tc] = $basePerCat + ($idx < $remainder ? 1 : 0);
         }
 
-        // Track current channel count for this evaluator
+        $evalClean = str_replace(' ', '.', strtoupper(trim($canonicalEvaluator)));
+        $evalWithSpace = str_replace('.', ' ', strtoupper(trim($canonicalEvaluator)));
+
         $currentEvaluatorChannels = SamplingAssignment::where('sampling_period_id', $period->id)
-            ->where('evaluator_name', $evaluatorName)
+            ->where(function ($q) use ($canonicalEvaluator, $evaluatorName, $evalClean, $evalWithSpace) {
+                $q->where('evaluator_name', $canonicalEvaluator)
+                  ->orWhere('evaluator_name', $evaluatorName)
+                  ->orWhere('evaluator_name', $evalClean)
+                  ->orWhere('evaluator_name', $evalWithSpace);
+            })
+            ->where('status', '!=', 'CANCELLED')
             ->selectRaw('channel, count(*) as cnt')
             ->groupBy('channel')
             ->pluck('cnt', 'channel')
             ->toArray();
 
-        // Sort candidates PER KATEGORI agar kanal prioritas (iChat/Digilive) tidak memonopoli kategori lain
         $sortedCandidatesByCat = [];
         foreach ($effectiveTargetCats as $tc) {
             $catCandidates = $availableCandidates->filter(fn($a) => strtoupper(self::resolveCategoryName($a)) === strtoupper($tc));
-            $sorted = $catCandidates->map(function($asm) use ($currentEvaluatorChannels) {
+            $sorted = $catCandidates->map(function ($asm) use ($currentEvaluatorChannels) {
                 $chan = self::resolveChannel($asm->source_layanan ?: $asm->source_ca);
                 $hashtag = strtoupper((string)($asm->hashtag ?? ''));
                 $sourceFile = strtoupper((string)($asm->source_file ?? ''));
                 $sourceLay = strtoupper((string)($asm->source_layanan ?? ''));
 
-                // Klasifikasi Prioritas Kanal (Formula 2027: Tier 1 iChat Digilive All -> Tier 2 iCRM Non-Digilive; tanpa Omni & Back Office):
                 $isIchat = str_contains($hashtag, '#ICHAT') || str_contains($sourceFile, 'ICHAT') || str_contains($sourceFile, 'CONVERSATION') || str_contains($sourceLay, 'ICHAT') || str_contains($sourceLay, 'I-CHAT') || str_contains($sourceLay, 'LAYANAN DM') || str_contains($sourceLay, 'COMMENT INSTAGRAM') || str_contains($sourceLay, 'GOOGLE PLAY') || !empty($asm->ichat_ticket_id);
                 $isDigilive = ($chan === 'Digilive') || str_contains($sourceLay, 'DIGILIVE') || $isIchat;
 
@@ -2944,16 +3018,13 @@ class AutoDistributionEngineService
                     'date_tier'     => $asm->sampling_date_tier ?? 1,
                     'rand'          => mt_rand(1, 10000),
                 ];
-            })->sort(function($a, $b) {
-                // 1. Prioritas Kanal (Tier 1: iChat -> Tier 2: Digilive Omni -> Tier 3: Lainnya)
+            })->sort(function ($a, $b) {
                 if ($a['priority_tier'] !== $b['priority_tier']) {
                     return $a['priority_tier'] <=> $b['priority_tier'];
                 }
-                // 2. Date Tier (H-1 terlebih dahulu)
                 if ($a['date_tier'] !== $b['date_tier']) {
                     return $a['date_tier'] <=> $b['date_tier'];
                 }
-                // 3. Random within tier
                 return $a['rand'] <=> $b['rand'];
             })->values();
 
@@ -2966,12 +3037,135 @@ class AutoDistributionEngineService
 
         $digiliveLockMapExtra = SamplingTargetEngineService::getDigiliveServiceLockMap($period->id);
         $activeLockSlotExtra = ($halfPeriodKey === '2w_awal') ? 's1' : 's2';
+        $svcIdsByCodeExtra = $nakerCachesExtra['services_by_code'] ?? [];
 
-        // Strict anti-double sampling per QA: maksimal 1 tiket per CSO per QA per hari, & utamakan CSO belum tersampling di 2-week berjalan
         $rawPeriodSvcCaps = $period->daily_service_composition ?: self::getDefaultServiceTargetsForDate($targetDateCarbon);
         $periodSvcCaps = self::normalizeServiceTargetsMap($rawPeriodSvcCaps);
         $hasActiveSvcFilter = array_sum(array_map('intval', $periodSvcCaps)) > 0;
-        $isUnderTeamDefaultExtra = self::isDefaultOrLegacyServicePreset($rawPeriodSvcCaps) || self::isDefaultOrLegacyServicePreset($periodSvcCaps);
+
+        $tryPickExtraCandidate = function ($candObj, string $tc, int $svcFilterPass) use (
+            &$assignedTicketIds,
+            &$assignedAssessmentIds,
+            &$agentsAssignedToday,
+            &$qaAgentsAssignedToday,
+            &$qaCsoHalfCounts,
+            &$qaCsoMonthlyCounts,
+            &$currentEvaluatorChannels,
+            &$recordsToInsert,
+            &$granted,
+            &$grantedPerCat,
+            $resolveExtraAgentId,
+            $resolveExtraCsoKeys,
+            $nakerCachesExtra,
+            $digiliveLockMapExtra,
+            $activeLockSlotExtra,
+            $hasActiveSvcFilter,
+            $periodSvcCaps,
+            $targetCats,
+            $reason,
+            $period,
+            $canonicalEvaluator,
+            $smgSiteId,
+            $svcIdsByCodeExtra,
+            $validUntil,
+            $assignedAt,
+            $now,
+            $requestId
+        ): bool {
+            $asm = $candObj['asm'];
+            $bakuInfo = self::resolveBakuTicketInfo($asm);
+            $canonicalTid = $bakuInfo['canonical_id'];
+            $rawTid = trim((string)$asm->ticket_id) ?: (trim((string)$asm->idca) ?: "TCK-{$asm->id}");
+
+            if (isset($assignedTicketIds[$canonicalTid]) || isset($assignedTicketIds[$rawTid]) || isset($assignedAssessmentIds[$asm->id])) {
+                return false;
+            }
+
+            $candAgId = $resolveExtraAgentId($asm);
+            $candCsoKeys = $resolveExtraCsoKeys($asm, $candAgId);
+            $layanan = self::resolveLayanan($asm, $nakerCachesExtra);
+            if ($layanan === 'BACK OFFICE') {
+                return false;
+            }
+
+            $lockedIchatExtra = $digiliveLockMapExtra[(int)$candAgId][$activeLockSlotExtra] ?? null;
+            if ($lockedIchatExtra !== null && strcasecmp(self::resolveIchatSubService($asm), $lockedIchatExtra) !== 0) {
+                return false;
+            }
+
+            if ($svcFilterPass === 1 && $hasActiveSvcFilter && (int)($periodSvcCaps[$layanan] ?? 0) <= 0) {
+                return false;
+            }
+
+            $maxQaTodayForCso = 0;
+            $maxHalfQaForCso = 0;
+            $maxMonthlyQaForCso = 0;
+            foreach ($candCsoKeys as $ck) {
+                if (($qaAgentsAssignedToday[$ck] ?? 0) > $maxQaTodayForCso) $maxQaTodayForCso = $qaAgentsAssignedToday[$ck];
+                if (($qaCsoHalfCounts[$ck] ?? 0) > $maxHalfQaForCso) $maxHalfQaForCso = $qaCsoHalfCounts[$ck];
+                if (($qaCsoMonthlyCounts[$ck] ?? 0) > $maxMonthlyQaForCso) $maxMonthlyQaForCso = $qaCsoMonthlyCounts[$ck];
+            }
+            if ($maxQaTodayForCso >= 1 || $maxHalfQaForCso >= 1 || $maxMonthlyQaForCso >= self::MAX_PER_AGENT_PER_QA_MONTHLY) {
+                return false;
+            }
+
+            [$canonicalChannel, $canonicalSvcId] = self::resolveCanonicalChannelForLayanan($layanan, $svcIdsByCodeExtra, $asm);
+            $catName = self::resolveCategoryName($asm);
+            $catTag = !empty($targetCats) ? " [Kategori: {$catName}]" : "";
+            $spvPrefix = $reason ? "Kuota Tambahan SPV (1 Hari){$catTag}: {$reason}" : "Kuota Tambahan SPV (1 Hari){$catTag}";
+            $fullNotes = self::buildAssignmentNotes($layanan, $bakuInfo, $asm, $spvPrefix);
+
+            $recordsToInsert[] = [
+                'sampling_period_id' => $period->id,
+                'ticket_id'          => $canonicalTid,
+                'icrm_ticket_id'     => $bakuInfo['icrm_id'] ?? ($asm->icrm_ticket_id ?? null),
+                'ichat_ticket_id'    => $bakuInfo['ichat_id'] ?? ($asm->ichat_ticket_id ?? null),
+                'omni_ticket_id'     => $bakuInfo['omni_id'] ?? ($asm->omni_id ?? null),
+                'agent_id'           => $candAgId,
+                'evaluator_name'     => $canonicalEvaluator,
+                'service_id'         => $canonicalSvcId,
+                'site_id'            => $smgSiteId,
+                'channel'            => $canonicalChannel,
+                'category_name'      => $catName,
+                'sub_category_name'  => self::resolveSubCategoryName($asm),
+                'customer_name'      => $asm->customer_name ?: null,
+                'customer_type'      => $bakuInfo['customer_type'] ?? ($asm->customer_type ?? null),
+                'customer_idpel'     => $bakuInfo['customer_idpel'] ?? ($asm->customer_idpel ?? null),
+                'customer_phone'     => $asm->customer_phone ?: null,
+                'cso_classification' => 'VERIFIED_NAKER',
+                'is_naker_verified'  => true,
+                'assignment_type'    => 'ADDITIONAL',
+                'is_extra_quota'     => true,
+                'valid_until'        => $validUntil,
+                'status'             => 'ASSIGNED',
+                'assessment_id'      => $asm->id,
+                'score_ca'           => null,
+                'fcr'                => null,
+                'notes'              => $fullNotes,
+                'assigned_at'        => $assignedAt,
+                'started_at'         => null,
+                'completed_at'       => null,
+                'hold_at'            => null,
+                'abandoned_at'       => null,
+                'quota_request_id'   => $requestId,
+                'created_at'         => $now,
+                'updated_at'         => $now,
+            ];
+
+            $assignedTicketIds[$canonicalTid] = true;
+            $assignedTicketIds[$rawTid] = true;
+            $assignedAssessmentIds[$asm->id] = true;
+            foreach ($candCsoKeys as $ck) {
+                $agentsAssignedToday[$ck] = ($agentsAssignedToday[$ck] ?? 0) + 1;
+                $qaAgentsAssignedToday[$ck] = ($qaAgentsAssignedToday[$ck] ?? 0) + 1;
+                $qaCsoHalfCounts[$ck] = ($qaCsoHalfCounts[$ck] ?? 0) + 1;
+                $qaCsoMonthlyCounts[$ck] = ($qaCsoMonthlyCounts[$ck] ?? 0) + 1;
+            }
+            $currentEvaluatorChannels[$canonicalChannel] = ($currentEvaluatorChannels[$canonicalChannel] ?? 0) + 1;
+            $granted++;
+            $grantedPerCat[$tc]++;
+            return true;
+        };
 
         for ($svcFilterPass = 1; $svcFilterPass <= 2; $svcFilterPass++) {
             if ($granted >= $extraCount) break;
@@ -2988,117 +3182,17 @@ class AutoDistributionEngineService
 
                     $cList = $sortedCandidatesByCat[$tc] ?? collect();
                     foreach ($cList as $idx => $candObj) {
-                        $asm = $candObj['asm'];
-                        $bakuInfo = self::resolveBakuTicketInfo($asm);
-                        $canonicalTid = $bakuInfo['canonical_id'];
-                        $rawTid = trim((string)$asm->ticket_id) ?: (trim((string)$asm->idca) ?: "TCK-{$asm->id}");
-
-                        // Jangan ambil jika sudah di-assign di pass sebelumnya
-                        if (isset($assignedTicketIds[$canonicalTid]) || isset($assignedTicketIds[$rawTid]) || isset($assignedAssessmentIds[$asm->id])) {
-                            continue;
+                        if ($tryPickExtraCandidate($candObj, $tc, $svcFilterPass)) {
+                            $progressMade = true;
+                            $sortedCandidatesByCat[$tc]->forget($idx);
+                            break;
                         }
-
-                        $candAgId = $asm->agent_id ?: ($activeAgents->first()->id ?? 1);
-                        $candCsoKeys = $resolveExtraCsoKeys($asm, $candAgId);
-                        $layanan = self::resolveLayanan($asm, $nakerCachesExtra);
-                        if ($layanan === 'BACK OFFICE') continue;
-
-                        $lockedIchatExtra = $digiliveLockMapExtra[(int)$candAgId][$activeLockSlotExtra] ?? null;
-                        if ($lockedIchatExtra !== null && strcasecmp(self::resolveIchatSubService($asm), $lockedIchatExtra) !== 0) {
-                            continue;
-                        }
-
-                        // Pada pass 1 hormati komposisi layanan aktif
-                        if ($svcFilterPass === 1 && $hasActiveSvcFilter && (int)($periodSvcCaps[$layanan] ?? 0) <= 0) {
-                            continue;
-                        }
-
-                        // Ketat per QA: max 1x CSO/hari & STRICT 0x only di Target 1 / Target 2 (melekat)
-                        $maxQaTodayForCso = 0;
-                        $maxHalfQaForCso = 0;
-                        $maxMonthlyQaForCso = 0;
-                        foreach ($candCsoKeys as $ck) {
-                            if (($qaAgentsAssignedToday[$ck] ?? 0) > $maxQaTodayForCso) $maxQaTodayForCso = $qaAgentsAssignedToday[$ck];
-                            if (($qaCsoHalfCounts[$ck] ?? 0) > $maxHalfQaForCso) $maxHalfQaForCso = $qaCsoHalfCounts[$ck];
-                            if (($qaCsoMonthlyCounts[$ck] ?? 0) > $maxMonthlyQaForCso) $maxMonthlyQaForCso = $qaCsoMonthlyCounts[$ck];
-                        }
-                        if ($maxQaTodayForCso >= 1 || $maxHalfQaForCso >= 1 || $maxMonthlyQaForCso >= self::MAX_PER_AGENT_PER_QA_MONTHLY) {
-                            continue;
-                        }
-
-                        $channel = $candObj['chan'];
-                        $tid = $canonicalTid;
-                        $catName = self::resolveCategoryName($asm);
-
-                        $refNotes = ["Layanan: {$layanan}"];
-                        if (!empty($bakuInfo['icrm_id']) && self::isValidIcrmTicketId($bakuInfo['icrm_id']) && $bakuInfo['baku_type'] !== 'ICRM') {
-                            $refNotes[] = "Ref iCRM: {$bakuInfo['icrm_id']}";
-                        }
-
-                        $catTag = !empty($targetCats) ? " [Kategori: {$catName}]" : "";
-                        $spvPrefix = $reason ? "Kuota Tambahan SPV (1 Hari){$catTag}: {$reason}" : "Kuota Tambahan SPV (1 Hari){$catTag}";
-                        $fullNotes = self::buildAssignmentNotes($layanan, $bakuInfo, $asm, $spvPrefix);
-
-                        $recordsToInsert[] = [
-                            'sampling_period_id' => $period->id,
-                            'ticket_id'          => $tid,
-                            'icrm_ticket_id'     => $bakuInfo['icrm_id'] ?? ($asm->icrm_ticket_id ?? null),
-                            'ichat_ticket_id'    => $bakuInfo['ichat_id'] ?? ($asm->ichat_ticket_id ?? null),
-                            'omni_ticket_id'     => $bakuInfo['omni_id'] ?? ($asm->omni_id ?? null),
-                            'agent_id'           => $candAgId,
-                            'evaluator_name'     => $evaluatorName,
-                            'service_id'         => $asm->validated_service_id ?: $asm->service_id,
-                            'site_id'            => $smgSiteId,
-                            'channel'            => $asm->validated_channel ?: ($bakuInfo['is_digilive'] ? 'Digilive' : $channel),
-                            'category_name'      => $catName,
-                            'sub_category_name'  => self::resolveSubCategoryName($asm),
-                            'customer_name'      => $asm->customer_name ?: null,
-                            'customer_type'      => $bakuInfo['customer_type'] ?? ($asm->customer_type ?? null),
-                            'customer_idpel'     => $bakuInfo['customer_idpel'] ?? ($asm->customer_idpel ?? null),
-                            'customer_phone'     => $asm->customer_phone ?: null,
-                            'cso_classification' => 'VERIFIED_NAKER',
-                            'is_naker_verified'  => true,
-                            'assignment_type'    => 'ADDITIONAL',
-                            'is_extra_quota'     => true,
-                            'valid_until'        => $validUntil,
-                            'status'             => 'ASSIGNED',
-                            'assessment_id'      => $asm->id,
-                            'score_ca'           => null,
-                            'fcr'                => null,
-                            'notes'              => $fullNotes,
-                            'assigned_at'        => $now,
-                            'started_at'         => null,
-                            'completed_at'       => null,
-                            'hold_at'            => null,
-                            'abandoned_at'       => null,
-                            'quota_request_id'   => $requestId,
-                            'created_at'         => $now,
-                            'updated_at'         => $now,
-                        ];
-
-                        $assignedTicketIds[$canonicalTid] = true;
-                        $assignedTicketIds[$rawTid] = true;
-                        $assignedAssessmentIds[$asm->id] = true;
-                        foreach ($candCsoKeys as $ck) {
-                            $agentsAssignedToday[$ck] = ($agentsAssignedToday[$ck] ?? 0) + 1;
-                            $qaAgentsAssignedToday[$ck] = ($qaAgentsAssignedToday[$ck] ?? 0) + 1;
-                            $qaCsoHalfCounts[$ck] = ($qaCsoHalfCounts[$ck] ?? 0) + 1;
-                            $qaCsoMonthlyCounts[$ck] = ($qaCsoMonthlyCounts[$ck] ?? 0) + 1;
-                        }
-                        $currentEvaluatorChannels[$channel] = ($currentEvaluatorChannels[$channel] ?? 0) + 1;
-                        $granted++;
-                        $grantedPerCat[$tc]++;
-                        $progressMade = true;
-
-                        $sortedCandidatesByCat[$tc]->forget($idx);
-                        break;
                     }
                 }
             }
         }
 
-        // Fallback pass: jika kuota belum genap $extraCount, penuhi dari kategori terpilih lainnya
-        // tetap mematuhi multi-key CSO identity (maks 1x/CSO/hari per QA & cap bulanan QA).
+        // Fallback pass: penuhi sisa kuota dengan tetap memprioritaskan komposisi layanan aktif pada pass 1
         if ($granted < $extraCount) {
             for ($svcPass = 1; $svcPass <= 2; $svcPass++) {
                 if ($granted >= $extraCount) break;
@@ -3108,101 +3202,16 @@ class AutoDistributionEngineService
                     $cList = $sortedCandidatesByCat[$tc] ?? collect();
                     foreach ($cList as $idx => $candObj) {
                         if ($granted >= $extraCount) break;
-
-                        $asm = $candObj['asm'];
-                        $bakuInfo = self::resolveBakuTicketInfo($asm);
-                        $canonicalTid = $bakuInfo['canonical_id'];
-                        $rawTid = trim((string)$asm->ticket_id) ?: (trim((string)$asm->idca) ?: "TCK-{$asm->id}");
-
-                        if (isset($assignedTicketIds[$canonicalTid]) || isset($assignedTicketIds[$rawTid]) || isset($assignedAssessmentIds[$asm->id])) {
-                            continue;
+                        if ($tryPickExtraCandidate($candObj, $tc, $svcPass)) {
+                            $sortedCandidatesByCat[$tc]->forget($idx);
                         }
-
-                        $candAgId = $asm->agent_id ?: ($activeAgents->first()->id ?? 1);
-                        $candCsoKeys = $resolveExtraCsoKeys($asm, $candAgId);
-                        $layanan = self::resolveLayanan($asm, $nakerCachesExtra);
-                        if ($layanan === 'BACK OFFICE') {
-                            continue;
-                        }
-                        $lockedIchatExtra = $digiliveLockMapExtra[(int)$candAgId][$activeLockSlotExtra] ?? null;
-                        if ($lockedIchatExtra !== null && strcasecmp(self::resolveIchatSubService($asm), $lockedIchatExtra) !== 0) {
-                            continue;
-                        }
-
-                        $maxQaTodayForCso = 0;
-                        $maxHalfQaForCso = 0;
-                        $maxMonthlyQaForCso = 0;
-                        foreach ($candCsoKeys as $ck) {
-                            if (($qaAgentsAssignedToday[$ck] ?? 0) > $maxQaTodayForCso) $maxQaTodayForCso = $qaAgentsAssignedToday[$ck];
-                            if (($qaCsoHalfCounts[$ck] ?? 0) > $maxHalfQaForCso) $maxHalfQaForCso = $qaCsoHalfCounts[$ck];
-                            if (($qaCsoMonthlyCounts[$ck] ?? 0) > $maxMonthlyQaForCso) $maxMonthlyQaForCso = $qaCsoMonthlyCounts[$ck];
-                        }
-                        if ($maxQaTodayForCso >= 1 || $maxHalfQaForCso >= 1 || $maxMonthlyQaForCso >= self::MAX_PER_AGENT_PER_QA_MONTHLY) {
-                            continue;
-                        }
-
-                        $channel = $candObj['chan'];
-                        $tid = $canonicalTid;
-                        $catName = self::resolveCategoryName($asm);
-
-                        $catTag = !empty($targetCats) ? " [Kategori: {$catName}]" : "";
-                        $spvPrefix = $reason ? "Kuota Tambahan SPV (1 Hari){$catTag}: {$reason}" : "Kuota Tambahan SPV (1 Hari){$catTag}";
-                        $fullNotes = self::buildAssignmentNotes($layanan, $bakuInfo, $asm, $spvPrefix);
-
-                        $recordsToInsert[] = [
-                            'sampling_period_id' => $period->id,
-                            'ticket_id'          => $tid,
-                            'icrm_ticket_id'     => $bakuInfo['icrm_id'] ?? ($asm->icrm_ticket_id ?? null),
-                            'ichat_ticket_id'    => $bakuInfo['ichat_id'] ?? ($asm->ichat_ticket_id ?? null),
-                            'omni_ticket_id'     => $bakuInfo['omni_id'] ?? ($asm->omni_id ?? null),
-                            'agent_id'           => $candAgId,
-                            'evaluator_name'     => $evaluatorName,
-                            'service_id'         => $asm->validated_service_id ?: $asm->service_id,
-                            'site_id'            => $smgSiteId,
-                            'channel'            => $asm->validated_channel ?: ($bakuInfo['is_digilive'] ? 'Digilive' : $channel),
-                            'category_name'      => $catName,
-                            'sub_category_name'  => self::resolveSubCategoryName($asm),
-                            'customer_name'      => $asm->customer_name ?: null,
-                            'customer_type'      => $bakuInfo['customer_type'] ?? ($asm->customer_type ?? null),
-                            'customer_idpel'     => $bakuInfo['customer_idpel'] ?? ($asm->customer_idpel ?? null),
-                            'customer_phone'     => $asm->customer_phone ?: null,
-                            'cso_classification' => 'VERIFIED_NAKER',
-                            'is_naker_verified'  => true,
-                            'assignment_type'    => 'ADDITIONAL',
-                            'is_extra_quota'     => true,
-                            'valid_until'        => $validUntil,
-                            'status'             => 'ASSIGNED',
-                            'assessment_id'      => $asm->id,
-                            'score_ca'           => null,
-                            'fcr'                => null,
-                            'notes'              => $fullNotes,
-                            'assigned_at'        => $now,
-                            'started_at'         => null,
-                            'completed_at'       => null,
-                            'hold_at'            => null,
-                            'abandoned_at'       => null,
-                            'quota_request_id'   => $requestId,
-                            'created_at'         => $now,
-                            'updated_at'         => $now,
-                        ];
-
-                        $assignedTicketIds[$canonicalTid] = true;
-                        $assignedTicketIds[$rawTid] = true;
-                        $assignedAssessmentIds[$asm->id] = true;
-                        foreach ($candCsoKeys as $ck) {
-                            $agentsAssignedToday[$ck] = ($agentsAssignedToday[$ck] ?? 0) + 1;
-                            $qaAgentsAssignedToday[$ck] = ($qaAgentsAssignedToday[$ck] ?? 0) + 1;
-                            $qaCsoHalfCounts[$ck] = ($qaCsoHalfCounts[$ck] ?? 0) + 1;
-                            $qaCsoMonthlyCounts[$ck] = ($qaCsoMonthlyCounts[$ck] ?? 0) + 1;
-                        }
-                        $currentEvaluatorChannels[$channel] = ($currentEvaluatorChannels[$channel] ?? 0) + 1;
-                        $granted++;
-                        $grantedPerCat[$tc]++;
-
-                        $sortedCandidatesByCat[$tc]->forget($idx);
                     }
                 }
             }
+        }
+
+        if ($granted === 0) {
+            throw new \Exception("Seluruh kandidat H-1 yang tersedia untuk {$canonicalEvaluator} sudah melewati batas 1x CSO per periode 2-Week (Strict 0x Only), 1x CSO/hari, atau terkunci SPV Digilive Lock.");
         }
 
         DB::beginTransaction();
@@ -3224,7 +3233,6 @@ class AutoDistributionEngineService
                 );
             }
 
-            // Update Quota Request record if provided
             if ($requestId) {
                 $req = SamplingQuotaRequest::find($requestId);
                 if ($req) {
@@ -3237,9 +3245,14 @@ class AutoDistributionEngineService
                 }
             }
 
-            // Sync targets
             $target = SamplingTarget::where('sampling_period_id', $period->id)
-                ->where('evaluator_name', $evaluatorName)
+                ->where('type', 'QA')
+                ->where(function ($q) use ($canonicalEvaluator, $evaluatorName, $evalClean, $evalWithSpace) {
+                    $q->where('evaluator_name', $canonicalEvaluator)
+                      ->orWhere('evaluator_name', $evaluatorName)
+                      ->orWhere('evaluator_name', $evalClean)
+                      ->orWhere('evaluator_name', $evalWithSpace);
+                })
                 ->first();
             if ($target) {
                 $target->increment('target_total', $granted);
@@ -3256,15 +3269,16 @@ class AutoDistributionEngineService
 
         return [
             'success'          => true,
-            'evaluator_name'   => $evaluatorName,
+            'evaluator_name'   => $canonicalEvaluator,
             'granted_count'    => $granted,
             'category'         => $targetCatUpper ?: 'ALL',
             'categories'       => $targetCats,
             'valid_until'      => $validUntil->toIso8601String(),
             'valid_hours'      => 24,
+            'target_date'      => $targetDateCarbon->format('Y-m-d'),
             'message'          => !empty($targetCats)
-                ? "+{$granted} tiket ekstra kategori " . implode(' & ', $targetCats) . " untuk {$evaluatorName} berhasil ditambahkan."
-                : "+{$granted} tiket ekstra untuk {$evaluatorName} berhasil ditambahkan.",
+                ? "+{$granted} tiket ekstra kategori " . implode(' & ', $targetCats) . " untuk {$canonicalEvaluator} berhasil ditambahkan."
+                : "+{$granted} tiket ekstra untuk {$canonicalEvaluator} berhasil ditambahkan.",
         ];
     }
 
