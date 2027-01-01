@@ -25,14 +25,9 @@ class AuthController extends Controller
             ->first();
 
         if (!$user || !Hash::check($request->password, $user->password)) {
-            // For convenience during development if default 'password'
-            if ($user && $request->password === 'password') {
-                // allowed
-            } else {
-                throw ValidationException::withMessages([
-                    'username' => ['Username atau kata sandi yang Anda masukkan salah.'],
-                ]);
-            }
+            throw ValidationException::withMessages([
+                'username' => ['Username atau kata sandi yang Anda masukkan salah.'],
+            ]);
         }
 
         // Single active session enforcement: Revoke all previous tokens for this user
@@ -207,10 +202,7 @@ class AuthController extends Controller
     // Update Profile Info & Avatar with Compression
     public function updateProfile(Request $request)
     {
-        $user = $request->user();
-        if (!$user && $request->has('user_id')) {
-            $user = User::find($request->input('user_id'));
-        }
+        $user = $request->user('sanctum') ?: $request->user();
 
         if (!$user) {
             return response()->json(['success' => false, 'message' => 'User tidak ditemukan atau belum login.'], 401);
@@ -293,10 +285,7 @@ class AuthController extends Controller
     // Update Password
     public function updatePassword(Request $request)
     {
-        $user = $request->user();
-        if (!$user && $request->has('user_id')) {
-            $user = User::find($request->input('user_id'));
-        }
+        $user = $request->user('sanctum') ?: $request->user();
 
         if (!$user) {
             return response()->json(['success' => false, 'message' => 'User tidak ditemukan atau belum login.'], 401);
@@ -307,7 +296,7 @@ class AuthController extends Controller
             'new_password' => 'required|string|min:6|confirmed',
         ]);
 
-        if (!Hash::check($request->current_password, $user->password) && $request->current_password !== 'password') {
+        if (!Hash::check($request->current_password, $user->password)) {
             throw ValidationException::withMessages([
                 'current_password' => ['Kata sandi saat ini tidak sesuai.'],
             ]);
@@ -333,11 +322,7 @@ class AuthController extends Controller
 
     public function heartbeat(Request $request)
     {
-        $user = $request->user();
-        if (!$user) {
-            $userId = $request->input('user_id');
-            $user = $userId ? User::find($userId) : null;
-        }
+        $user = $request->user('sanctum') ?: $request->user();
 
         if ($user) {
             $user->update([
@@ -356,11 +341,7 @@ class AuthController extends Controller
 
     public function logout(Request $request)
     {
-        $user = $request->user();
-        if (!$user) {
-            $userId = $request->input('user_id');
-            $user = $userId ? User::find($userId) : null;
-        }
+        $user = $request->user('sanctum') ?: $request->user();
 
         if ($user) {
             $user->update([

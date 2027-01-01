@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\Concerns\AuthorizesRoles;
 use App\Models\CaAssessment;
 use App\Models\SamplingAssignment;
 use App\Models\SamplingPeriod;
@@ -19,13 +20,43 @@ use Illuminate\Support\Facades\DB;
 
 class SamplingDistributionController extends Controller
 {
+    use AuthorizesRoles;
+
+    /**
+     * Pastikan tiket sampling hanya dapat diakses/diubah oleh Supervisor atau QA pemilik antrean tiket tersebut (Anti-IDOR).
+     */
+    protected function assertAssignmentOwnedOrSupervisor(Request $request, int $id): ?\Illuminate\Http\JsonResponse
+    {
+        if ($err = $this->requireQaOrSupervisor($request)) {
+            return $err;
+        }
+        $user = $this->resolveAuthenticatedUser($request);
+        if ($this->isSupervisorRole($user)) {
+            return null;
+        }
+        $assignment = SamplingAssignment::find($id);
+        if (!$assignment) {
+            return response()->json(['success' => false, 'message' => 'Tiket sampling tidak ditemukan.'], 404);
+        }
+        $norm = static fn($v) => strtolower(preg_replace('/[\s.]+/', '', trim((string)$v)));
+        if ($norm($assignment->evaluator_name) !== $norm($user?->name) && $norm($assignment->evaluator_name) !== $norm($user?->username)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Akses ditolak. Tiket ini ditugaskan ke evaluator QA lain.',
+            ], 403);
+        }
+        return null;
+    }
 
     /**
      * Run Auto Distribution Engine for a period.
      * POST /api/sampling/periods/{period}/distribute
      */
-    public function distribute(string $period)
+    public function distribute(Request $request, string $period)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $result = AutoDistributionEngineService::runDistribution($period);
 
         \App\Services\NotificationService::send([
@@ -48,6 +79,9 @@ class SamplingDistributionController extends Controller
      */
     public function distributeDaily(Request $request, string $period)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $targetDate = $request->input('target_date', now()->format('Y-m-d'));
         $evaluators = $request->input('evaluators', []);
         $clearExisting = (bool)$request->input('clear_existing', false);
@@ -92,11 +126,11 @@ class SamplingDistributionController extends Controller
 
             $totalPerQa = $result['rules']['total_per_qa'] ?? AutoDistributionEngineService::DAILY_TOTAL_PER_QA;
             $assignedQasCount = count($result['evaluators'] ?? ($result['qa_allocations'] ?? []));
-            $halfLabel = (($result['half_period'] ?? '2w_awal') === '2w_awal') ? '2 Week Awal (DM)' : '2 Week Akhir (Sosmed)';
+            $halfLabel = (($result['half_period'] ?? '2w_awal') === '2w_awal') ? 'Target 1 (Tgl 1-15)' : 'Target 2 (Tgl 16-Akhir)';
 
             \App\Services\NotificationService::send([
                 'title'      => "Distribusi Harian Selesai",
-                'message'    => "{$totalPerQa} tiket/QA ({$halfLabel} • Under-Team 145) dibagikan ke {$assignedQasCount} QA ON DUTY.",
+                'message'    => "{$totalPerQa} tiket/QA ({$halfLabel} • Equal 2x/CSO) dibagikan ke {$assignedQasCount} QA ON DUTY.",
                 'type'       => 'sampling',
                 'action_url' => '/lembar-sampling-qa',
             ]);
@@ -125,6 +159,9 @@ class SamplingDistributionController extends Controller
      */
     public function updateComposition(Request $request, string $period)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         try {
             $periodModel = \App\Services\Sampling\SamplingTargetEngineService::getOrCreatePeriod($period);
 
@@ -150,21 +187,7 @@ class SamplingDistributionController extends Controller
 
             $cleanedSvc = null;
             if (is_array($serviceTargets) && !empty($serviceTargets)) {
-                $upperSvc = [];
-                foreach ($serviceTargets as $k => $v) {
-                    $upperSvc[strtoupper(trim((string)$k))] = max(0, (int)$v);
-                }
-
-                $cleanedSvc = [
-                    'INBOUND'     => isset($upperSvc['INBOUND']) ? (int)$upperSvc['INBOUND'] : 3,
-                    'EMAIL'       => isset($upperSvc['EMAIL']) ? (int)$upperSvc['EMAIL'] : 0,
-                    'DIGI DM'     => isset($upperSvc['DIGI DM']) ? (int)$upperSvc['DIGI DM'] : (isset($upperSvc['DIGI_DM']) ? (int)$upperSvc['DIGI_DM'] : 1),
-                    'SOSMED'      => isset($upperSvc['SOSMED']) ? (int)$upperSvc['SOSMED'] : (isset($upperSvc['SOCMED']) ? (int)$upperSvc['SOCMED'] : 0),
-                    'MYICON'      => isset($upperSvc['MYICON']) ? (int)$upperSvc['MYICON'] : (isset($upperSvc['MY ICON']) ? (int)$upperSvc['MY ICON'] : 10),
-                    'OUTBOND'     => isset($upperSvc['OUTBOND']) ? (int)$upperSvc['OUTBOND'] : (isset($upperSvc['OUTBOUND']) ? (int)$upperSvc['OUTBOUND'] : 0),
-                    'BACK OFFICE' => isset($upperSvc['BACK OFFICE']) ? (int)$upperSvc['BACK OFFICE'] : (isset($upperSvc['BACK_OFFICE']) ? (int)$upperSvc['BACK_OFFICE'] : 0),
-                ];
-
+                $cleanedSvc = AutoDistributionEngineService::normalizeServiceTargetsMap($serviceTargets);
                 $periodModel->daily_service_composition = $cleanedSvc;
             }
 
@@ -226,9 +249,11 @@ class SamplingDistributionController extends Controller
      */
     public function bucketTickets(Request $request)
     {
-        $authUser = $request->user() ?: auth()->user();
-        $authRole = strtolower($authUser?->role ?: '');
-        $isBlindToQa = in_array($authRole, ['team_leader', 'tl', 'trainer', 'trn', 'agent', 'cso']);
+        if ($err = $this->requireAuthenticated($request)) {
+            return $err;
+        }
+        $authUser = $this->resolveAuthenticatedUser($request);
+        $isBlindToQa = $this->isBlindToQaRole($authUser);
 
         $periodCode = $request->query('period', now()->format('Y-m'));
         $evaluator = $request->query('evaluator');
@@ -260,7 +285,7 @@ class SamplingDistributionController extends Controller
             });
         }
 
-        if ($evaluator && $evaluator !== 'all') {
+        if (!$isBlindToQa && $evaluator && $evaluator !== 'all') {
             $evalClean = str_replace(' ', '.', strtoupper(trim($evaluator)));
             $evalWithSpace = str_replace('.', ' ', strtoupper(trim($evaluator)));
             $evalLower = strtolower(trim($evaluator));
@@ -340,13 +365,15 @@ class SamplingDistributionController extends Controller
                       ->orWhere(function($sub) {
                           $sub->whereNull('channel')->whereHas('service', fn($sQ) => $sQ->whereIn('code', ['BACK_OFFICE'])->orWhereIn('name', ['Back Office', 'Ketepatan Eskalasi BO']));
                       });
-                } elseif (in_array($chLower, ['digilive', 'live chat', 'livechat', 'chatbot', 'chat', 'myicon+', 'myicon', 'my icon+'])) {
-                    $q->whereIn('channel', ['Digilive', 'Live Chat', 'LiveChat', 'Chat', 'DIGILIVE', 'MYICON', 'MyIcon+', 'MYICON+', 'DIGI DM', 'iChat', 'ICHAT'])
+                } elseif (in_array($chLower, ['digilive', 'live chat', 'livechat', 'chatbot', 'chat', 'myicon+', 'myicon', 'my icon+', 'ichat', 'i-chat', 'layanan dm', 'comment instagram', 'google play'])) {
+                    $q->whereIn('channel', ['Digilive', 'Live Chat', 'LiveChat', 'Chat', 'DIGILIVE', 'MYICON', 'MyIcon+', 'MYICON+', 'DIGI DM', 'iChat', 'ICHAT', 'I-Chat', 'Layanan DM', 'Comment Instagram', 'Google Play'])
                       ->orWhere('notes', 'like', '%Layanan: DIGILIVE%')
-                      ->orWhere('notes', 'like', '%Layanan: MYICON%')
-                      ->orWhere('notes', 'like', '%Layanan: DIGI DM%')
+                      ->orWhere('notes', 'like', '%Layanan: I-CHAT%')
+                      ->orWhere('notes', 'like', '%Layanan: LAYANAN DM%')
+                      ->orWhere('notes', 'like', '%Layanan: COMMENT INSTAGRAM%')
+                      ->orWhere('notes', 'like', '%Layanan: GOOGLE PLAY%')
                       ->orWhere(function($sub) {
-                          $sub->whereNull('channel')->whereHas('service', fn($sQ) => $sQ->whereIn('code', ['DIGILIVE'])->orWhereIn('name', ['Digilive', 'Live Chat']));
+                          $sub->whereNull('channel')->whereHas('service', fn($sQ) => $sQ->whereIn('code', ['DIGILIVE', 'SOCMED'])->orWhereIn('name', ['Digilive', 'Live Chat', 'Socmed']));
                       });
                 } elseif (in_array($chLower, ['socmed', 'sosmed', 'social media', 'whatsapp', 'instagram'])) {
                     $q->whereIn('channel', ['Socmed', 'Sosmed', 'Social Media', 'SOCMED', 'SOSMED'])
@@ -471,7 +498,7 @@ class SamplingDistributionController extends Controller
                 $aQ->where('team_leader_id', $teamLeaderId);
             });
         }
-        if ($evaluator && $evaluator !== 'all') {
+        if (!$isBlindToQa && $evaluator && $evaluator !== 'all') {
             $evalClean = str_replace(' ', '.', strtoupper(trim($evaluator)));
             $evalWithSpace = str_replace('.', ' ', strtoupper(trim($evaluator)));
             $evalLower = strtolower(trim($evaluator));
@@ -589,7 +616,7 @@ class SamplingDistributionController extends Controller
             $sourceCa = (string)($asm?->source_ca ?: '');
             $bakuInfo = \App\Services\Sampling\AutoDistributionEngineService::resolveBakuTicketInfo($asm ?: $item);
             $ichatId = $item->ichat_ticket_id ?: $bakuInfo['ichat_id'];
-            $omniId = $item->omni_ticket_id ?: $bakuInfo['omni_id'];
+            $omniId = null;
             $icrmId = $item->icrm_ticket_id ?: $bakuInfo['icrm_id'];
 
             if (!$icrmId && !empty($item->notes)) {
@@ -605,7 +632,7 @@ class SamplingDistributionController extends Controller
                 $textToScan = trim(($item->notes ?? '') . ' ' . ($asm?->notes ?? '') . ' ' . ($asm?->summary ?? ''));
                 if (preg_match('/\b(R[0-9A-Z]{7,12})\b/i', $textToScan, $mDirect)) {
                     $candIcrm = strtoupper(trim($mDirect[1]));
-                    if (\App\Services\Sampling\AutoDistributionEngineService::isValidIcrmTicketId($candIcrm) && $candIcrm !== $ichatId && $candIcrm !== $omniId) {
+                    if (\App\Services\Sampling\AutoDistributionEngineService::isValidIcrmTicketId($candIcrm) && $candIcrm !== $ichatId) {
                         $icrmId = $candIcrm;
                     }
                 }
@@ -629,26 +656,8 @@ class SamplingDistributionController extends Controller
                 }
             }
 
-            if (!$icrmId && $omniId) {
-                $matchedIcrm = \App\Models\CaAssessment::where(function($q) use ($omniId) {
-                    $q->where('source_ca', $omniId)
-                      ->orWhere('hashtag', 'like', "%#OMNI:{$omniId}%");
-                })
-                ->when(!empty($asm?->agent_name), fn($q) => $q->where('agent_name', $asm->agent_name))
-                ->where('ticket_id', '!=', $omniId)
-                ->whereNotNull('ticket_id')
-                ->where('ticket_id', 'not like', 'CA-%')
-                ->where('ticket_id', 'not like', 'TCK-%')
-                ->first(['ticket_id']);
-
-                if ($matchedIcrm && \App\Services\Sampling\AutoDistributionEngineService::isValidIcrmTicketId($matchedIcrm->ticket_id)) {
-                    $icrmId = $matchedIcrm->ticket_id;
-                }
-            }
-
             // Paket A Strict Guard: Fallback IDPEL hanya diizinkan bila IDPEL + Nama CSO + Tanggal Transaksi (±1 hari) SEMUA cocok
-            // (Menghentikan tebakan lintas tanggal/agen yang menyebabkan beda nama pelanggan & kepemilikan CSO)
-            if (!$icrmId && $asm && ($ichatId || $omniId) && !empty($asm->agent_name)) {
+            if (!$icrmId && $asm && $ichatId && !empty($asm->agent_name)) {
                 $idpel = null;
                 if (preg_match('/#PELANGGAN:([^\s#]+)/i', $hashtag, $m)) {
                     $idpel = trim($m[1]);
@@ -683,44 +692,14 @@ class SamplingDistributionController extends Controller
                 }
             }
 
-            // Badge Acuan Sampling V2 Point 2: Khusus Non-Digilive (Socmed), acuan nama CSO (bukan ID Pelanggan)
-            if (!$icrmId && $omniId && $asm) {
-                $csoName = $asm->agent_name;
-                $txDate = $asm->transaction_at ? substr((string)$asm->transaction_at, 0, 10) : null;
-                if ($csoName) {
-                    $matchCsoIcrm = \App\Models\CaAssessment::where('agent_name', $csoName)
-                        ->where(function($sq) {
-                            $sq->where('source_layanan', 'like', '%Socmed%')
-                               ->orWhere('source_layanan', 'like', '%Sosmed%')
-                               ->orWhere('hashtag', 'like', '%#ICRM%');
-                        })
-                        ->where('ticket_id', '!=', ($bakuInfo['canonical_id'] ?: $item->ticket_id))
-                        ->whereNotNull('ticket_id')
-                        ->where('ticket_id', 'not like', 'CA-%')
-                        ->where('ticket_id', 'not like', 'TCK-%')
-                        ->tap(fn ($q) => AutoDistributionEngineService::applyExcludeNgaossTicketFilter($q, 'ticket_id'))
-                        ->when($txDate, fn($q) => $q->whereDate('transaction_at', $txDate))
-                        ->first(['ticket_id']);
-
-                    if ($matchCsoIcrm && \App\Services\Sampling\AutoDistributionEngineService::isValidIcrmTicketId($matchCsoIcrm->ticket_id)) {
-                        $icrmId = $matchCsoIcrm->ticket_id;
-                    }
-                }
-            }
-
-            if ($icrmId && (!\App\Services\Sampling\AutoDistributionEngineService::isValidIcrmTicketId($icrmId) || ($bakuInfo['baku_type'] === 'ICRM' && $icrmId === ($bakuInfo['canonical_id'] ?: $item->ticket_id)))) {
-                $icrmId = null;
-            }
             $custType = null;
             $custIdpel = null;
-
-            if (preg_match('/#PELANGGAN:([^\s#]+)/i', $hashtag, $m)) {
+            if (preg_match('/#PELANGGAN:([^\s#]+)/i', $hashtag, $mPel)) {
                 $custType = 'PELANGGAN';
-                $custIdpel = $m[1];
-            } elseif (preg_match('/#NON_PELANGGAN/i', $hashtag) || strtoupper(trim((string)$asm?->customer_name)) === 'NON PELANGGAN') {
+                $custIdpel = trim($mPel[1]);
+            } elseif (str_contains(strtoupper($hashtag), '#NON_PELANGGAN')) {
                 $custType = 'NON_PELANGGAN';
-            } elseif ($ichatId || $omniId) {
-                // Fallback untuk Digilive tanpa token: gunakan customer_type dari DB
+            } elseif ($ichatId || $asm) {
                 $custType = $asm?->customer_type ?: null;
                 $custIdpel = $asm?->customer_idpel ?: null;
             }
@@ -800,13 +779,16 @@ class SamplingDistributionController extends Controller
                 'score_ca_original' => $asm?->score_ca,
                 'fcr_original' => $asm?->fcr,
 
-                // Badges & Traceability
+                // Badges & Traceability (2027: Strict iChat untuk Digilive All & iCRM untuk Non-Digilive)
                 'baku_type' => $bakuInfo['baku_type'],
                 'baku_label' => $bakuInfo['baku_label'],
                 'baku_id' => $bakuInfo['canonical_id'] ?: $item->ticket_id,
                 'is_digilive' => $bakuInfo['is_digilive'],
+                'ichat_sub_service' => $bakuInfo['is_digilive']
+                    ? \App\Services\Sampling\AutoDistributionEngineService::resolveIchatSubService($asm ?: $item)
+                    : null,
                 'ichat_ticket_id' => $ichatId,
-                'omni_ticket_id' => $omniId,
+                'omni_ticket_id' => null,
                 'icrm_ticket_id' => $icrmId ?: ($bakuInfo['icrm_id'] ?? null),
                 'customer_type' => $resolvedCustType,
                 'customer_idpel' => $resolvedIdpel,
@@ -857,12 +839,14 @@ class SamplingDistributionController extends Controller
         $dailySvc = $period->daily_service_composition ?: AutoDistributionEngineService::getDefaultServiceTargetsForDate(now());
         if (AutoDistributionEngineService::isDefaultOrLegacyServicePreset($dailySvc)) {
             $dailySvc = AutoDistributionEngineService::getDefaultServiceTargetsForDate(now());
+        } else {
+            $dailySvc = AutoDistributionEngineService::normalizeServiceTargetsMap($dailySvc);
         }
         $dailyComp = $period->daily_category_composition ?: AutoDistributionEngineService::DAILY_CATEGORY_TARGETS;
         $singleDailyTarget = array_sum($dailySvc) ?: (array_sum($dailyComp) ?: AutoDistributionEngineService::DAILY_TOTAL_PER_QA);
 
         $evaluatorDutyInfo = null;
-        if ($evaluator && $evaluator !== 'all') {
+        if (!$isBlindToQa && $evaluator && $evaluator !== 'all') {
             $evalClean = str_replace(' ', '.', strtoupper(trim($evaluator)));
             $evalWithSpace = str_replace('.', ' ', strtoupper(trim($evaluator)));
             $tgt = SamplingTarget::where('sampling_period_id', $period->id)
@@ -1121,8 +1105,11 @@ class SamplingDistributionController extends Controller
      * Start assessment on an assigned ticket (Status: On Cek).
      * POST /api/sampling/assignments/{id}/start
      */
-    public function start(int $id)
+    public function start(Request $request, int $id)
     {
+        if ($err = $this->assertAssignmentOwnedOrSupervisor($request, $id)) {
+            return $err;
+        }
         $assignment = SamplingWorkflowService::startAssessment($id);
 
         \App\Services\NotificationService::triggerSync('assessment_start', [
@@ -1142,8 +1129,11 @@ class SamplingDistributionController extends Controller
      * Hold / Postpone assessment on a ticket (Status: Pending).
      * POST /api/sampling/assignments/{id}/hold
      */
-    public function hold(int $id)
+    public function hold(Request $request, int $id)
     {
+        if ($err = $this->assertAssignmentOwnedOrSupervisor($request, $id)) {
+            return $err;
+        }
         $assignment = SamplingWorkflowService::holdAssessment($id);
 
         \App\Services\NotificationService::triggerSync('assessment_hold', [
@@ -1165,6 +1155,9 @@ class SamplingDistributionController extends Controller
      */
     public function abandon(Request $request, int $id)
     {
+        if ($err = $this->assertAssignmentOwnedOrSupervisor($request, $id)) {
+            return $err;
+        }
         $request->validate([
             'reason' => 'required|string|max:255',
         ]);
@@ -1190,6 +1183,9 @@ class SamplingDistributionController extends Controller
      */
     public function complete(Request $request, int $id)
     {
+        if ($err = $this->assertAssignmentOwnedOrSupervisor($request, $id)) {
+            return $err;
+        }
         $request->validate([
             'score_ca' => 'nullable|numeric|min:0|max:100',
             'fcr' => 'nullable|in:YA,TIDAK,ya,tidak',
@@ -1229,8 +1225,11 @@ class SamplingDistributionController extends Controller
      * Uncomplete / Uncheck assessment on a ticket (revert back to On Cek / Belum Dicek).
      * POST /api/sampling/assignments/{id}/uncomplete
      */
-    public function uncomplete(int $id)
+    public function uncomplete(Request $request, int $id)
     {
+        if ($err = $this->assertAssignmentOwnedOrSupervisor($request, $id)) {
+            return $err;
+        }
         $assignment = SamplingWorkflowService::uncompleteAssessment($id);
 
         \App\Services\NotificationService::triggerSync('assessment_uncomplete', [
@@ -1252,6 +1251,9 @@ class SamplingDistributionController extends Controller
      */
     public function skip(Request $request, int $id)
     {
+        if ($err = $this->assertAssignmentOwnedOrSupervisor($request, $id)) {
+            return $err;
+        }
         $request->validate([
             'reason' => 'required|string|max:255',
         ]);
@@ -1277,6 +1279,9 @@ class SamplingDistributionController extends Controller
      */
     public function quotaRequests(Request $request)
     {
+        if ($err = $this->requireQaOrSupervisor($request)) {
+            return $err;
+        }
         $periodCode = $request->query('period', now()->format('Y-m'));
         $evaluator = $request->query('evaluator');
         $period = SamplingTargetEngineService::getOrCreatePeriod($periodCode);
@@ -1284,7 +1289,7 @@ class SamplingDistributionController extends Controller
         $query = \App\Models\SamplingQuotaRequest::where('sampling_period_id', $period->id)
             ->orderBy('id', 'desc');
 
-        if ($evaluator && $evaluator !== 'all') {
+        if (!$isBlindToQa && $evaluator && $evaluator !== 'all') {
             $query->where('evaluator_name', $evaluator);
         }
 
@@ -1303,6 +1308,14 @@ class SamplingDistributionController extends Controller
      */
     public function storeQuotaRequest(Request $request)
     {
+        if ($err = $this->requireQaOrSupervisor($request)) {
+            return $err;
+        }
+        $authUser = $this->resolveAuthenticatedUser($request);
+        $evaluatorNameInput = $this->isSupervisorRole($authUser)
+            ? $request->input('evaluator_name', $authUser?->name)
+            : ($authUser?->name ?: $request->input('evaluator_name'));
+        $request->merge(['evaluator_name' => $evaluatorNameInput]);
         $request->validate([
             'period' => 'required|string',
             'evaluator_name' => 'required|string',
@@ -1341,6 +1354,9 @@ class SamplingDistributionController extends Controller
      */
     public function getDeficitAnalysis(Request $request)
     {
+        if ($err = $this->requireQaOrSupervisor($request)) {
+            return $err;
+        }
         $periodCode = $request->query('period', now()->format('Y-m'));
         $targetEvaluator = $request->query('evaluator');
         $period = SamplingTargetEngineService::getOrCreatePeriod($periodCode);
@@ -1349,6 +1365,8 @@ class SamplingDistributionController extends Controller
         $dailySvc = $period->daily_service_composition ?: AutoDistributionEngineService::getDefaultServiceTargetsForDate(now());
         if (AutoDistributionEngineService::isDefaultOrLegacyServicePreset($dailySvc)) {
             $dailySvc = AutoDistributionEngineService::getDefaultServiceTargetsForDate(now());
+        } else {
+            $dailySvc = AutoDistributionEngineService::normalizeServiceTargetsMap($dailySvc);
         }
         $dailyComp = $period->daily_category_composition ?: AutoDistributionEngineService::DAILY_CATEGORY_TARGETS;
         $dailyTotalFromTargets = array_sum($dailySvc) ?: (array_sum($dailyComp) ?: AutoDistributionEngineService::DAILY_TOTAL_PER_QA);
@@ -1557,6 +1575,9 @@ class SamplingDistributionController extends Controller
      */
     public function grantExtraQuota(Request $request)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $request->validate([
             'period'           => 'required|string',
             'evaluator_name'   => 'required|string',
@@ -1611,6 +1632,9 @@ class SamplingDistributionController extends Controller
      */
     public function reassign(Request $request, int $id)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $request->validate([
             'to_evaluator' => 'required|string|max:150',
             'reason' => 'required|string',
@@ -1651,6 +1675,9 @@ class SamplingDistributionController extends Controller
      */
     public function reassignmentLogs(Request $request)
     {
+        if ($err = $this->requireQaOrSupervisor($request)) {
+            return $err;
+        }
         $logs = SamplingReassignmentLog::with('assignment')
             ->orderBy('id', 'desc')
             ->take(50)
@@ -1668,6 +1695,9 @@ class SamplingDistributionController extends Controller
      */
     public function destroyAssignment(Request $request, int $id)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $assignment = SamplingAssignment::findOrFail($id);
         $ticketId = $assignment->ticket_id;
         $evaluator = $assignment->evaluator_name;
@@ -1723,6 +1753,9 @@ class SamplingDistributionController extends Controller
      */
     public function bulkDeleteAssignments(Request $request)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $ids = $request->input('ids', []);
         if (empty($ids) || !is_array($ids)) {
             return response()->json([
@@ -1793,6 +1826,9 @@ class SamplingDistributionController extends Controller
      */
     public function recallTickets(Request $request)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $periodCode = $request->input('period', now()->format('Y-m'));
         $mode = $request->input('mode', 'assigned_only'); // 'assigned_only', 'all_sampling', 'wipe_imported_data'
         $evaluator = $request->input('evaluator');
@@ -1809,7 +1845,7 @@ class SamplingDistributionController extends Controller
         try {
             $query = SamplingAssignment::where('sampling_period_id', $period->id);
 
-            if ($evaluator && $evaluator !== 'all') {
+            if (!$isBlindToQa && $evaluator && $evaluator !== 'all') {
                 $query->where('evaluator_name', $evaluator);
             }
 
@@ -2090,6 +2126,9 @@ class SamplingDistributionController extends Controller
      */
     public function clearBucket(Request $request)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $periodCode = $request->input('period', now()->format('Y-m'));
         $releaseUncompletedLock = $request->boolean('release_uncompleted_lock', false);
         $period = SamplingPeriod::where('period_code', $periodCode)->first();
@@ -2159,6 +2198,9 @@ class SamplingDistributionController extends Controller
      */
     public function reopenTicket(Request $request, $id)
     {
+        if ($err = $this->assertAssignmentOwnedOrSupervisor($request, (int)$id)) {
+            return $err;
+        }
         $reason = $request->input('reason', 'Reopen pengerjaan tiket oleh QA/SPV');
         try {
             $assignment = \App\Services\Sampling\SamplingWorkflowService::reopenAssessment((int)$id, $reason);
@@ -2182,6 +2224,9 @@ class SamplingDistributionController extends Controller
      */
     public function importBatches(Request $request)
     {
+        if ($err = $this->requireQaOrSupervisor($request)) {
+            return $err;
+        }
         $sipBatches = \App\Models\SipImport::with(['user', 'service'])
             ->where('import_type', 'CRM_RAW')
             ->orderBy('id', 'desc')
@@ -2249,6 +2294,9 @@ class SamplingDistributionController extends Controller
      */
     public function rollbackBatch(Request $request, int $batchId)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $batch = \App\Models\ImportBatch::with('rows')->findOrFail($batchId);
         $fileName = $batch->original_filename ?: "Batch-{$batchId}";
         $releaseUncompletedLock = $request->boolean('release_uncompleted_lock', false);
@@ -2376,6 +2424,10 @@ class SamplingDistributionController extends Controller
      */
     public function resetAllData(Request $request)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
+        // NOTE (Point 9 Safeguard): real_monitorings TIDAK PERNAH di-reset / dihapus melalui fungsi reset sampling ini.
         $forceWipeLocks = $request->boolean('force_wipe_target_locks', false);
 
         \Illuminate\Support\Facades\Schema::disableForeignKeyConstraints();
@@ -2426,6 +2478,9 @@ class SamplingDistributionController extends Controller
      */
     public function monitoringQaHandling(Request $request)
     {
+        if ($err = $this->requireQaOrSupervisor($request)) {
+            return $err;
+        }
         $periodCode = $request->query('period', now()->format('Y-m'));
         $period = SamplingTargetEngineService::getOrCreatePeriod($periodCode);
 
@@ -2702,6 +2757,8 @@ class SamplingDistributionController extends Controller
         $dailySvc = $period->daily_service_composition ?: AutoDistributionEngineService::getDefaultServiceTargetsForDate(now());
         if (AutoDistributionEngineService::isDefaultOrLegacyServicePreset($dailySvc)) {
             $dailySvc = AutoDistributionEngineService::getDefaultServiceTargetsForDate(now());
+        } else {
+            $dailySvc = AutoDistributionEngineService::normalizeServiceTargetsMap($dailySvc);
         }
         $dailyComp = $period->daily_category_composition ?: AutoDistributionEngineService::DAILY_CATEGORY_TARGETS;
         $singleDailyTarget = array_sum($dailySvc) ?: (array_sum($dailyComp) ?: AutoDistributionEngineService::DAILY_TOTAL_PER_QA);
@@ -2799,6 +2856,9 @@ class SamplingDistributionController extends Controller
      */
     public function auditQaPerformance(Request $request)
     {
+        if ($err = $this->requireQaOrSupervisor($request)) {
+            return $err;
+        }
         $periodCode = $request->query('period', now()->format('Y-m'));
         $period = SamplingTargetEngineService::getOrCreatePeriod($periodCode);
         SamplingTargetEngineService::syncActuals($periodCode);
@@ -3208,6 +3268,9 @@ class SamplingDistributionController extends Controller
      */
     public function simulateExpireStale(Request $request)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $periodCode = $request->input('period', now()->format('Y-m'));
         $period = SamplingPeriod::where('period_code', $periodCode)->first();
         if (!$period) {
@@ -3223,7 +3286,7 @@ class SamplingDistributionController extends Controller
             $mockQuery = SamplingAssignment::where('sampling_period_id', $period->id)
                 ->whereIn('status', ['ASSIGNED', 'IN_PROGRESS', 'PENDING']);
 
-            if ($evaluator && $evaluator !== 'all') {
+            if (!$isBlindToQa && $evaluator && $evaluator !== 'all') {
                 $mockQuery->where('evaluator_name', $evaluator);
             }
 
@@ -3261,6 +3324,9 @@ class SamplingDistributionController extends Controller
      */
     public function getQaRoster(Request $request)
     {
+        if ($err = $this->requireQaOrSupervisor($request)) {
+            return $err;
+        }
         $period = $request->query('period', now()->format('Y-m'));
         $date = $request->query('date', now()->format('Y-m-d'));
 
@@ -3278,6 +3344,9 @@ class SamplingDistributionController extends Controller
      */
     public function setQaReadiness(Request $request)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $request->validate([
             'evaluator_name'     => 'required|string',
             'date'               => 'required|date_format:Y-m-d',
@@ -3318,6 +3387,9 @@ class SamplingDistributionController extends Controller
      */
     public function cutoffSweep(Request $request)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $request->validate([
             'period'        => 'nullable|string',
             'date'          => 'required|date_format:Y-m-d',
@@ -3349,6 +3421,9 @@ class SamplingDistributionController extends Controller
      */
     public function bulkUpdateQaRoster(Request $request)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $period = $request->input('period', now()->format('Y-m'));
         $entries = (array)$request->input('entries', []);
 
@@ -3363,7 +3438,13 @@ class SamplingDistributionController extends Controller
      */
     public function getMyReadiness(Request $request)
     {
-        $evaluatorName = $request->query('evaluator_name', $request->user()?->name ?: '');
+        if ($err = $this->requireQaOrSupervisor($request)) {
+            return $err;
+        }
+        $authUser = $this->resolveAuthenticatedUser($request);
+        $evaluatorName = $this->isSupervisorRole($authUser)
+            ? $request->query('evaluator_name', $authUser?->name ?: '')
+            : ($authUser?->name ?: '');
         $period = $request->query('period', now()->format('Y-m'));
         $dateStr = $request->query('date', now()->format('Y-m-d'));
 
@@ -3397,6 +3478,9 @@ class SamplingDistributionController extends Controller
      */
     public function setMyReadiness(Request $request)
     {
+        if ($err = $this->requireQaOrSupervisor($request)) {
+            return $err;
+        }
         $request->validate([
             'evaluator_name' => 'nullable|string',
             'status'         => 'required|string|in:ON_DUTY,OFF_DAY,CUTI,LEAVE,SAKIT,SICK,IJIN,TRAINING,STANDBY,END_SHIFT',
@@ -3408,7 +3492,10 @@ class SamplingDistributionController extends Controller
             'pull_tickets'   => 'nullable|boolean',
         ]);
 
-        $evaluatorName = $request->input('evaluator_name', $request->user()?->name ?: '');
+        $authUser = $this->resolveAuthenticatedUser($request);
+        $evaluatorName = $this->isSupervisorRole($authUser)
+            ? $request->input('evaluator_name', $authUser?->name ?: '')
+            : ($authUser?->name ?: '');
         if (empty($evaluatorName)) {
             return response()->json([
                 'success' => false,
@@ -3492,6 +3579,9 @@ class SamplingDistributionController extends Controller
      */
     public function getImportReadinessStatus(Request $request)
     {
+        if ($err = $this->requireQaOrSupervisor($request)) {
+            return $err;
+        }
         $today = now()->format('Y-m-d');
         $periodCode = $request->query('period', now()->format('Y-m'));
         $currentHour = (int)now()->format('H');
@@ -3501,6 +3591,8 @@ class SamplingDistributionController extends Controller
         $dailySvc = $periodModel->daily_service_composition ?: AutoDistributionEngineService::getDefaultServiceTargetsForDate(now());
         if (AutoDistributionEngineService::isDefaultOrLegacyServicePreset($dailySvc)) {
             $dailySvc = AutoDistributionEngineService::getDefaultServiceTargetsForDate(now());
+        } else {
+            $dailySvc = AutoDistributionEngineService::normalizeServiceTargetsMap($dailySvc);
         }
         $dailyComp = $periodModel->daily_category_composition ?: AutoDistributionEngineService::DAILY_CATEGORY_TARGETS;
         $dailyTargetPerQa = (int)array_sum($dailySvc) ?: ((int)array_sum($dailyComp) ?: AutoDistributionEngineService::DAILY_TOTAL_PER_QA);
@@ -3650,6 +3742,9 @@ class SamplingDistributionController extends Controller
      */
     public function uploadBadRating(Request $request)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $request->validate([
             'rows' => 'required|array',
             'period' => 'nullable|string',
@@ -3887,6 +3982,9 @@ class SamplingDistributionController extends Controller
      */
     public function getWeeklyTargets(Request $request)
     {
+        if ($err = $this->requireQaOrSupervisor($request)) {
+            return $err;
+        }
         $periodCode = $request->query('period', now()->format('Y-m'));
         $period = SamplingTargetEngineService::ensurePeriodTargetsSynced($periodCode);
         $rosterSummary = SamplingTargetEngineService::getUnderTeamRoster();
@@ -3959,6 +4057,9 @@ class SamplingDistributionController extends Controller
      */
     public function saveWeeklyTargets(Request $request)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $rawTargets = $request->input('weekly_quota_targets') ?: $request->input('weekly_targets');
         if (!is_array($rawTargets)) {
             $rawTargets = $request->all();
@@ -4063,32 +4164,22 @@ class SamplingDistributionController extends Controller
     }
 
     /**
-     * Sinkronisasi & Eliminasi Tiket Bad Rating (Omni & iChat)
+     * Sinkronisasi & Eliminasi Tiket Bad Rating (Khusus iChat — Omni dinonaktifkan 2027)
      * POST /api/sampling/sync-badrating-elimination
      */
     public function syncBadRatingElimination(Request $request)
     {
-        $omniRows = $request->input('omni_bad_ratings', []);
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $ichatRows = $request->input('ichat_bad_ratings', []);
         $periodCode = $request->input('period', now()->format('Y-m'));
-        $fileNameOmni = $request->input('file_name_omni', 'BadRating_Omni.xlsx');
         $fileNameIchat = $request->input('file_name_ichat', 'BadRating_iChat.xlsx');
 
-        // Fallback jika frontend mengirim array campuran bad_ratings
-        if (empty($omniRows) && empty($ichatRows) && !empty($request->input('bad_ratings'))) {
+        // Fallback jika frontend mengirim array bad_ratings
+        if (empty($ichatRows) && !empty($request->input('bad_ratings'))) {
             foreach ($request->input('bad_ratings') as $br) {
-                $src = strtoupper((string)($br['source'] ?? $br['source_channel'] ?? ''));
-                if ($src === 'OMNI') {
-                    $omniRows[] = $br;
-                } elseif ($src === 'ICHAT') {
-                    $ichatRows[] = $br;
-                } elseif (isset($br['ID Chat']) || isset($br['idChat']) || isset($br['idRating']) || isset($br['ID Tiket CRM']) || isset($br['namaKondisi'])) {
-                    // report-satisfaction = iChat Satisfaction
-                    $ichatRows[] = $br;
-                } else {
-                    // User_Satisfaction_Report_Table = Omni Satisfaction
-                    $omniRows[] = $br;
-                }
+                $ichatRows[] = $br;
             }
         }
 
@@ -4096,7 +4187,6 @@ class SamplingDistributionController extends Controller
 
         $matchedSamplingCount = 0;
         $matchedAssignments = [];
-        $syncedOmniCount = 0;
         $syncedIchatCount = 0;
 
         $smgKnownAgentNames = [];
@@ -4276,21 +4366,17 @@ class SamplingDistributionController extends Controller
                 return $syncedCount;
             };
 
-            // Process Omni Bad Ratings (User_Satisfaction_Report_Table & standard template)
-            $syncedOmniCount = $processBadRatingBatch($omniRows, 'Omni', $fileNameOmni);
-
-            // Process iChat Bad Ratings (report-satisfaction & standard template)
+            // Process iChat Bad Ratings (report-satisfaction & standard template) — Omni dinonaktifkan 2027
             $syncedIchatCount = $processBadRatingBatch($ichatRows, 'iChat', $fileNameIchat);
 
             DB::commit();
 
             return response()->json([
                 'success' => true,
-                'message' => "Sinkronisasi Bad Rating berhasil. Total {$syncedOmniCount} tiket Omni & {$syncedIchatCount} tiket iChat terdaftar sebagai acuan eliminasi.",
+                'message' => "Sinkronisasi Bad Rating berhasil. Total {$syncedIchatCount} tiket Bad Rating iChat terdaftar sebagai acuan eliminasi.",
                 'summary' => [
-                    'total_omni' => $syncedOmniCount,
                     'total_ichat' => $syncedIchatCount,
-                    'total_badrating' => $syncedOmniCount + $syncedIchatCount,
+                    'total_badrating' => $syncedIchatCount,
                     'matched_sampling_count' => $matchedSamplingCount,
                     'matched_assignments' => $matchedAssignments,
                 ]
@@ -4329,6 +4415,9 @@ class SamplingDistributionController extends Controller
      */
     public function getBadRatingTickets(Request $request)
     {
+        if ($err = $this->requireQaOrSupervisor($request)) {
+            return $err;
+        }
         $smgFilter = fn ($q) => $this->applyBadRatingSmgFilter($q);
 
         $query = \App\Models\BadRatingTicket::with(['samplingAssignment'])
@@ -4363,10 +4452,9 @@ class SamplingDistributionController extends Controller
         $perPage = (int)$request->input('per_page', 25);
         $records = $query->paginate($perPage);
 
-        $totalAll = \App\Models\BadRatingTicket::where($smgFilter)->count();
-        $totalMatched = \App\Models\BadRatingTicket::where($smgFilter)->where('is_matched_sampling', true)->count();
-        $totalOmni = \App\Models\BadRatingTicket::where($smgFilter)->where('source_channel', 'Omni')->count();
-        $totalIchat = \App\Models\BadRatingTicket::where($smgFilter)->where('source_channel', 'iChat')->count();
+        $totalAll = \App\Models\BadRatingTicket::where($smgFilter)->where('source_channel', 'iChat')->count();
+        $totalMatched = \App\Models\BadRatingTicket::where($smgFilter)->where('source_channel', 'iChat')->where('is_matched_sampling', true)->count();
+        $totalIchat = $totalAll;
 
         return response()->json([
             'success' => true,
@@ -4378,7 +4466,6 @@ class SamplingDistributionController extends Controller
                 'total_all' => $totalAll,
                 'total_matched' => $totalMatched,
                 'total_unmatched' => $totalAll - $totalMatched,
-                'total_omni' => $totalOmni,
                 'total_ichat' => $totalIchat,
             ]
         ]);
@@ -4390,6 +4477,9 @@ class SamplingDistributionController extends Controller
      */
     public function getBadRatingEliminationKeys(Request $request)
     {
+        if ($err = $this->requireQaOrSupervisor($request)) {
+            return $err;
+        }
         $smgFilter = fn ($q) => $this->applyBadRatingSmgFilter($q);
 
         $rows = \App\Models\BadRatingTicket::where($smgFilter)
@@ -4434,18 +4524,19 @@ class SamplingDistributionController extends Controller
     }
 
     /**
-     * Sinkronisasi ID Tiket Baku (iChat/Omni untuk Digilive, iCRM untuk Inbound/layanan lain)
-     * Memperbarui record SamplingAssignment yang masih menggunakan ID iCRM pada channel Digilive
-     * agar evaluator QA dapat langsung mencari dengan ID percakapan iChat/Omni di aplikasi kerja agent (MyIcon/Omni).
+     * Sinkronisasi ID Tiket Baku (iChat untuk Digilive All, iCRM untuk Non-Digilive)
      */
     public function syncBakuTickets(Request $request)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $periodCode = $request->input('period_code');
         $updated = \App\Services\Sampling\AutoDistributionEngineService::syncBakuTicketIds($periodCode);
 
         return response()->json([
             'success' => true,
-            'message' => "Berhasil menyinkronkan {$updated} tiket ke standar baku (iChat/Omni untuk Digilive, iCRM untuk Inbound/layanan lain).",
+            'message' => "Berhasil menyinkronkan {$updated} tiket ke standar baku (iChat untuk Digilive All, iCRM untuk Non-Digilive).",
             'updated_count' => $updated,
         ]);
     }
@@ -4456,6 +4547,9 @@ class SamplingDistributionController extends Controller
      */
     public function getSubCategoryOptions(Request $request)
     {
+        if ($err = $this->requireAuthenticated($request)) {
+            return $err;
+        }
         $periodCode = $request->query('period', now()->format('Y-m'));
         $period = SamplingTargetEngineService::getOrCreatePeriod($periodCode);
 
@@ -4671,6 +4765,9 @@ class SamplingDistributionController extends Controller
      */
     public function getSubCategoryReport(Request $request)
     {
+        if ($err = $this->requireQaOrSupervisor($request)) {
+            return $err;
+        }
         $periodCode = $request->query('period', now()->format('Y-m'));
         $period = SamplingTargetEngineService::getOrCreatePeriod($periodCode);
 
@@ -4846,6 +4943,9 @@ class SamplingDistributionController extends Controller
      */
     public function saveSubCategoryRules(Request $request, string $period)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $periodModel = SamplingTargetEngineService::getOrCreatePeriod($period);
 
         if ($request->has('selected_sub_categories')) {
@@ -4881,6 +4981,9 @@ class SamplingDistributionController extends Controller
      */
     public function getCsoClusters(Request $request)
     {
+        if ($err = $this->requireQaOrSupervisor($request)) {
+            return $err;
+        }
         $periodCode = $request->query('period', now()->format('Y-m'));
         $halfKey = $request->query('half_period'); // optional: '2w_awal' | '2w_akhir'
         $period = SamplingTargetEngineService::getOrCreatePeriod($periodCode);
@@ -4932,6 +5035,9 @@ class SamplingDistributionController extends Controller
      */
     public function rebuildCsoClusters(Request $request)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $periodCode = $request->input('period', now()->format('Y-m'));
         $period = SamplingTargetEngineService::getOrCreatePeriod($periodCode);
 
@@ -4959,6 +5065,9 @@ class SamplingDistributionController extends Controller
      */
     public function lookupIcrmRefs(Request $request)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $rawRefs = $request->input('refs', []);
         if (!is_array($rawRefs) || empty($rawRefs)) {
             return response()->json(['success' => true, 'matches' => (object)[]]);

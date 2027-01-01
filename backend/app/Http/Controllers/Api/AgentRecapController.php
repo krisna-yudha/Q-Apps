@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\Concerns\AuthorizesRoles;
 use App\Models\Agent;
 use App\Models\MonthlyTrend;
 use App\Models\Notification;
@@ -13,6 +14,8 @@ use Illuminate\Support\Str;
 
 class AgentRecapController extends Controller
 {
+    use AuthorizesRoles;
+
     // View 5: Rekap Rata-Rata Nilai Per Agent
     public function index(Request $request)
     {
@@ -360,6 +363,9 @@ class AgentRecapController extends Controller
      */
     public function previewExcel(Request $request)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $rows = $request->input('data', []);
         $channel = $request->input('channel', 'Inbound');
         $fileName = $request->input('file_name', 'Report.xlsx');
@@ -382,6 +388,9 @@ class AgentRecapController extends Controller
      */
     public function importExcel(Request $request)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $rows = $request->input('data', []);
         $channel = $request->input('channel', 'Inbound');
         $fileName = $request->input('file_name', 'Report.xlsx');
@@ -412,7 +421,7 @@ class AgentRecapController extends Controller
     /**
      * Detail Nilai Parameter untuk 1 Transaksi Assessment Tertentu
      */
-    public function assessmentScores($id)
+    public function assessmentScores(Request $request, $id)
     {
         $assessment = \App\Models\CaAssessment::with([
             'site',
@@ -429,9 +438,8 @@ class AgentRecapController extends Controller
             return response()->json(['success' => false, 'message' => 'Assessment tidak ditemukan'], 404);
         }
 
-        $authUser = auth()->user() ?: request()->user();
-        $authRole = strtolower($authUser?->role ?: '');
-        $isBlindToQa = in_array($authRole, ['team_leader', 'tl', 'trainer', 'trn', 'agent', 'cso']);
+        $authUser = $this->resolveAuthenticatedUser($request);
+        $isBlindToQa = $this->isBlindToQaRole($authUser);
 
         if ($isBlindToQa) {
             $assessment->qa_name = 'QA Evaluator (Terproteksi)';
@@ -484,6 +492,9 @@ class AgentRecapController extends Controller
      */
     public function storeManual(Request $request)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $request->validate([
             'name' => 'required|string|max:255',
             'nik' => 'required|string|max:100',
@@ -703,6 +714,10 @@ class AgentRecapController extends Controller
     // Clear agent & assessment data (Contextual & Mass Wipe Support)
     public function clearData(Request $request)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
+        // NOTE (Point 9 Safeguard): Menu Real Monitoring (`real_monitorings`) tidak pernah disentuh/dihapus saat clearData atau Factory Reset.
         $target = $request->input('target', 'all'); // 'channel', 'current_channel', 'all_assessments', 'naker', 'sampling', 'all_system'
         $channel = $request->input('channel'); // e.g. 'Inbound', 'Digilive', 'Socmed', 'Email', 'Email Outbound', 'Outbound Call', 'Back Office', 'NAKER'
         $period = $request->input('period'); // optional period filter (YYYY-MM)
@@ -998,6 +1013,9 @@ class AgentRecapController extends Controller
      */
     public function destroyAgent(Request $request, $id)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         \Illuminate\Support\Facades\DB::beginTransaction();
         try {
             $channel = $request->input('channel');

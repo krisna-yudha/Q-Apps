@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\Concerns\AuthorizesRoles;
 use App\Models\CaAssessment;
 use App\Models\CaParameter;
 use App\Models\Employee;
@@ -18,6 +19,8 @@ use Illuminate\Support\Facades\DB;
 
 class ImportController extends Controller
 {
+    use AuthorizesRoles;
+
     protected NakerImportService $nakerService;
     protected QsfImportService $qsfService;
 
@@ -49,6 +52,9 @@ class ImportController extends Controller
      */
     public function preview(Request $request)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         @set_time_limit(180);
         @ini_set('memory_limit', '512M');
 
@@ -106,6 +112,9 @@ class ImportController extends Controller
      */
     public function process(Request $request)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         @set_time_limit(180);
         @ini_set('memory_limit', '512M');
 
@@ -455,9 +464,8 @@ class ImportController extends Controller
             }
         }
 
-        $authUser = $request->user() ?: auth()->user();
-        $authRole = strtolower($authUser?->role ?: '');
-        $isBlindToQa = in_array($authRole, ['team_leader', 'tl', 'trainer', 'trn', 'agent', 'cso']);
+        $authUser = $this->resolveAuthenticatedUser($request);
+        $isBlindToQa = $this->isBlindToQaRole($authUser);
 
         $rows = $assessments->map(function ($a, $idx) use ($parameters, $scoresByAssessment, $hasPlatform, $isBlindToQa) {
             // Resolve agent name: prefer employee, fallback to agent_name
@@ -553,6 +561,9 @@ class ImportController extends Controller
      */
     public function deleteHistory(Request $request, $id)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         DB::beginTransaction();
         try {
             $deletedAssessments = 0;

@@ -444,15 +444,9 @@ class NakerImportService
                 $csoCount++;
             }
 
-            // Intelligent SIP ID resolution
+            // Enforce standard SIP from employee full name (nama_depan.nama_terakhir) - never trust shifted plotting columns
             $existingEmp = $existingEmployeesByName[$normName] ?? null;
-            if ($rawIdSip && trim((string)$rawIdSip) !== '') {
-                $cleanIdSip = trim((string)$rawIdSip);
-            } elseif ($existingEmp && $existingEmp->sip_id) {
-                $cleanIdSip = $existingEmp->sip_id;
-            } else {
-                $cleanIdSip = $cleanName ? self::generateStandardSip($cleanName, $isSupervisor, $isKoordinatorQa, $isQa, $isTl, $isTrainer) : null;
-            }
+            $cleanIdSip = $cleanName ? self::generateStandardSip($cleanName) : null;
 
             // Normalize Gender (L = PRIA, P = WANITA)
             $cleanGender = self::normalizeGender($rawJk);
@@ -461,7 +455,7 @@ class NakerImportService
             $errorMsg = null;
             $warningMsg = null;
 
-            $isExistingInDb = isset($existingEmployeesBySip[$cleanIdSip]) || ($existingEmp !== null);
+            $isExistingInDb = ($existingEmp !== null);
 
             // Required validations
             if (!$cleanName) {
@@ -470,17 +464,28 @@ class NakerImportService
                 $errorCount++;
             } elseif (!$cleanIdSip) {
                 $status = 'failed';
-                $errorMsg = 'Kolom ID SIP tidak boleh kosong.';
+                $errorMsg = 'Nama tidak dapat menghasilkan ID SIP.';
                 $errorCount++;
-            } elseif (in_array($cleanIdSip, $seenSipInFile)) {
+            } elseif ($existingEmp === null && isset($seenSipInFile[$cleanIdSip])) {
+                if (($seenSipInFile[$cleanIdSip] ?? '') === $normName) {
+                    $status = 'duplicate';
+                    $warningMsg = "NAKER '{$cleanName}' ({$cleanIdSip}) duplikat di dalam file.";
+                    $duplicateCount++;
+                } else {
+                    $cleanIdSip = self::generateUniqueSip($cleanName, null, $seenSipInFile);
+                    $validCount++;
+                }
+            } elseif (isset($seenSipInFile[$cleanIdSip]) && ($seenSipInFile[$cleanIdSip] ?? '') === $normName) {
                 $status = 'duplicate';
-                $warningMsg = "ID SIP '{$cleanIdSip}' duplikat di dalam file.";
+                $warningMsg = "NAKER '{$cleanName}' ({$cleanIdSip}) duplikat di dalam file.";
                 $duplicateCount++;
             } elseif ($isExistingInDb) {
+                $cleanIdSip = self::generateUniqueSip($cleanName, $existingEmp->id, $seenSipInFile);
                 $status = 'duplicate';
                 $warningMsg = "Employee '{$cleanName}' ({$cleanIdSip}) sudah terdaftar di database (akan diupdate).";
                 $duplicateCount++;
             } else {
+                $cleanIdSip = self::generateUniqueSip($cleanName, null, $seenSipInFile);
                 if (!$rawLayanan) {
                     $status = 'warning';
                     $warningMsg = 'Kolom LAYANAN kosong.';
@@ -491,12 +496,11 @@ class NakerImportService
             }
 
             if ($cleanIdSip) {
-                $seenSipInFile[] = $cleanIdSip;
+                $seenSipInFile[$cleanIdSip] = $normName;
             }
 
             $usernameSuggestion = strtolower(trim((string)$cleanIdSip));
-            $defaultPrefix = $isSupervisor ? 'spv.' : ($isKoordinatorQa ? 'coord.qa.' : ($isQa ? 'qa.' : ($isTl ? 'tl.' : ($isTrainer ? 'trn.' : ''))));
-            $cleanUsername = preg_replace('/[^a-z0-9._-]/', '', $usernameSuggestion) ?: ($defaultPrefix . strtolower(str_replace(' ', '.', (string)$cleanName)));
+            $cleanUsername = preg_replace('/[^a-z0-9._-]/', '', $usernameSuggestion) ?: $cleanIdSip;
 
             $parsed[] = [
                 'row_index' => $rowNum,
@@ -604,26 +608,51 @@ class NakerImportService
     }
 
     /**
-     * Format SIP ID standar (firstname.lastname) jika berkas tidak menyertakan kolom ID SIP
+     * Format SIP ID standar langsung dari nama lengkap (nama_depan.nama_terakhir).
+     * Jika nama > 2 kata, otomatis mengambil kata pertama & kata terakhir.
+     * Jika hanya 1 kata, mengambil kata tersebut.
      */
     public static function generateStandardSip(string $fullName, bool $isSpv = false, bool $isKoordQa = false, bool $isQa = false, bool $isTl = false, bool $isTrn = false): string
     {
-        $clean = strtolower(trim(preg_replace('/[^a-zA-Z0-9\s]/', '', $fullName)));
+        $clean = strtolower(trim(preg_replace('/[^a-zA-Z0-9\s]/', ' ', $fullName)));
         $words = array_values(array_filter(explode(' ', $clean)));
         if (empty($words)) return 'sip.' . substr(md5(uniqid()), 0, 8);
 
         if (count($words) === 1) {
-            $base = $words[0];
-        } else {
-            $base = $words[0] . '.' . end($words);
+            return $words[0];
         }
 
-        if ($isSpv) return 'spv.' . $base;
-        if ($isKoordQa) return 'coord.qa.' . $base;
-        if ($isQa) return 'qa.' . $base;
-        if ($isTl) return 'tl.' . $base;
-        if ($isTrn) return 'trn.' . $base;
-        return $base;
+        return $words[0] . '.' . end($words);
+    }
+
+    /**
+     * Generate SIP unik (nama_depan.nama_terakhir) dan anti-bentrok DB/file.
+     */
+    public static function generateUniqueSip(string $fullName, ?int $ignoreEmployeeId = null, array $inMemoryTakenSips = []): string
+    {
+        $base = self::generateStandardSip($fullName);
+        $normFull = self::normalizePersonName($fullName);
+
+        $isTaken = static function (string $cand) use ($ignoreEmployeeId, $inMemoryTakenSips, $normFull): bool {
+            if (isset($inMemoryTakenSips[$cand]) && $inMemoryTakenSips[$cand] !== $normFull) {
+                return true;
+            }
+            $q = Employee::where('sip_id', $cand);
+            if ($ignoreEmployeeId !== null) {
+                $q->where('id', '!=', $ignoreEmployeeId);
+            }
+            return $q->exists();
+        };
+
+        if (!$isTaken($base)) {
+            return $base;
+        }
+
+        $counter = 2;
+        while ($isTaken("{$base}.{$counter}")) {
+            $counter++;
+        }
+        return "{$base}.{$counter}";
     }
 
     /**
@@ -778,7 +807,7 @@ class NakerImportService
                 $isTrn = self::isTrainerClassification($lay);
                 $isQa = self::isQaClassification($lay) && !$isKoordQa;
                 $isSup = self::isSupportClassification($lay);
-                $cleanSip = $sip ? trim((string)$sip) : null;
+                $cleanSip = self::generateStandardSip($cName);
                 $cleanGend = self::normalizeGender($jk);
 
                 $preScannedPeople[$norm] = [
@@ -848,23 +877,17 @@ class NakerImportService
                     $isTrainer = self::isTrainerClassification($rawLayanan);
                     $isSupport = self::isSupportClassification($rawLayanan);
 
-                    // 1. Intelligent Matching: Cari apakah employee sudah ada di database (by SIP atau by Name)
-                    $employee = null;
-                    if ($cleanIdSip && !str_starts_with($cleanIdSip, 'SIP-') && !str_starts_with($cleanIdSip, 'TL-') && !str_starts_with($cleanIdSip, 'TRN-') && !str_starts_with($cleanIdSip, 'SPV-')) {
-                        $employee = Employee::where('sip_id', $cleanIdSip)->first();
-                    }
-                    if (!$employee) {
-                        $employee = Employee::whereRaw('LOWER(TRIM(name)) = ?', [strtolower($cleanName)])
-                            ->orWhereRaw("LOWER(REPLACE(REPLACE(REPLACE(name, ' ', ''), '.', ''), '-', '')) = ?", [$normName])
-                            ->first();
-                    }
+                    // 1. Intelligent Matching: Selalu cocokkan employee berdasarkan NAMA (bukan kolom SIP plotting yang rentan tertukar)
+                    $employee = Employee::whereRaw('LOWER(TRIM(name)) = ?', [strtolower($cleanName)])
+                        ->orWhereRaw("LOWER(REPLACE(REPLACE(REPLACE(name, ' ', ''), '.', ''), '-', '')) = ?", [$normName])
+                        ->first();
 
-                    $generatedSip = self::generateStandardSip($cleanName, $isSupervisor, $isKoordinatorQa, $isQa, $isTl, $isTrainer);
-                    $finalSipId = $cleanIdSip ?: ($employee?->sip_id ?: $generatedSip);
+                    $finalSipId = self::generateUniqueSip($cleanName, $employee?->id);
 
                     if ($employee) {
                         $updatePayload = [
                             'name' => $cleanName,
+                            'sip_id' => $finalSipId,
                             'status' => 'active',
                         ];
                         if ($cleanGender) {
@@ -873,22 +896,10 @@ class NakerImportService
                         if ($cleanSubLayanan && $hasEmployeeSubService) {
                             $updatePayload['sub_service'] = $cleanSubLayanan;
                         }
-                        // Jika sebelumnya memiliki dummy SIP (SPV-xxx / TL-xxx / TRN-xxx / SIP-xxx) dan sekarang ada real SIP, upgrade SIP
-                        if ($cleanIdSip && (str_starts_with($employee->sip_id, 'SPV-') || str_starts_with($employee->sip_id, 'TL-') || str_starts_with($employee->sip_id, 'TRN-') || str_starts_with($employee->sip_id, 'SIP-') || str_starts_with($employee->sip_id, 'sip.'))) {
-                            if (!Employee::where('sip_id', $cleanIdSip)->where('id', '!=', $employee->id)->exists()) {
-                                $updatePayload['sip_id'] = $cleanIdSip;
-                            }
-                        }
                         $employee->update($updatePayload);
                     } else {
-                        $uniqueSip = $finalSipId;
-                        $c = 1;
-                        while (Employee::where('sip_id', $uniqueSip)->exists()) {
-                            $uniqueSip = $finalSipId . '-' . $c;
-                            $c++;
-                        }
                         $empCreatePayload = [
-                            'sip_id' => $uniqueSip,
+                            'sip_id' => $finalSipId,
                             'name' => $cleanName,
                             'gender' => $cleanGender,
                             'status' => 'active',
@@ -949,44 +960,30 @@ class NakerImportService
                         $cleanTlName = trim((string)$rawTeamTl);
                         $normTlName = self::normalizePersonName($cleanTlName);
 
-                        // Cek di pre-scanned people
+                        // Cek di pre-scanned people (SIP selalu diturunkan dari nama depan & terakhir)
                         $preTl = $preScannedPeople[$normTlName] ?? null;
-                        $tlSipCandidate = $preTl['sip_id'] ?? null;
                         $tlGenderCandidate = $preTl['gender'] ?? null;
 
-                        // Cari employee TL yang sudah ada di DB
-                        $tlEmp = null;
-                        if ($tlSipCandidate) {
-                            $tlEmp = Employee::where('sip_id', $tlSipCandidate)->first();
-                        }
-                        if (!$tlEmp) {
-                            $tlEmp = Employee::whereRaw('LOWER(TRIM(name)) = ?', [strtolower($cleanTlName)])
-                                ->orWhereRaw("LOWER(REPLACE(REPLACE(REPLACE(name, ' ', ''), '.', ''), '-', '')) = ?", [$normTlName])
-                                ->first();
-                        }
+                        // Cari employee TL berdasarkan NAMA (bukan SIP tarikan plottingan)
+                        $tlEmp = Employee::whereRaw('LOWER(TRIM(name)) = ?', [strtolower($cleanTlName)])
+                            ->orWhereRaw("LOWER(REPLACE(REPLACE(REPLACE(name, ' ', ''), '.', ''), '-', '')) = ?", [$normTlName])
+                            ->first();
+
+                        $finalTlSip = self::generateUniqueSip($cleanTlName, $tlEmp?->id);
 
                         if ($tlEmp) {
-                            $tlUpdates = ['status' => 'active'];
-                            if ($tlSipCandidate && (str_starts_with($tlEmp->sip_id, 'TL-') || str_starts_with($tlEmp->sip_id, 'SIP-'))) {
-                                if (!Employee::where('sip_id', $tlSipCandidate)->where('id', '!=', $tlEmp->id)->exists()) {
-                                    $tlUpdates['sip_id'] = $tlSipCandidate;
-                                }
-                            }
+                            $tlUpdates = [
+                                'status' => 'active',
+                                'sip_id' => $finalTlSip,
+                            ];
                             if ($tlGenderCandidate && !$tlEmp->gender) {
                                 $tlUpdates['gender'] = $tlGenderCandidate;
                             }
                             $tlEmp->update($tlUpdates);
                         } else {
-                            $finalTlSip = $tlSipCandidate ?: ('TL-' . strtoupper(substr(md5($cleanTlName), 0, 6)));
-                            $uniqueTlSip = $finalTlSip;
-                            $c = 1;
-                            while (Employee::where('sip_id', $uniqueTlSip)->exists()) {
-                                $uniqueTlSip = $finalTlSip . '-' . $c;
-                                $c++;
-                            }
                             $tlCreatePayload = [
                                 'name' => $cleanTlName,
-                                'sip_id' => $uniqueTlSip,
+                                'sip_id' => $finalTlSip,
                                 'gender' => $tlGenderCandidate,
                                 'status' => 'active',
                             ];
@@ -1030,44 +1027,30 @@ class NakerImportService
                         $cleanTrnName = trim((string)$rawTrainer);
                         $normTrnName = self::normalizePersonName($cleanTrnName);
 
-                        // Cek di pre-scanned people
+                        // Cek di pre-scanned people (SIP selalu diturunkan dari nama depan & terakhir)
                         $preTrn = $preScannedPeople[$normTrnName] ?? null;
-                        $trnSipCandidate = $preTrn['sip_id'] ?? null;
                         $trnGenderCandidate = $preTrn['gender'] ?? null;
 
-                        // Cari employee Trainer yang sudah ada di DB
-                        $trnEmp = null;
-                        if ($trnSipCandidate) {
-                            $trnEmp = Employee::where('sip_id', $trnSipCandidate)->first();
-                        }
-                        if (!$trnEmp) {
-                            $trnEmp = Employee::whereRaw('LOWER(TRIM(name)) = ?', [strtolower($cleanTrnName)])
-                                ->orWhereRaw("LOWER(REPLACE(REPLACE(REPLACE(name, ' ', ''), '.', ''), '-', '')) = ?", [$normTrnName])
-                                ->first();
-                        }
+                        // Cari employee Trainer berdasarkan NAMA (bukan SIP tarikan plottingan)
+                        $trnEmp = Employee::whereRaw('LOWER(TRIM(name)) = ?', [strtolower($cleanTrnName)])
+                            ->orWhereRaw("LOWER(REPLACE(REPLACE(REPLACE(name, ' ', ''), '.', ''), '-', '')) = ?", [$normTrnName])
+                            ->first();
+
+                        $finalTrnSip = self::generateUniqueSip($cleanTrnName, $trnEmp?->id);
 
                         if ($trnEmp) {
-                            $trnUpdates = ['status' => 'active'];
-                            if ($trnSipCandidate && (str_starts_with($trnEmp->sip_id, 'TRN-') || str_starts_with($trnEmp->sip_id, 'SIP-'))) {
-                                if (!Employee::where('sip_id', $trnSipCandidate)->where('id', '!=', $trnEmp->id)->exists()) {
-                                    $trnUpdates['sip_id'] = $trnSipCandidate;
-                                }
-                            }
+                            $trnUpdates = [
+                                'status' => 'active',
+                                'sip_id' => $finalTrnSip,
+                            ];
                             if ($trnGenderCandidate && !$trnEmp->gender) {
                                 $trnUpdates['gender'] = $trnGenderCandidate;
                             }
                             $trnEmp->update($trnUpdates);
                         } else {
-                            $finalTrnSip = $trnSipCandidate ?: ('TRN-' . strtoupper(substr(md5($cleanTrnName), 0, 6)));
-                            $uniqueTrnSip = $finalTrnSip;
-                            $c = 1;
-                            while (Employee::where('sip_id', $uniqueTrnSip)->exists()) {
-                                $uniqueTrnSip = $finalTrnSip . '-' . $c;
-                                $c++;
-                            }
                             $trnCreatePayload = [
                                 'name' => $cleanTrnName,
-                                'sip_id' => $uniqueTrnSip,
+                                'sip_id' => $finalTrnSip,
                                 'gender' => $trnGenderCandidate,
                                 'status' => 'active',
                             ];

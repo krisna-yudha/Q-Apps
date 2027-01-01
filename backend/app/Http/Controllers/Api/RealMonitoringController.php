@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\Concerns\AuthorizesRoles;
 use App\Models\Agent;
 use App\Models\Employee;
 use App\Models\RealMonitoring;
@@ -14,19 +15,14 @@ use Illuminate\Support\Facades\DB;
 
 class RealMonitoringController extends Controller
 {
+    use AuthorizesRoles;
+
     /**
-     * Resolve authenticated user from Sanctum token, session, or request header
+     * Resolve authenticated user strictly from Sanctum token or session (no header/input spoofing)
      */
     protected function getAuthUser(Request $request)
     {
-        $user = auth('sanctum')->user() ?: Auth::user();
-        if (!$user && $request->filled('current_user_id')) {
-            $user = User::find($request->input('current_user_id'));
-        }
-        if (!$user && $request->header('X-User-Id')) {
-            $user = User::find($request->header('X-User-Id'));
-        }
-        return $user;
+        return $this->resolveAuthenticatedUser($request);
     }
 
     /**
@@ -36,10 +32,12 @@ class RealMonitoringController extends Controller
      */
     public function index(Request $request)
     {
+        if ($err = $this->requireQaOrSupervisor($request)) {
+            return $err;
+        }
         $user = $this->getAuthUser($request);
-        $role = strtolower($user?->role ?? '');
-        $isSupervisor = in_array($role, ['supervisor', 'admin', 'superadmin']);
-        $isQA = in_array($role, ['quality_assurance', 'qa']);
+        $isSupervisor = $this->isSupervisorRole($user);
+        $isQA = $this->isQaRole($user);
 
         $query = RealMonitoring::with(['agent', 'qaUser'])
             ->orderBy('monitoring_date', 'desc')
@@ -148,10 +146,15 @@ class RealMonitoringController extends Controller
         $monitoringDate = $validated['monitoring_date'] ?? now()->format('Y-m-d');
         $monitoringTime = $validated['monitoring_time'] ?? now()->format('H:i:s');
 
-        // Resolve QA user
+        // Resolve QA user (Strictly Supervisor or QA)
+        if ($err = $this->requireQaOrSupervisor($request)) {
+            return $err;
+        }
         $user = $this->getAuthUser($request);
         $qaUserId = $user?->id;
-        $qaName = $user?->name ?: ($request->input('qa_name') ?: 'QA Evaluator');
+        $qaName = $this->isSupervisorRole($user) && $request->filled('qa_name')
+            ? trim((string)$request->input('qa_name'))
+            : ($user?->name ?: 'QA Evaluator');
 
         // Resolve Agent ID from Employee or Agent tables
         $cleanSearchName = trim(preg_replace('/^SMG\s+/i', '', $namaAgent));
@@ -213,12 +216,25 @@ class RealMonitoringController extends Controller
     }
 
     /**
-     * Show single record
+     * Show single record (Strictly Supervisor or owning QA Evaluator)
      * GET /api/real-monitoring/{id}
      */
-    public function show($id)
+    public function show(Request $request, $id)
     {
+        $user = $this->getAuthUser($request);
+        $role = strtolower($user?->role ?? '');
+        $isSupervisor = in_array($role, ['supervisor', 'admin', 'superadmin'], true);
+        $isQA = in_array($role, ['quality_assurance', 'qa'], true);
+
+        if (!$user || (!$isSupervisor && !$isQA)) {
+            return response()->json(['success' => false, 'message' => 'Akses ditolak.'], 403);
+        }
+
         $record = RealMonitoring::with(['agent', 'qaUser'])->findOrFail($id);
+
+        if ($isQA && (int)$record->qa_user_id !== (int)$user->id && strcasecmp((string)$record->qa_name, (string)$user->name) !== 0) {
+            return response()->json(['success' => false, 'message' => 'Akses ditolak. Anda hanya dapat melihat catatan Real Monitoring milik Anda sendiri.'], 403);
+        }
 
         return response()->json([
             'success' => true,
@@ -227,12 +243,25 @@ class RealMonitoringController extends Controller
     }
 
     /**
-     * Update record
+     * Update record (Strictly Supervisor or owning QA Evaluator)
      * PUT /api/real-monitoring/{id}
      */
     public function update(Request $request, $id)
     {
+        $user = $this->getAuthUser($request);
+        $role = strtolower($user?->role ?? '');
+        $isSupervisor = in_array($role, ['supervisor', 'admin', 'superadmin'], true);
+        $isQA = in_array($role, ['quality_assurance', 'qa'], true);
+
+        if (!$user || (!$isSupervisor && !$isQA)) {
+            return response()->json(['success' => false, 'message' => 'Akses ditolak.'], 403);
+        }
+
         $record = RealMonitoring::findOrFail($id);
+
+        if ($isQA && (int)$record->qa_user_id !== (int)$user->id && strcasecmp((string)$record->qa_name, (string)$user->name) !== 0) {
+            return response()->json(['success' => false, 'message' => 'Akses ditolak. Anda hanya dapat mengubah catatan Real Monitoring milik Anda sendiri.'], 403);
+        }
 
         $validated = $request->validate([
             'no_icrm' => 'required|string|max:100',
@@ -288,10 +317,12 @@ class RealMonitoringController extends Controller
      */
     public function stats(Request $request)
     {
+        if ($err = $this->requireQaOrSupervisor($request)) {
+            return $err;
+        }
         $user = $this->getAuthUser($request);
-        $role = strtolower($user?->role ?? '');
-        $isSupervisor = in_array($role, ['supervisor', 'admin', 'superadmin']);
-        $isQA = in_array($role, ['quality_assurance', 'qa']);
+        $isSupervisor = $this->isSupervisorRole($user);
+        $isQA = $this->isQaRole($user);
 
         $baseQuery = RealMonitoring::query();
         if ($isQA && $user) {

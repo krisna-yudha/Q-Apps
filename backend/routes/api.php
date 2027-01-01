@@ -2,11 +2,18 @@
 
 use App\Http\Controllers\Api\AgentRecapController;
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\BackupSettingController;
 use App\Http\Controllers\Api\DashboardController;
+use App\Http\Controllers\Api\EmployeeController;
 use App\Http\Controllers\Api\EvaluatorSamplingController;
 use App\Http\Controllers\Api\ImportController;
 use App\Http\Controllers\Api\NotificationController;
+use App\Http\Controllers\Api\OverAhtAnevController;
 use App\Http\Controllers\Api\PolicyDiscussionController;
+use App\Http\Controllers\Api\RealMonitoringController;
+use App\Http\Controllers\Api\SamplingDistributionController;
+use App\Http\Controllers\Api\SamplingTargetController;
+use App\Http\Controllers\Api\UserController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
@@ -21,17 +28,21 @@ Route::get('/health', function () {
 
 // Public Auth Routes
 Route::post('/login', [AuthController::class, 'login']);
-Route::post('/logout', [AuthController::class, 'logout']);
-Route::post('/user/heartbeat', [AuthController::class, 'heartbeat']);
 
-// User Profile & Password Updates
-Route::post('/user/profile', [AuthController::class, 'updateProfile']);
-Route::post('/user/password', [AuthController::class, 'updatePassword']);
+// Protected API Routes (Sanctum Authentication Mandatory)
+Route::middleware('auth:sanctum')->group(function () {
+    Route::get('/me', [AuthController::class, 'me']);
+    Route::post('/logout', [AuthController::class, 'logout']);
+    Route::post('/user/heartbeat', [AuthController::class, 'heartbeat']);
 
-// Protected / Public Data API Endpoints (accessible for QA dashboards)
-Route::get('/dashboard/global', [DashboardController::class, 'globalDashboard']);
-Route::get('/dashboard/anev', [DashboardController::class, 'anevRanking']);
-Route::get('/dashboard/parameters-low', [DashboardController::class, 'parameterFailures']);
+    // User Profile & Password Updates
+    Route::post('/user/profile', [AuthController::class, 'updateProfile']);
+    Route::post('/user/password', [AuthController::class, 'updatePassword']);
+
+    // Dashboard Endpoints
+    Route::get('/dashboard/global', [DashboardController::class, 'globalDashboard']);
+    Route::get('/dashboard/anev', [DashboardController::class, 'anevRanking']);
+    Route::get('/dashboard/parameters-low', [DashboardController::class, 'parameterFailures']);
 
 // Agent Recap & Excel Import / Clear Endpoints (View 5)
 Route::get('/agents/recap', [AgentRecapController::class, 'index']);
@@ -52,9 +63,6 @@ Route::post('/system/reset-data', [AgentRecapController::class, 'clearData']);
 Route::get('/evaluators/sampling', [EvaluatorSamplingController::class, 'index']);
 
 // Segment 2-D: Penjabaran Target Site, QA & CSO Endpoints
-use App\Http\Controllers\Api\SamplingTargetController;
-use App\Http\Controllers\Api\SamplingDistributionController;
-
 Route::get('/sampling/periods', [SamplingTargetController::class, 'periods']);
 Route::post('/sampling/periods', [SamplingTargetController::class, 'storePeriod']);
 Route::post('/sampling/periods/{period}/generate-target', [SamplingTargetController::class, 'generateTarget']);
@@ -62,6 +70,9 @@ Route::get('/sampling/targets/site', [SamplingTargetController::class, 'siteSumm
 Route::get('/sampling/targets/evaluators', [SamplingTargetController::class, 'evaluators']);
 Route::get('/sampling/targets/cso', [SamplingTargetController::class, 'csoTargets']);
 Route::post('/sampling/targets/cso/unlock', [SamplingTargetController::class, 'unlockCsoTargets']);
+Route::get('/sampling/targets/digilive-locks', [SamplingTargetController::class, 'digiliveLocks']);
+Route::post('/sampling/targets/digilive-locks', [SamplingTargetController::class, 'saveDigiliveLocks']);
+Route::post('/sampling/targets/digilive-locks/bulk', [SamplingTargetController::class, 'bulkSaveDigiliveLocks']);
 
 // Segment 2-C: Auto Distribution Ticket & QA Bucket Endpoints
 Route::post('/sampling/periods/{period}/distribute', [SamplingDistributionController::class, 'distribute']);
@@ -114,8 +125,6 @@ Route::post('/sampling/clusters/rebuild', [SamplingDistributionController::class
 Route::post('/system/sync-evaluation-counts', [DashboardController::class, 'syncAllEvaluationCounts']);
 
 // Real Monitoring Engine (QA Direct Observation & Auto Distribution Elimination)
-use App\Http\Controllers\Api\RealMonitoringController;
-
 Route::get('/real-monitoring', [RealMonitoringController::class, 'index']);
 Route::post('/real-monitoring', [RealMonitoringController::class, 'store']);
 Route::get('/real-monitoring/stats', [RealMonitoringController::class, 'stats']);
@@ -131,9 +140,6 @@ Route::post('/policy-discussions', [PolicyDiscussionController::class, 'store'])
 Route::get('/policy-discussions/{id}/download', [PolicyDiscussionController::class, 'download']);
 Route::patch('/policy-discussions/{id}/toggle', [PolicyDiscussionController::class, 'toggleStatus']);
 Route::delete('/policy-discussions/{id}', [PolicyDiscussionController::class, 'destroy']);
-
-use App\Http\Controllers\Api\EmployeeController;
-use App\Http\Controllers\Api\UserController;
 
 // Master Data Tenaga Kerja (NAKER) Endpoints
 Route::get('/employees', [EmployeeController::class, 'index']);
@@ -178,8 +184,6 @@ Route::delete('/notifications/{id}', [NotificationController::class, 'destroy'])
 Route::get('/system/sync-status', [NotificationController::class, 'syncStatus']);
 
 // Dynamic Backup Engine Integration (V1.3 Google Drive)
-use App\Http\Controllers\Api\BackupSettingController;
-
 Route::get('/backup-settings', [BackupSettingController::class, 'index']);
 Route::post('/backup-settings/save', [BackupSettingController::class, 'save']);
 Route::post('/backup-settings/reset', [BackupSettingController::class, 'resetSettings']);
@@ -191,17 +195,6 @@ Route::post('/backup-settings/oauth/auth-url', [BackupSettingController::class, 
 Route::post('/backup-settings/oauth/exchange-code', [BackupSettingController::class, 'exchangeOAuthCode']);
 Route::post('/backup-settings/verify-auth', [BackupSettingController::class, 'verifyAuth']);
 
-// Auth Protected Routes
-Route::middleware('auth:sanctum')->group(function () {
-    Route::get('/me', [AuthController::class, 'me']);
-    Route::post('/logout', [AuthController::class, 'logout']);
-
-    // Over AHT & Anev Layanan (1-Link Multi-Sheet Google Spreadsheet + Strict SPV Config RBAC)
-    Route::get('/over-aht-anev/data', [\App\Http\Controllers\Api\OverAhtAnevController::class, 'data']);
-    Route::get('/over-aht-anev/settings', [\App\Http\Controllers\Api\OverAhtAnevController::class, 'settings']);
-    Route::post('/over-aht-anev/settings', [\App\Http\Controllers\Api\OverAhtAnevController::class, 'saveSettings']);
-    Route::post('/over-aht-anev/detect-sheets', [\App\Http\Controllers\Api\OverAhtAnevController::class, 'detectSheets']);
-    Route::post('/over-aht-anev/test-connection', [\App\Http\Controllers\Api\OverAhtAnevController::class, 'detectSheets']);
     Route::post('/over-aht-anev/sync', [\App\Http\Controllers\Api\OverAhtAnevController::class, 'syncNow']);
     Route::delete('/over-aht-anev/settings/{tabKey?}', [\App\Http\Controllers\Api\OverAhtAnevController::class, 'disconnect']);
 });

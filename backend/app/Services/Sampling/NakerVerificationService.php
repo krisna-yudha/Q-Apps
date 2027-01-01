@@ -627,6 +627,7 @@ class NakerVerificationService
                 }
 
                 $defaultSmgSiteId = self::getSemarangSiteId() ?: 1;
+                $resolvedSubService = trim((string)($asn->sub_service ?: ($emp->sub_service ?? '')));
                 $agentPayload = [
                     'name'               => $emp->name,
                     'nik'                => $emp->sip_id ?: ('AGT-' . str_pad($emp->id, 4, '0', STR_PAD_LEFT)),
@@ -638,6 +639,9 @@ class NakerVerificationService
                     'is_naker_verified'  => true,
                     'cso_classification' => self::CLASSIFICATION_VERIFIED_NAKER,
                 ];
+                if (\Illuminate\Support\Facades\Schema::hasColumn('agents', 'sub_channel')) {
+                    $agentPayload['sub_channel'] = $resolvedSubService !== '' ? $resolvedSubService : null;
+                }
 
                 if ($primaryAgent) {
                     $primaryAgent->update($agentPayload);

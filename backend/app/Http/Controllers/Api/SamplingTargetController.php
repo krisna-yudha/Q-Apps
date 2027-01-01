@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\Concerns\AuthorizesRoles;
 use App\Models\Agent;
 use App\Models\SamplingPeriod;
 use App\Models\SamplingTarget;
@@ -12,12 +13,17 @@ use Illuminate\Http\Request;
 
 class SamplingTargetController extends Controller
 {
+    use AuthorizesRoles;
+
     /**
      * List all sampling periods.
      * GET /api/sampling/periods
      */
-    public function periods()
+    public function periods(Request $request)
     {
+        if ($err = $this->requireAuthenticated($request)) {
+            return $err;
+        }
         $periods = SamplingPeriod::orderBy('year', 'desc')
             ->orderBy('month', 'desc')
             ->get();
@@ -41,6 +47,9 @@ class SamplingTargetController extends Controller
      */
     public function storePeriod(Request $request)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $request->validate([
             'period_code' => 'required|string|regex:/^\d{4}-\d{2}$/',
             'name' => 'nullable|string',
@@ -73,8 +82,11 @@ class SamplingTargetController extends Controller
      * Generate snapshot targets for a period.
      * POST /api/sampling/periods/{period}/generate-target
      */
-    public function generateTarget(string $period)
+    public function generateTarget(Request $request, string $period)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $result = SamplingTargetEngineService::generatePeriodTargets($period);
 
         return response()->json([
@@ -90,6 +102,9 @@ class SamplingTargetController extends Controller
      */
     public function siteSummary(Request $request)
     {
+        if ($err = $this->requireAuthenticated($request)) {
+            return $err;
+        }
         $period = $request->query('period', now()->format('Y-m'));
         $summary = SamplingTargetEngineService::getSiteSummary($period);
 
@@ -105,6 +120,9 @@ class SamplingTargetController extends Controller
      */
     public function evaluators(Request $request)
     {
+        if ($err = $this->requireQaOrSupervisor($request, 'Akses ditolak. Data evaluator QA dilindungi kebijakan Blind Audit.')) {
+            return $err;
+        }
         $periodCode = $request->query('period', now()->format('Y-m'));
         $type = $request->query('type', 'all');
 
@@ -135,8 +153,13 @@ class SamplingTargetController extends Controller
      */
     public function csoTargets(Request $request)
     {
+        if ($err = $this->requireAuthenticated($request)) {
+            return $err;
+        }
+        $authUser = $this->resolveAuthenticatedUser($request);
+        $isBlind = $this->isBlindToQaRole($authUser);
         $periodCode = $request->query('period', now()->format('Y-m'));
-        $qaName = $request->query('qa');
+        $qaName = $isBlind ? null : $request->query('qa');
         $scope = $request->query('scope', 'under_team'); // 'under_team' | 'external' | 'all'
 
         $period = SamplingTargetEngineService::ensurePeriodTargetsSynced($periodCode);
@@ -155,7 +178,7 @@ class SamplingTargetController extends Controller
         foreach (($roster['all_operational'] ?? []) as $op) {
             $g = (string)($op->service_group ?? 'INBOUND');
             $opMetaById[(int)$op->id] = [
-                'is_under_team' => !in_array($g, ['BACK OFFICE', 'OUTBOND'], true),
+                'is_under_team' => true,
                 'service_group' => $g,
             ];
         }
@@ -264,10 +287,16 @@ class SamplingTargetController extends Controller
                         'target_1_slot' => $t1Slot,
                         'target_1_actual' => $t1Actual,
                         'target_1_locked' => $t1Locked,
+                        's1_locked_service' => $row->s1_locked_service,
+                        's1_service_locked_by' => $row->s1_service_locked_by,
+                        's1_service_locked_at' => $row->s1_service_locked_at?->toIso8601String(),
                         'target_2_quota' => $t2Quota,
                         'target_2_slot' => $t2Slot,
                         'target_2_actual' => $t2Actual,
                         'target_2_locked' => $t2Locked,
+                        's2_locked_service' => $row->s2_locked_service,
+                        's2_service_locked_by' => $row->s2_service_locked_by,
+                        's2_service_locked_at' => $row->s2_service_locked_at?->toIso8601String(),
                         'target_sampling' => $tgt,
                         'slot_sampling' => $slotTotal,
                         'actual_sampling' => $act,
@@ -307,7 +336,7 @@ class SamplingTargetController extends Controller
                     $t1Quota += $t1Q; $t1Slot += $t1S; $t1Actual += $t1A; if ($t1L) $t1LockedCnt++;
                     $t2Quota += $t2Q; $t2Slot += $t2S; $t2Actual += $t2A; if ($t2L) $t2LockedCnt++;
                     $perQaSlots[] = [
-                        'qa' => $qName,
+                        'qa' => $isBlind ? 'QA Evaluator (Terproteksi)' : $qName,
                         't1_slot' => $t1S,
                         't1_actual' => $t1A,
                         't1_locked' => $t1L,
@@ -320,6 +349,10 @@ class SamplingTargetController extends Controller
                 $slotTotal = $t1Slot + $t2Slot;
                 $act = $t1Actual + $t2Actual;
                 $caStat = $caByAgentAll[$agIdInt] ?? null;
+                $s1LockedSvc = $rows->pluck('s1_locked_service')->filter()->first();
+                $s2LockedSvc = $rows->pluck('s2_locked_service')->filter()->first();
+                $s1MetaRow = $rows->first(fn($r) => !empty($r->s1_locked_service)) ?: $firstRow;
+                $s2MetaRow = $rows->first(fn($r) => !empty($r->s2_locked_service)) ?: $firstRow;
 
                 $csoMatrix->push([
                     'id' => $agIdInt,
@@ -336,11 +369,17 @@ class SamplingTargetController extends Controller
                     'target_1_actual' => $t1Actual,
                     'target_1_locked' => $t1LockedCnt > 0,
                     'target_1_locked_qas' => $t1LockedCnt,
+                    's1_locked_service' => $s1LockedSvc ?: null,
+                    's1_service_locked_by' => $s1MetaRow?->s1_service_locked_by,
+                    's1_service_locked_at' => $s1MetaRow?->s1_service_locked_at?->toIso8601String(),
                     'target_2_quota' => $t2Quota ?: $qaCount,
                     'target_2_slot' => $t2Slot,
                     'target_2_actual' => $t2Actual,
                     'target_2_locked' => $t2LockedCnt > 0,
                     'target_2_locked_qas' => $t2LockedCnt,
+                    's2_locked_service' => $s2LockedSvc ?: null,
+                    's2_service_locked_by' => $s2MetaRow?->s2_service_locked_by,
+                    's2_service_locked_at' => $s2MetaRow?->s2_service_locked_at?->toIso8601String(),
                     'target_sampling' => $tgt,
                     'slot_sampling' => $slotTotal,
                     'actual_sampling' => $act,
@@ -370,9 +409,100 @@ class SamplingTargetController extends Controller
                 't1_empty_count' => $csoMatrix->filter(fn($c) => $c['target_1_slot'] === 0)->count(),
                 't2_full_count' => $csoMatrix->filter(fn($c) => $c['target_2_slot'] >= $c['target_2_quota'])->count(),
                 't2_empty_count' => $csoMatrix->filter(fn($c) => $c['target_2_slot'] === 0)->count(),
-                'qa_progress' => $qaSummaryList,
+                'qa_progress' => $isBlind ? [] : $qaSummaryList,
             ],
             'data' => $csoMatrix,
+        ]);
+    }
+
+    /**
+     * Daftar CSO Digilive All beserta pilihan kunci layanan S.1 & S.2 oleh SPV.
+     * GET /api/sampling/targets/digilive-locks?period=2027-01
+     */
+    public function digiliveLocks(Request $request)
+    {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
+        $periodCode = $request->query('period', now()->format('Y-m'));
+        $result = SamplingTargetEngineService::getDigiliveLocksForPeriod($periodCode);
+
+        return response()->json(array_merge(['success' => true], $result));
+    }
+
+    /**
+     * Simpan kunci layanan S.1 / S.2 untuk 1 CSO Digilive oleh Supervisor.
+     * POST /api/sampling/targets/digilive-locks
+     */
+    public function saveDigiliveLocks(Request $request)
+    {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
+        $allowed = 'ALL,Semua iChat,I-Chat,Layanan DM,Comment Instagram,Google Play';
+        $request->validate([
+            'period'            => 'nullable|string|regex:/^\d{4}-\d{2}$/',
+            'agent_id'          => 'required|integer|min:1',
+            's1_locked_service' => "nullable|string|in:{$allowed}",
+            's2_locked_service' => "nullable|string|in:{$allowed}",
+        ]);
+
+        $periodCode = $request->input('period', now()->format('Y-m'));
+        $user = $this->resolveAuthenticatedUser($request);
+        $payload = ['agent_id' => (int)$request->input('agent_id')];
+        if ($request->has('s1_locked_service')) {
+            $payload['s1_locked_service'] = $request->input('s1_locked_service');
+        }
+        if ($request->has('s2_locked_service')) {
+            $payload['s2_locked_service'] = $request->input('s2_locked_service');
+        }
+
+        $updated = SamplingTargetEngineService::saveDigiliveLocks(
+            $periodCode,
+            [$payload],
+            $user?->name ?: 'Supervisor QA'
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Penguncian layanan S.1 / S.2 CSO Digilive berhasil disimpan.',
+            'updated_count' => $updated,
+            'data' => SamplingTargetEngineService::getDigiliveLocksForPeriod($periodCode),
+        ]);
+    }
+
+    /**
+     * Simpan batch penguncian S.1 / S.2 untuk banyak CSO Digilive sekaligus.
+     * POST /api/sampling/targets/digilive-locks/bulk
+     */
+    public function bulkSaveDigiliveLocks(Request $request)
+    {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
+        $allowed = 'ALL,Semua iChat,I-Chat,Layanan DM,Comment Instagram,Google Play';
+        $request->validate([
+            'period'                      => 'nullable|string|regex:/^\d{4}-\d{2}$/',
+            'locks'                       => 'required|array|min:1',
+            'locks.*.agent_id'            => 'required|integer|min:1',
+            'locks.*.s1_locked_service'   => "nullable|string|in:{$allowed}",
+            'locks.*.s2_locked_service'   => "nullable|string|in:{$allowed}",
+        ]);
+
+        $periodCode = $request->input('period', now()->format('Y-m'));
+        $user = $this->resolveAuthenticatedUser($request);
+
+        $updated = SamplingTargetEngineService::saveDigiliveLocks(
+            $periodCode,
+            (array)$request->input('locks', []),
+            $user?->name ?: 'Supervisor QA'
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => "{$updated} penguncian S.1 / S.2 CSO Digilive berhasil disimpan.",
+            'updated_count' => $updated,
+            'data' => SamplingTargetEngineService::getDigiliveLocksForPeriod($periodCode),
         ]);
     }
 
@@ -382,6 +512,9 @@ class SamplingTargetController extends Controller
      */
     public function unlockCsoTargets(Request $request)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $request->validate([
             'period' => 'nullable|string',
             'half' => 'nullable|in:2w_awal,2w_akhir',

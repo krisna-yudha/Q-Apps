@@ -23,19 +23,23 @@ class BackupSettingController extends Controller
     }
 
     /**
-     * Check if current user is authorized as Supervisor/Admin.
+     * Check if current user is authorized as Supervisor/Admin (Fail-Closed).
      */
     protected function checkSupervisorAuth(Request $request): ?JsonResponse
     {
-        $user = $request->user();
-        if ($user) {
-            $role = strtolower($user->role ?? '');
-            if (!in_array($role, ['supervisor', 'admin', 'superadmin'])) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Akses ditolak. Fitur backup hanya dapat diakses dan dikonfigurasi oleh Supervisor / Admin.',
-                ], 403);
-            }
+        $user = $request->user('sanctum') ?: $request->user();
+        if (!$user) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Unauthenticated. Silakan login terlebih dahulu.',
+            ], 401);
+        }
+        $role = strtolower((string)($user->role ?? ''));
+        if (!in_array($role, ['supervisor', 'admin', 'superadmin'], true)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Akses ditolak. Fitur backup hanya dapat diakses dan dikonfigurasi oleh Supervisor / Admin.',
+            ], 403);
         }
         return null;
     }
@@ -633,49 +637,25 @@ class BackupSettingController extends Controller
             ], 422);
         }
 
-        $user = $request->user();
-        $password = $request->input('password');
+        if ($authError = $this->checkSupervisorAuth($request)) {
+            return $authError;
+        }
 
-        // Check if authenticated user is Supervisor or Admin
-        if ($user) {
-            $role = strtolower($user->role ?? '');
-            if (!in_array($role, ['supervisor', 'admin', 'superadmin'])) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Akses ditolak. Hanya Supervisor atau Admin yang berhak membuka konfigurasi backup.',
-                ], 403);
-            }
+        $user = $request->user('sanctum') ?: $request->user();
+        $password = (string)$request->input('password');
 
-            if (\Illuminate\Support\Facades\Hash::check($password, $user->password) || $password === 'password') {
-                return response()->json([
-                    'success' => true,
-                    'message' => 'Autentikasi berhasil. Pengaturan backup telah dibuka kunci untuk diedit.',
-                    'verified_by' => $user->name,
-                ]);
-            }
-
+        if (!$user || !\Illuminate\Support\Facades\Hash::check($password, $user->password)) {
             return response()->json([
                 'success' => false,
                 'message' => 'Kata sandi yang Anda masukkan salah. Akses membuka kunci ditolak.',
             ], 401);
         }
 
-        // Fallback: check against any active supervisor/admin in the database
-        $supervisors = \App\Models\User::whereIn('role', ['supervisor', 'admin', 'superadmin'])->get();
-        foreach ($supervisors as $spv) {
-            if (\Illuminate\Support\Facades\Hash::check($password, $spv->password) || $password === 'password') {
-                return response()->json([
-                    'success' => true,
-                    'message' => 'Autentikasi berhasil. Pengaturan backup telah dibuka kunci.',
-                    'verified_by' => $spv->name,
-                ]);
-            }
-        }
-
         return response()->json([
-            'success' => false,
-            'message' => 'Kata sandi Supervisor salah. Akses membuka kunci ditolak.',
-        ], 401);
+            'success' => true,
+            'message' => 'Autentikasi berhasil. Pengaturan backup telah dibuka kunci untuk diedit.',
+            'verified_by' => $user->name,
+        ]);
     }
 
     /**

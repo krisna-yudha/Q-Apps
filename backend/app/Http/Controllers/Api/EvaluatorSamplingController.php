@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\Concerns\AuthorizesRoles;
 use App\Models\Agent;
 use App\Models\CaAssessment;
 use App\Models\EvaluatorSampling;
@@ -15,12 +16,17 @@ use Illuminate\Support\Facades\DB;
 
 class EvaluatorSamplingController extends Controller
 {
+    use AuthorizesRoles;
+
     /**
      * Modul 4: Pencapaian Tim QA & Trainer (Sampling Progress)
      * Isolasi data matang evaluasi sampling QA (370 sesi per Evaluator / Trainer)
      */
     public function index(Request $request)
     {
+        if ($err = $this->requireQaOrSupervisor($request, 'Akses ditolak. Modul Pencapaian Kuota QA dilindungi oleh kebijakan Blind Audit.')) {
+            return $err;
+        }
         // 1. Detect all active periods with processed QSF data (strictly excluding CRM_RAW)
         $assessmentPeriodData = CaAssessment::where('source', '!=', 'CRM_RAW')
             ->whereNotNull('score_ca')

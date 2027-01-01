@@ -258,13 +258,13 @@ class QsfImportService
             return self::getOrCreateCanonicalService('SOCMED', 'Socmed', 'Socmed');
         }
 
-        // 4. Back Office
+        // 4. Back Office (Legacy QSF dashboard support only — excluded from 2027 Auto Distribution sampling)
         if (str_contains($lower, 'back office') || str_contains($lower, 'backoffice') || str_contains($lower, 'eskalasi bo') || str_contains($lower, 'eskalasi_bo') || str_contains($lower, 'ketepatan eskalasi bo') || str_contains($lower, 'back_office') || $lower === 'bo' || str_contains($lower, 'eskalasi') || str_contains($lower, 'internal')) {
             return self::getOrCreateCanonicalService('BACK_OFFICE', 'Back Office', 'Ketepatan Eskalasi BO');
         }
 
-        // 5. Digilive (Live Chat, Webhook, Portal, My Icon+, Botika, PLN Mobile, Ngaoss, Omni, Ticket Summary)
-        if (str_contains($lower, 'digilive') || str_contains($lower, 'live chat') || str_contains($lower, 'livechat') || str_contains($lower, 'chatbot') || str_contains($lower, 'botika') || str_contains($lower, 'my icon') || str_contains($lower, 'myicon') || str_contains($lower, 'pln') || str_contains($lower, 'ngaoss') || str_contains($lower, 'ichat') || str_contains($lower, 'chat') || str_contains($lower, 'omni') || str_contains($lower, 'ticket summary') || str_contains($lower, 'webhook') || str_contains($lower, 'portal')) {
+        // 5. Digilive (Live Chat, Webhook, Portal, My Icon+, Botika, PLN Mobile, Ngaoss, iChat)
+        if (str_contains($lower, 'digilive') || str_contains($lower, 'live chat') || str_contains($lower, 'livechat') || str_contains($lower, 'chatbot') || str_contains($lower, 'botika') || str_contains($lower, 'my icon') || str_contains($lower, 'myicon') || str_contains($lower, 'i-chat') || str_contains($lower, 'layanan dm') || str_contains($lower, 'comment instagram') || str_contains($lower, 'google play') || str_contains($lower, 'play store') || str_contains($lower, 'pln') || str_contains($lower, 'ngaoss') || str_contains($lower, 'ichat') || str_contains($lower, 'chat') || str_contains($lower, 'webhook') || str_contains($lower, 'portal')) {
             return self::getOrCreateCanonicalService('DIGILIVE', 'Digilive', 'Digilive');
         }
 
@@ -298,21 +298,21 @@ class QsfImportService
      */
     public static function extractValue(array $row, array $candidateKeys, $default = null)
     {
-        // 1. Direct match
+        // Build normalized fallback index (keeping first non-empty key per normalized slot)
+        $normalizedRow = [];
+        foreach ($row as $k => $v) {
+            if ($v === null || trim((string)$v) === '') continue;
+            $cleanKey = strtolower(trim(preg_replace('/[^a-zA-Z0-9]/', '', (string)$k)));
+            if (!isset($normalizedRow[$cleanKey])) {
+                $normalizedRow[$cleanKey] = $v;
+            }
+        }
+
+        // Strict priority order per candidate key (exact match OR normalized match)
         foreach ($candidateKeys as $k) {
             if (isset($row[$k]) && $row[$k] !== null && trim((string)$row[$k]) !== '') {
                 return trim((string)$row[$k]);
             }
-        }
-
-        // 2. Normalized clean keys lookup
-        $normalizedRow = [];
-        foreach ($row as $k => $v) {
-            $cleanKey = strtolower(trim(preg_replace('/[^a-zA-Z0-9]/', '', (string)$k)));
-            $normalizedRow[$cleanKey] = $v;
-        }
-
-        foreach ($candidateKeys as $k) {
             $cleanCandidate = strtolower(trim(preg_replace('/[^a-zA-Z0-9]/', '', (string)$k)));
             if (isset($normalizedRow[$cleanCandidate]) && $normalizedRow[$cleanCandidate] !== null && trim((string)$normalizedRow[$cleanCandidate]) !== '') {
                 return trim((string)$normalizedRow[$cleanCandidate]);
@@ -328,7 +328,7 @@ class QsfImportService
     public function preview(array $rows, string $channelName = 'Auto', string $fileName = 'Import.xlsx', string $importType = 'QSF')
     {
         $lowerFile = strtolower($fileName);
-        $isCrmRaw = ($importType === 'CRM_RAW') || str_contains($lowerFile, 'listticketing') || str_contains($lowerFile, 'ticketingretail') || str_contains($lowerFile, 'ticket_summary') || str_contains($lowerFile, 'tickets_summary') || str_contains($lowerFile, 'report-conversation') || str_contains($lowerFile, 'ichat') || str_contains($lowerFile, 'omni') || (str_contains($lowerFile, 'retail') && !str_contains($lowerFile, 'qsf'));
+        $isCrmRaw = ($importType === 'CRM_RAW') || str_contains($lowerFile, 'listticketing') || str_contains($lowerFile, 'ticketingretail') || str_contains($lowerFile, 'report-conversation') || str_contains($lowerFile, 'ichat') || (str_contains($lowerFile, 'retail') && !str_contains($lowerFile, 'qsf'));
         $isAuto = ($channelName === 'Auto' || $channelName === 'AUTO' || empty($channelName) || $channelName === 'ALL' || $channelName === 'Otomatis');
         $service = self::detectService($channelName ?: $fileName);
         $site = Site::firstOrCreate(['code' => 'SMG'], ['name' => 'SEMARANG', 'status' => true]);
@@ -476,12 +476,23 @@ class QsfImportService
                 'source_layanan' => $rawSourceLayanan,
             ];
 
+            $prevIchatVia = self::extractValue($row, ['ichat_sub_service', 'ichat_via', 'via', 'Via', 'idVia', 'id_via', 'ichat_ticket_id', 'ichat_id']);
+            $prevIsIchat = !empty($prevIchatVia) || str_contains($lowerFile, 'conversation') || str_contains($lowerFile, 'ichat') || str_contains(strtoupper((string)$rawHashtag), '#ICHAT');
+
             if ($isCrmRaw && (self::isNoResponseCondition($rawSubCategory) || self::isNoResponseCondition($rawCategory))) {
                 $isValid = false;
                 $errMsg = 'Kondisi: TIDAK ADA RESPON (Disaring, tidak perlu disampling).';
             } elseif ($isCrmRaw && \App\Services\Sampling\AutoDistributionEngineService::isNonCsoAlarmTicket((string)$rawTicket, (string)$rawSourceCa, $prevAlarmCtx)) {
                 $isValid = false;
                 $errMsg = 'Tiket NGAOSS/Alarm iCRM (Awalan A...) tidak di-handle oleh CSO (Dieliminasi).';
+            } elseif ($isCrmRaw && !$prevIsIchat && (
+                strtoupper((string)$rawSourceLayanan) === 'BACK OFFICE'
+                || str_contains(strtoupper((string)($rawSourceLayanan ?? '')), 'BACK_OFFICE')
+                || (!$rawSourceLayanan && $service->code === 'BACK_OFFICE')
+                || str_contains(strtoupper((string)(self::extractExplicitCategory($row) ?? '')), 'INTERNAL')
+            )) {
+                $isValid = false;
+                $errMsg = 'Tiket Back Office / Internal dihapus dari sampling Non-Digilive 2027 (Point 10).';
             } elseif (!$cleanName) {
                 $isValid = false;
                 $errMsg = 'Kolom Nama Agent kosong.';
@@ -855,7 +866,7 @@ class QsfImportService
 
                 $rawName    = self::extractValue($row, ['agent_name', 'Agent', 'Nama Agent', 'Nama Lengkap', 'Nama', 'Agent Name', 'nama_agent', 'namaAgen', 'namaagen', 'Handling', 'handling', 'raw_handling', 'Nama Petugas', 'User', 'Petugas', 'Karyawan', 'Pegawai', 'penerimalaporan', 'penerima_laporan', 'Penerima Laporan', 'Penerima']);
                 $rawIdca    = self::extractValue($row, ['idca', 'IDCA', 'ID CA', 'ID_CA', 'No CA', 'No. CA', 'Kode CA', 'Assessment ID', 'ID_Assessment']);
-                $rawTicket  = self::extractValue($row, ['ticket_id', 'Ticket', 'ticket', 'Ticket ID', 'ID Tiket', 'ID_Tiket', 'No Tiket', 'No. Tiket', 'Tiket', 'idtiket', 'id_tiket', 'idTiketCrm', 'id_tiket_crm', 'ID Tiket CRM']);
+                $rawTicket  = self::extractValue($row, ['ticket_id', 'idTiket', 'Ticket', 'ticket', 'Ticket ID', 'ID Tiket', 'ID_Tiket', 'No Tiket', 'No. Tiket', 'Tiket', 'idtiket', 'id_tiket', 'ichat_ticket_id', 'ID Chat']);
 
                 $rawNik     = self::extractValue($row, ['agent_nik', 'nik', 'NIK', 'employee_code', 'NIK Agent', 'ID Agent', 'NIP', 'idpelanggan', 'sidbaru']);
                 $rawQa      = self::extractValue($row, ['qa_name', 'QA', 'Nama QA', 'Evaluator', 'Auditor', 'Nama Evaluator', 'Trainer', 'Penilai']);
@@ -863,7 +874,7 @@ class QsfImportService
                 $rawTrn     = self::extractValue($row, ['trainer', 'Trainer', 'Trainer Pengampu', 'Nama Trainer']);
 
                 // Roadmap V2 §23 & Raw Ticketing — nilai asli dari kolom Excel untuk traceability
-                $rawSourceCa      = self::extractValue($row, ['source_ca', 'ticket_id', 'CA', 'ca', 'IDCA', 'ID CA', 'idTiketCrm', 'id_tiket_crm', 'ID Tiket CRM', 'icrm_ticket_id', 'icrm_ticket', 'idtiket', 'id_tiket', 'Note', 'note']);
+                $rawSourceCa      = self::extractValue($row, ['source_ca', 'ticket_id', 'idTiket', 'CA', 'ca', 'IDCA', 'ID CA', 'idtiket', 'id_tiket', 'Note', 'note']);
                 $rawSourceLayanan = self::extractValue($row, ['channel', 'Layanan', 'layanan', 'Service', 'Saluran', 'namasumber', 'nama_sumber', 'sumber', 'Channel']);
                 $rawHashtag       = self::extractValue($row, ['hashtag', 'Hashtag', 'Tag', '#', 'Tags', 'tags']);
                 $rawEverChanged   = self::extractValue($row, ['Pernah Diubah', 'pernah_diubah', 'Ever Changed', 'Changed']);
@@ -872,8 +883,8 @@ class QsfImportService
                 $rawPhone         = self::extractValue($row, ['customer_phone', 'Phone', 'phone', 'telppelanggan', 'telepon', 'Telepon', 'No Telepon', 'no_telepon', 'No. Telepon', 'No HP', 'no_hp', 'noTelp']);
                 $rawIdpel         = self::extractValue($row, ['idPelanggan', 'idpelanggan', 'id_pelanggan', 'ID Pelanggan', 'idpel', 'id_pel', 'no_pelanggan', 'noPelanggan', 'customer_idpel', 'id_pengguna', 'idPengguna']);
                 $rawCustType      = self::extractValue($row, ['customer_type']);
-                $rawIcrmRef       = self::extractValue($row, ['icrm_ticket_id', 'icrm_id', 'id_tiket_crm', 'idTiketCrm']);
-                $rawIchatRef      = self::extractValue($row, ['ichat_ticket_id', 'ichat_id']);
+                $rawIcrmRef       = self::extractValue($row, ['icrm_ticket_id', 'icrm_id', 'id_tiket_crm', 'idTiketCrm', 'ID Tiket CRM', 'No Tiket CRM']);
+                $rawIchatRef      = self::extractValue($row, ['ichat_ticket_id', 'ichat_id', 'ID Chat', 'id_chat', 'idChat']);
                 $rawOmniRef       = self::extractValue($row, ['omni_ticket_id', 'omni_id']);
                 $rawCategory      = self::extractExplicitCategory($row);
                 $rawSubCategory   = self::extractValue($row, ['namakondisi', 'namaKondisi', 'nama_kondisi', 'Nama Kondisi', 'Kondisi', 'kondisi', 'sub_category', 'Type of Complaint', 'typeOfComplaint', 'type_of_complaint', 'Complaint Type', 'Jenis Keluhan', 'Sub Kategori', 'Subkategori', 'Sub Jenis', 'Sub Kategori Gangguan', 'Klasifikasi', 'klasifikasi']);
@@ -946,16 +957,41 @@ class QsfImportService
                     }
                 }
 
-                // Channel resolution from namasumber / channel (Retail Ticketing & Omni)
-                if ($rawSourceLayanan) {
+                // Channel & iChat sub-service resolution (2027 Rule: Digilive All -> iChat 4 categories; Non-Digilive -> iCRM)
+                $rawIchatViaField = self::extractValue($row, ['ichat_sub_service', 'ichat_via', 'via', 'Via', 'idVia', 'id_via']);
+                $isIchatContext = !empty($rawIchatRef)
+                    || str_contains(strtoupper((string)$rawHashtag), '#ICHAT')
+                    || str_contains($lowerFileImport, 'conversation')
+                    || str_contains($lowerFileImport, 'ichat')
+                    || !empty($rawIchatViaField);
+
+                if ($isCrmRaw && $isIchatContext) {
+                    $ichatViaCanon = \App\Services\Sampling\AutoDistributionEngineService::resolveIchatSubService((object)[
+                        'via' => $rawIchatViaField ?: $rawSourceLayanan,
+                        'idVia' => self::extractValue($row, ['idVia', 'id_via']),
+                        'source_layanan' => $rawSourceLayanan,
+                        'hashtag' => $rawHashtag,
+                    ]);
+                    $ichatViaSlug = strtoupper(str_replace([' ', '-'], '_', $ichatViaCanon));
+                    $rawSourceLayanan = $ichatViaCanon;
+                    if (!$rawHashtag || !str_contains(strtoupper((string)$rawHashtag), '#ICHAT_VIA:')) {
+                        $rawHashtag = trim((string)$rawHashtag . ' #ICHAT_VIA:' . $ichatViaSlug);
+                    }
+                    $rawServiceTarget = 'Digilive';
+                } elseif ($rawSourceLayanan) {
                     $rawSourceLayanan = \App\Services\Sampling\AutoDistributionEngineService::resolveChannel($rawSourceLayanan);
+                    $rawServiceTarget = $rawSourceLayanan;
+                } else {
+                    $rawServiceTarget = null;
                 }
 
                 $rowService = $service;
-                if ($isAutoChannel && $rawSourceLayanan) {
-                    $normLayanan = strtoupper(trim((string)$rawSourceLayanan));
+                if ($isCrmRaw && $isIchatContext) {
+                    $rowService = self::getOrCreateCanonicalService('DIGILIVE', 'Digilive', 'Digilive');
+                } elseif ($isAutoChannel && !empty($rawServiceTarget)) {
+                    $normLayanan = strtoupper(trim((string)$rawServiceTarget));
                     if (!isset($serviceCache[$normLayanan])) {
-                        $serviceCache[$normLayanan] = self::detectService($rawSourceLayanan);
+                        $serviceCache[$normLayanan] = self::detectService($rawServiceTarget, $row);
                     }
                     $rowService = $serviceCache[$normLayanan];
                 }
@@ -974,6 +1010,15 @@ class QsfImportService
                     'source_layanan' => $rawSourceLayanan,
                 ];
                 if ($isCrmRaw && \App\Services\Sampling\AutoDistributionEngineService::isNonCsoAlarmTicket((string)$rawTicket, (string)$rawSourceCa, $importAlarmCtx)) {
+                    $failedRows++;
+                    continue;
+                }
+
+                if ($isCrmRaw && !$isIchatContext && (
+                    $rowService->code === 'BACK_OFFICE'
+                    || strtoupper((string)$rawSourceLayanan) === 'BACK OFFICE'
+                    || str_contains(strtoupper((string)(self::extractExplicitCategory($row) ?? '')), 'INTERNAL')
+                )) {
                     $failedRows++;
                     continue;
                 }
@@ -1317,10 +1362,13 @@ class QsfImportService
                 $transDuration = self::extractTransactionDurationSeconds($row);
                 $sampDuration = self::parseDurationToSeconds(self::extractValue($row, ['sampling_duration_seconds', 'Durasi Sampling', 'durasi_sampling', 'Sampling Duration', 'Durasi Observasi']));
 
-                // Ekstrak ID referensi terstruktur & identifikasi pelanggan yang konsisten
+                // Ekstrak ID referensi terstruktur & identifikasi pelanggan yang konsisten (Omni dinonaktifkan 2027)
                 $icrmTicketId = ($rawIcrmRef && \App\Services\Sampling\AutoDistributionEngineService::isValidIcrmTicketId($rawIcrmRef)) ? strtoupper(trim($rawIcrmRef)) : null;
                 $ichatTicketId = $rawIchatRef ? trim((string)$rawIchatRef) : null;
-                $omniTicketId = $rawOmniRef ? trim((string)$rawOmniRef) : null;
+                if (!$ichatTicketId && $isCrmRaw && $isIchatContext && $rawTicket && !preg_match('/^[ER][0-9A-Z]{6,}/i', (string)$rawTicket)) {
+                    $ichatTicketId = trim((string)$rawTicket);
+                }
+                $omniTicketId = null;
                 $cleanIdpelRaw = $rawIdpel !== null ? preg_replace('/\.0+$/', '', trim((string)$rawIdpel)) : '';
                 $cleanCustIdpel = ($cleanIdpelRaw !== '' && $cleanIdpelRaw !== '-' && $cleanIdpelRaw !== '0' && !str_contains(strtoupper($cleanIdpelRaw), 'NON')) ? $cleanIdpelRaw : null;
                 $cleanCustType = $cleanCustIdpel ? 'PELANGGAN' : ($rawCustType ? strtoupper(trim((string)$rawCustType)) : ($isCrmRaw ? 'NON_PELANGGAN' : null));
@@ -1328,9 +1376,6 @@ class QsfImportService
                 if ($rawHashtag) {
                     if (!$ichatTicketId && preg_match('/#ICHAT:([^\s#]+)/i', $rawHashtag, $m)) {
                         $ichatTicketId = trim($m[1]);
-                    }
-                    if (!$omniTicketId && preg_match('/#OMNI:([^\s#]+)/i', $rawHashtag, $m)) {
-                        $omniTicketId = trim($m[1]);
                     }
                     if (!$icrmTicketId && preg_match('/#ICRM:([^\s#]+)/i', $rawHashtag, $m) && \App\Services\Sampling\AutoDistributionEngineService::isValidIcrmTicketId($m[1])) {
                         $icrmTicketId = strtoupper(trim($m[1]));
@@ -1343,7 +1388,7 @@ class QsfImportService
                         $cleanCustType = 'NON_PELANGGAN';
                     }
                 }
-                if (!$icrmTicketId && $rawTicket && \App\Services\Sampling\AutoDistributionEngineService::isValidIcrmTicketId($rawTicket) && $rawTicket !== $ichatTicketId && $rawTicket !== $omniTicketId) {
+                if (!$icrmTicketId && $rawTicket && \App\Services\Sampling\AutoDistributionEngineService::isValidIcrmTicketId($rawTicket) && $rawTicket !== $ichatTicketId) {
                     $icrmTicketId = strtoupper(trim($rawTicket));
                 }
 

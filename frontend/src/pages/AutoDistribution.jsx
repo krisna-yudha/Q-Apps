@@ -73,7 +73,8 @@ import {
   Tag,
   PhoneOutgoing,
   Headphones,
-  Share2
+  Share2,
+  Lock
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { useSearchParams } from 'react-router-dom';
@@ -151,33 +152,19 @@ export const AutoDistribution = () => {
   // Import & Dual-Matching State in Modul 7
   const [importModalOpen, setImportModalOpen] = useState(false);
 
-  // Slot 1: Tarikan iCRM (ListTicketingRetail 62 Kolom)
+  // Slot 1: Tarikan iCRM Retail (Khusus Sampling Non-Digilive: Inbound, Email, Outbound Call)
   const [icrmFile, setIcrmFile] = useState(null);
   const [icrmFileName, setIcrmFileName] = useState('');
   const [icrmFileSizeText, setIcrmFileSizeText] = useState('');
   const [icrmRows, setIcrmRows] = useState([]);
 
-  // Slot 2: Tarikan Omni (Ticket Summary Iconnet IconPlus)
-  const [omniFile, setOmniFile] = useState(null);
-  const [omniFileName, setOmniFileName] = useState('');
-  const [omniFileSizeText, setOmniFileSizeText] = useState('');
-  const [omniRows, setOmniRows] = useState([]);
-
-  // Slot 3: Tarikan iChat (Report Conversation Live Chat MyIcon+)
+  // Slot 2: Tarikan iChat (Khusus Sampling Digilive All: I-Chat, Layanan DM, Comment Instagram, Google Play)
   const [ichatFile, setIchatFile] = useState(null);
   const [ichatFileName, setIchatFileName] = useState('');
   const [ichatFileSizeText, setIchatFileSizeText] = useState('');
   const [ichatRows, setIchatRows] = useState([]);
 
-  // Slot 4: Bad Rating Omni (Low CSAT Omni - Acuan Eliminasi)
-  const [omniBadRatingFile, setOmniBadRatingFile] = useState(null);
-  const [omniBadRatingFileName, setOmniBadRatingFileName] = useState('');
-  const [omniBadRatingFileSizeText, setOmniBadRatingFileSizeText] = useState('');
-  const [omniBadRatingRows, setOmniBadRatingRows] = useState([]);
-  const [isDraggingOmniBadRating, setIsDraggingOmniBadRating] = useState(false);
-  const omniBadRatingFileInputRef = useRef(null);
-
-  // Slot 5: Bad Rating iChat (Low CSAT iChat - Acuan Eliminasi)
+  // Slot 3: Bad Rating iChat (Low CSAT iChat - Acuan Eliminasi)
   const [ichatBadRatingFile, setIchatBadRatingFile] = useState(null);
   const [ichatBadRatingFileName, setIchatBadRatingFileName] = useState('');
   const [ichatBadRatingFileSizeText, setIchatBadRatingFileSizeText] = useState('');
@@ -189,13 +176,13 @@ export const AutoDistribution = () => {
   const [spvBadRatingModalOpen, setSpvBadRatingModalOpen] = useState(false);
   const [spvBadRatingList, setSpvBadRatingList] = useState([]);
   const [spvBadRatingLoading, setSpvBadRatingLoading] = useState(false);
-  const [spvBadRatingStats, setSpvBadRatingStats] = useState({ total_all: 0, total_matched: 0, total_unmatched: 0, total_omni: 0, total_ichat: 0 });
+  const [spvBadRatingStats, setSpvBadRatingStats] = useState({ total_all: 0, total_matched: 0, total_unmatched: 0, total_ichat: 0 });
   const [spvBadRatingChannelFilter, setSpvBadRatingChannelFilter] = useState('ALL');
   const [spvBadRatingSearch, setSpvBadRatingSearch] = useState('');
   const [realMonitEliminationKeys, setRealMonitEliminationKeys] = useState(null);
   const [dbBadRatingEliminationKeys, setDbBadRatingEliminationKeys] = useState(null);
 
-  // Tri-Matching Result & Stats (iCRM + Omni + iChat + Eliminasi Bad Rating & Real Monit)
+  // Dual-Source Matching Result & Stats (iCRM Non-Digilive + iChat Digilive All + Eliminasi Bad Rating & Real Monit)
   const [matchingResult, setMatchingResult] = useState({
     matched: [],
     sopBalanced: [],
@@ -213,20 +200,16 @@ export const AutoDistribution = () => {
     eliminatedSameDayOrFuture: [],
     eliminatedSameDayOrFutureCount: 0,
     totalIcrm: 0,
-    totalOmni: 0,
-    totalOmniSmg: 0,
     totalIchat: 0,
     totalIchatSmg: 0,
-    totalBadRatingOmni: 0,
     totalBadRatingIchat: 0,
     ichatPelangganCount: 0,
-    omniNonPelangganCount: 0,
-    omniPelangganCount: 0,
+    ichatSubServiceCounts: { 'I-Chat': 0, 'Layanan DM': 0, 'Comment Instagram': 0, 'Google Play': 0 },
     otherChannelsCount: 0,
   });
   const [previewFilterTab, setPreviewFilterTab] = useState('sop_balanced'); // 'sop_balanced' | 'eliminated_bad_rating' | 'eliminated_real_monit' | 'eliminated_alarm' | 'eliminated_date' | 'matched' | 'unmatched' | 'non_smg' | 'no_response'
   const [previewSearchTerm, setPreviewSearchTerm] = useState('');
-  const [previewBakuFilter, setPreviewBakuFilter] = useState('ALL'); // 'ALL' | 'ICHAT' | 'OMNI' | 'ICRM'
+  const [previewBakuFilter, setPreviewBakuFilter] = useState('ALL'); // 'ALL' | 'ICHAT' | 'ICRM'
   const [previewConfidenceFilter, setPreviewConfidenceFilter] = useState('ALL'); // 'ALL' | 'EXACT_ID' | 'WEAK' | 'CONFLICT'
   const [highlightIchat, setHighlightIchat] = useState(true);
   const [previewRowLimit, setPreviewRowLimit] = useState(100);
@@ -244,7 +227,6 @@ export const AutoDistribution = () => {
   const [previewResult, setPreviewResult] = useState(null);
   const [isDragging, setIsDragging] = useState(false);
   const [isDraggingIcrm, setIsDraggingIcrm] = useState(false);
-  const [isDraggingOmni, setIsDraggingOmni] = useState(false);
   const [isDraggingIchat, setIsDraggingIchat] = useState(false);
   const [importing, setImporting] = useState(false);
   const [importProgress, setImportProgress] = useState(null);
@@ -254,8 +236,27 @@ export const AutoDistribution = () => {
   const [bufferReserveCount, setBufferReserveCount] = useState(50);
   const fileInputRef = useRef(null);
   const icrmFileInputRef = useRef(null);
-  const omniFileInputRef = useRef(null);
   const ichatFileInputRef = useRef(null);
+
+  // SPV Penguncian CSO Digilive State (Formula 2027 - S.1 Tgl 1-15 & S.2 Tgl 16-Akhir)
+  const ICHAT_LOCK_OPTIONS = [
+    { value: 'ALL', label: 'Semua iChat (4 Kanal)' },
+    { value: 'I-Chat', label: 'I-Chat (MyIconnet)' },
+    { value: 'Layanan DM', label: 'Layanan DM (Instagram)' },
+    { value: 'Comment Instagram', label: 'Comment Instagram' },
+    { value: 'Google Play', label: 'Google Play (Play Store)' },
+  ];
+  const [digiliveLockRows, setDigiliveLockRows] = useState([]);
+  const [digiliveLockSummary, setDigiliveLockSummary] = useState({ total_digilive: 0, summary_s1: {}, summary_s2: {} });
+  const [loadingDigiliveLocks, setLoadingDigiliveLocks] = useState(false);
+  const [savingDigiliveLockId, setSavingDigiliveLockId] = useState(null);
+  const [bulkSavingDigiliveLocks, setBulkSavingDigiliveLocks] = useState(false);
+  const [digiliveLockSearch, setDigiliveLockSearch] = useState('');
+  const [digiliveLockFilterSub, setDigiliveLockFilterSub] = useState('ALL');
+  const [digiliveLockFilterS1, setDigiliveLockFilterS1] = useState('ALL_FILTER');
+  const [digiliveLockFilterS2, setDigiliveLockFilterS2] = useState('ALL_FILTER');
+  const [bulkLockTargetHalf, setBulkLockTargetHalf] = useState('S1'); // 'S1' | 'S2' | 'BOTH'
+  const [bulkLockValue, setBulkLockValue] = useState('ALL');
 
   // Recall, Delete & Rollback State (Supervisor Only)
   const [selectedTicketIds, setSelectedTicketIds] = useState([]);
@@ -274,20 +275,41 @@ export const AutoDistribution = () => {
   // Extra Quota & Daily Distribution State (Rule 1, Rule 2, Rule 3)
   const [distributingDaily, setDistributingDaily] = useState(false);
   const [showDailyDistModal, setShowDailyDistModal] = useState(false);
-  const getDefaultDailyServiceForDate = (dateInput = null) => {
-    let day = new Date().getDate();
-    if (dateInput && typeof dateInput === 'string' && /^\d{4}-\d{2}-\d{2}/.test(dateInput)) {
-      day = parseInt(dateInput.slice(8, 10), 10) || day;
+  const ACTIVE_2027_SERVICE_KEYS = ['I-CHAT', 'LAYANAN DM', 'COMMENT INSTAGRAM', 'GOOGLE PLAY', 'INBOUND', 'EMAIL', 'OUTBOND'];
+
+  const getDefaultDailyServiceForDate = () => ({
+    'I-CHAT': 7,
+    'LAYANAN DM': 2,
+    'COMMENT INSTAGRAM': 1,
+    'GOOGLE PLAY': 1,
+    INBOUND: 3,
+    EMAIL: 0,
+    OUTBOND: 0,
+  });
+
+  const normalizeServiceCompMap = (obj) => {
+    const def = getDefaultDailyServiceForDate();
+    if (!obj || typeof obj !== 'object') return def;
+    const hasNewKeys = ['I-CHAT', 'LAYANAN DM', 'COMMENT INSTAGRAM', 'GOOGLE PLAY'].some((k) => obj[k] !== undefined);
+    if (hasNewKeys) {
+      return {
+        'I-CHAT': Number(obj['I-CHAT'] ?? def['I-CHAT']),
+        'LAYANAN DM': Number(obj['LAYANAN DM'] ?? def['LAYANAN DM']),
+        'COMMENT INSTAGRAM': Number(obj['COMMENT INSTAGRAM'] ?? def['COMMENT INSTAGRAM']),
+        'GOOGLE PLAY': Number(obj['GOOGLE PLAY'] ?? def['GOOGLE PLAY']),
+        INBOUND: Number(obj.INBOUND ?? def.INBOUND),
+        EMAIL: Number(obj.EMAIL ?? def.EMAIL),
+        OUTBOND: Number(obj.OUTBOND ?? (obj.OUTBOUND ?? def.OUTBOND)),
+      };
     }
-    const isFirstHalf = day <= 15;
     return {
-      INBOUND: 3,
-      EMAIL: 0,
-      'DIGI DM': isFirstHalf ? 1 : 0,
-      SOSMED: isFirstHalf ? 0 : 1,
-      MYICON: 10,
-      OUTBOND: 0,
-      'BACK OFFICE': 0,
+      'I-CHAT': Number(obj.MYICON ?? (obj['MY ICON'] ?? def['I-CHAT'])),
+      'LAYANAN DM': Number(obj['DIGI DM'] ?? (obj.DIGI_DM ?? def['LAYANAN DM'])),
+      'COMMENT INSTAGRAM': Number(obj.SOSMED ?? (obj.SOCMED ?? def['COMMENT INSTAGRAM'])),
+      'GOOGLE PLAY': Number(obj['GOOGLE PLAY'] ?? def['GOOGLE PLAY']),
+      INBOUND: Number(obj.INBOUND ?? def.INBOUND),
+      EMAIL: Number(obj.EMAIL ?? def.EMAIL),
+      OUTBOND: Number(obj.OUTBOND ?? (obj.OUTBOUND ?? def.OUTBOND)),
     };
   };
 
@@ -305,17 +327,8 @@ export const AutoDistribution = () => {
     const isLegacy10 = Number(obj.INBOUND) === 2 && Number(obj.EMAIL) === 1 && Number(obj['DIGI DM']) === 2 && Number(obj.SOSMED) === 1 && Number(obj.MYICON) === 2 && Number(obj.OUTBOND) === 1 && Number(obj['BACK OFFICE']) === 1;
     const isLegacy197 = Number(obj.INBOUND) === 3 && Number(obj.EMAIL) === 1 && Number(obj['DIGI DM']) === 0 && Number(obj.SOSMED) === 0 && Number(obj.MYICON) === 7 && Number(obj.OUTBOND) === 0 && Number(obj['BACK OFFICE']) === 0;
     const isAllOnes = Number(obj.INBOUND) === 1 && Number(obj.EMAIL) === 1 && Number(obj['DIGI DM']) === 1 && Number(obj.SOSMED) === 1 && Number(obj.MYICON) === 1 && Number(obj.OUTBOND) === 1 && Number(obj['BACK OFFICE']) === 1;
-    return isLegacy10 || isLegacy197 || isAllOnes;
-  };
-
-  const isStandardDefault14Comp = (obj) => {
-    if (!obj || typeof obj !== 'object') return false;
-    return Number(obj.INBOUND) === 3
-      && Number(obj.EMAIL) === 0
-      && Number(obj.MYICON) === 10
-      && Number(obj.OUTBOND) === 0
-      && Number(obj['BACK OFFICE']) === 0
-      && ((Number(obj['DIGI DM']) === 1 && Number(obj.SOSMED) === 0) || (Number(obj['DIGI DM']) === 0 && Number(obj.SOSMED) === 1));
+    const is2026Standard14 = Number(obj.MYICON) === 10 && Number(obj.INBOUND) === 3 && (Number(obj['DIGI DM'] || 0) + Number(obj.SOSMED || 0) <= 1);
+    return isLegacy10 || isLegacy197 || isAllOnes || is2026Standard14 || obj['BACK OFFICE'] !== undefined || obj.BACK_OFFICE !== undefined;
   };
 
   const [dailyComposition, setDailyComposition] = useState(() => {
@@ -326,7 +339,7 @@ export const AutoDistribution = () => {
         if (parsed && typeof parsed === 'object') {
           const schemaVer = localStorage.getItem('digiqa_sampling_schema_v');
           const total = Object.values(parsed).reduce((a, b) => a + (Number(b) || 0), 0);
-          if (schemaVer !== '145_2w_v1' && [3, 10, 11, 15].includes(total)) {
+          if (schemaVer !== '2027_equal_v1' && [3, 10, 11, 15].includes(total)) {
             return DEFAULT_DAILY_CATEGORY;
           }
           return parsed;
@@ -343,10 +356,10 @@ export const AutoDistribution = () => {
         const parsed = JSON.parse(saved);
         if (parsed && typeof parsed === 'object') {
           const schemaVer = localStorage.getItem('digiqa_sampling_schema_v');
-          if (schemaVer !== '145_2w_v1' && isLegacyDefaultServiceComp(parsed)) {
+          if (schemaVer !== '2027_equal_v1' || isLegacyDefaultServiceComp(parsed)) {
             return DEFAULT_DAILY_SERVICE;
           }
-          return parsed;
+          return normalizeServiceCompMap(parsed);
         }
       }
     } catch (e) { }
@@ -355,7 +368,7 @@ export const AutoDistribution = () => {
 
   useEffect(() => {
     try {
-      localStorage.setItem('digiqa_sampling_schema_v', '145_2w_v1');
+      localStorage.setItem('digiqa_sampling_schema_v', '2027_equal_v1');
     } catch (e) { }
   }, []);
 
@@ -504,15 +517,6 @@ export const AutoDistribution = () => {
   const dailyTotalPerQa = compositionTab === 'kategori'
     ? (dailyCategoryTotal > 0 ? dailyCategoryTotal : dailyServiceTotal)
     : (dailyServiceTotal > 0 ? dailyServiceTotal : (dailyCategoryTotal > 0 ? dailyCategoryTotal : 14));
-  // Auto-align DM/Sosmed when target distribution date moves between 2W Awal (1-15) and 2W Akhir (16+) if using standard 14-bucket default
-  useEffect(() => {
-    if (isStandardDefault14Comp(dailyServiceComposition)) {
-      const targetDefault = getDefaultDailyServiceForDate(dailyTargetDate);
-      if (Number(dailyServiceComposition['DIGI DM']) !== targetDefault['DIGI DM'] || Number(dailyServiceComposition.SOSMED) !== targetDefault.SOSMED) {
-        setDailyServiceComposition(targetDefault);
-      }
-    }
-  }, [dailyTargetDate]);
   const activeDutyCount = qaRosterData?.summary?.active_duty_qas_count !== undefined
     ? qaRosterData.summary.active_duty_qas_count
     : 0;
@@ -703,16 +707,8 @@ export const AutoDistribution = () => {
         }
         const svcComp = res.daily_service_composition || res.stats?.daily_service_composition;
         if (svcComp) {
-          let remoteSvc = {
-            INBOUND: Number(svcComp.INBOUND ?? 3),
-            EMAIL: Number(svcComp.EMAIL ?? 0),
-            'DIGI DM': Number(svcComp['DIGI DM'] ?? (svcComp.DIGI_DM ?? 1)),
-            SOSMED: Number(svcComp.SOSMED ?? (svcComp.SOCMED ?? 0)),
-            MYICON: Number(svcComp.MYICON ?? (svcComp['MY ICON'] ?? 10)),
-            OUTBOND: Number(svcComp.OUTBOND ?? (svcComp.OUTBOUND ?? 0)),
-            'BACK OFFICE': Number(svcComp['BACK OFFICE'] ?? (svcComp.BACK_OFFICE ?? 0)),
-          };
-          if (isLegacyDefaultServiceComp(remoteSvc)) {
+          let remoteSvc = normalizeServiceCompMap(svcComp);
+          if (isLegacyDefaultServiceComp(svcComp)) {
             remoteSvc = getDefaultDailyServiceForDate(dailyTargetDate);
           }
           setDailyServiceComposition(remoteSvc);
@@ -810,6 +806,87 @@ export const AutoDistribution = () => {
       showToast(e.response?.data?.message || 'Gagal membuka kunci slot.', 'error');
     } finally {
       setUnlockingSlots(false);
+    }
+  };
+
+  // Fetch Tab: Penguncian CSO Digilive (SPV S.1 & S.2 iChat Locks)
+  const fetchDigiliveLocks = async (silent = false) => {
+    if (!silent && digiliveLockRows.length === 0) {
+      setLoadingDigiliveLocks(true);
+    }
+    try {
+      const res = await api.getDigiliveLocks(selectedMonth);
+      if (res?.success) {
+        setDigiliveLockRows(res.data || []);
+        setDigiliveLockSummary({
+          total_digilive: res.total_digilive || (res.data || []).length,
+          summary_s1: res.summary_s1 || {},
+          summary_s2: res.summary_s2 || {},
+        });
+      }
+    } catch (e) {
+      console.error('Error fetching digilive locks:', e);
+    } finally {
+      if (!silent) setLoadingDigiliveLocks(false);
+    }
+  };
+
+  const handleUpdateDigiliveLock = async (agentId, field, value) => {
+    const normalizedVal = value || 'ALL';
+    setSavingDigiliveLockId(`${agentId}:${field}`);
+
+    // Optimistic sync across Penguncian Digilive tab & Target CSO matrix
+    setDigiliveLockRows(prev => prev.map(row => Number(row.agent_id) === Number(agentId) ? { ...row, [field]: normalizedVal } : row));
+    setCsoMatrix(prev => (prev || []).map(row => Number(row.agent_id) === Number(agentId) ? { ...row, [field]: normalizedVal } : row));
+
+    try {
+      const res = await api.saveDigiliveLock({
+        period: selectedMonth,
+        agent_id: agentId,
+        [field]: normalizedVal,
+      });
+      if (res?.success) {
+        showToast(res.message || `Penguncian ${field === 's1_locked_service' ? 'S.1' : 'S.2'} berhasil disimpan.`);
+        fetchDigiliveLocks(true);
+        fetchCsoTargets(true);
+      } else {
+        showToast(res?.message || 'Gagal menyimpan penguncian CSO Digilive.', 'error');
+        fetchDigiliveLocks(true);
+        fetchCsoTargets(true);
+      }
+    } catch (e) {
+      showToast(e.response?.data?.message || 'Gagal menyimpan penguncian CSO Digilive.', 'error');
+      fetchDigiliveLocks(true);
+      fetchCsoTargets(true);
+    } finally {
+      setSavingDigiliveLockId(null);
+    }
+  };
+
+  const handleBulkSaveDigiliveLocks = async (targetRows) => {
+    if (!targetRows || targetRows.length === 0) {
+      showToast('Tidak ada CSO Digilive pada filter saat ini.', 'error');
+      return;
+    }
+    setBulkSavingDigiliveLocks(true);
+    try {
+      const locks = targetRows.map(row => ({
+        agent_id: row.agent_id,
+        ...(bulkLockTargetHalf === 'S1' || bulkLockTargetHalf === 'BOTH' ? { s1_locked_service: bulkLockValue } : {}),
+        ...(bulkLockTargetHalf === 'S2' || bulkLockTargetHalf === 'BOTH' ? { s2_locked_service: bulkLockValue } : {}),
+      }));
+      const res = await api.bulkSaveDigiliveLocks({ period: selectedMonth, locks });
+      if (res?.success) {
+        showToast(res.message || `Penguncian massal berhasil diperbarui (${locks.length} CSO).`);
+        fetchDigiliveLocks(true);
+        fetchCsoTargets(true);
+      } else {
+        showToast(res?.message || 'Gagal menyimpan penguncian massal.', 'error');
+      }
+    } catch (e) {
+      showToast(e.response?.data?.message || 'Gagal menyimpan penguncian massal.', 'error');
+    } finally {
+      setBulkSavingDigiliveLocks(false);
     }
   };
 
@@ -1505,16 +1582,16 @@ export const AutoDistribution = () => {
 
   const harmonizeServiceComposition = (targetTotal, currentSvc) => {
     const total = Math.max(1, targetTotal);
-    const services = ['INBOUND', 'EMAIL', 'DIGI DM', 'SOSMED', 'MYICON', 'OUTBOND', 'BACK OFFICE'];
-    const curTotal = Object.values(currentSvc || {}).reduce((a, b) => a + (Number(b) || 0), 0);
+    const services = ACTIVE_2027_SERVICE_KEYS;
+    const normalizedCur = normalizeServiceCompMap(currentSvc);
+    const curTotal = services.reduce((a, k) => a + (Number(normalizedCur[k]) || 0), 0);
     if (curTotal <= 0) {
       if (total === 14) return getDefaultDailyServiceForDate(dailyTargetDate);
-      if (total === 13) return { INBOUND: 3, EMAIL: 0, 'DIGI DM': 0, SOSMED: 0, MYICON: 10, OUTBOND: 0, 'BACK OFFICE': 0 };
-      if (total === 11) return { INBOUND: 3, EMAIL: 1, 'DIGI DM': 0, SOSMED: 0, MYICON: 7, OUTBOND: 0, 'BACK OFFICE': 0 };
-      if (total === 10) return { INBOUND: 2, EMAIL: 1, 'DIGI DM': 1, SOSMED: 1, MYICON: 3, OUTBOND: 1, 'BACK OFFICE': 1 };
-      if (total === 15) return { INBOUND: 3, EMAIL: 2, 'DIGI DM': 2, SOSMED: 2, MYICON: 2, OUTBOND: 2, 'BACK OFFICE': 2 };
-      if (total === 20) return { INBOUND: 3, EMAIL: 2, 'DIGI DM': 3, SOSMED: 3, MYICON: 3, OUTBOND: 3, 'BACK OFFICE': 3 };
-      if (total === 25) return { INBOUND: 4, EMAIL: 3, 'DIGI DM': 4, SOSMED: 4, MYICON: 4, OUTBOND: 3, 'BACK OFFICE': 3 };
+      if (total === 13) return { 'I-CHAT': 7, 'LAYANAN DM': 2, 'COMMENT INSTAGRAM': 1, 'GOOGLE PLAY': 0, INBOUND: 3, EMAIL: 0, OUTBOND: 0 };
+      if (total === 10) return { 'I-CHAT': 4, 'LAYANAN DM': 1, 'COMMENT INSTAGRAM': 1, 'GOOGLE PLAY': 1, INBOUND: 2, EMAIL: 1, OUTBOND: 0 };
+      if (total === 15) return { 'I-CHAT': 6, 'LAYANAN DM': 2, 'COMMENT INSTAGRAM': 1, 'GOOGLE PLAY': 1, INBOUND: 3, EMAIL: 1, OUTBOND: 1 };
+      if (total === 20) return { 'I-CHAT': 8, 'LAYANAN DM': 3, 'COMMENT INSTAGRAM': 2, 'GOOGLE PLAY': 1, INBOUND: 4, EMAIL: 1, OUTBOND: 1 };
+      if (total === 25) return { 'I-CHAT': 10, 'LAYANAN DM': 3, 'COMMENT INSTAGRAM': 3, 'GOOGLE PLAY': 2, INBOUND: 4, EMAIL: 2, OUTBOND: 1 };
     }
 
     const result = {};
@@ -1523,7 +1600,7 @@ export const AutoDistribution = () => {
       if (idx === services.length - 1) {
         result[s] = Math.max(0, total - allocated);
       } else {
-        const alloc = Math.max(0, Math.round(((Number(currentSvc?.[s]) || 1) / curTotal) * total));
+        const alloc = Math.max(0, Math.round(((Number(normalizedCur?.[s]) || 0) / curTotal) * total));
         result[s] = alloc;
         allocated += alloc;
       }
@@ -1571,19 +1648,19 @@ export const AutoDistribution = () => {
       newSvc = getDefaultDailyServiceForDate(dailyTargetDate);
     } else if (presetTotal === 13) {
       newComp = { INFORMASI: 6, GANGGUAN: 1, KELUHAN: 6, PERMOHONAN: 0 };
-      newSvc = { INBOUND: 3, EMAIL: 0, 'DIGI DM': 0, SOSMED: 0, MYICON: 10, OUTBOND: 0, 'BACK OFFICE': 0 };
+      newSvc = { 'I-CHAT': 7, 'LAYANAN DM': 2, 'COMMENT INSTAGRAM': 1, 'GOOGLE PLAY': 0, INBOUND: 3, EMAIL: 0, OUTBOND: 0 };
     } else if (presetTotal === 10) {
-      newComp = { INFORMASI: 5, GANGGUAN: 0, KELUHAN: 5, PERMOHONAN: 0 };
-      newSvc = { INBOUND: 2, EMAIL: 1, 'DIGI DM': 2, SOSMED: 1, MYICON: 2, OUTBOND: 1, 'BACK OFFICE': 1 };
+      newComp = { INFORMASI: 4, GANGGUAN: 2, KELUHAN: 4, PERMOHONAN: 0 };
+      newSvc = { 'I-CHAT': 4, 'LAYANAN DM': 1, 'COMMENT INSTAGRAM': 1, 'GOOGLE PLAY': 1, INBOUND: 2, EMAIL: 1, OUTBOND: 0 };
     } else if (presetTotal === 15) {
       newComp = { INFORMASI: 4, GANGGUAN: 5, KELUHAN: 5, PERMOHONAN: 1 };
-      newSvc = { INBOUND: 3, EMAIL: 2, 'DIGI DM': 2, SOSMED: 2, MYICON: 2, OUTBOND: 2, 'BACK OFFICE': 2 };
+      newSvc = { 'I-CHAT': 6, 'LAYANAN DM': 2, 'COMMENT INSTAGRAM': 1, 'GOOGLE PLAY': 1, INBOUND: 3, EMAIL: 1, OUTBOND: 1 };
     } else if (presetTotal === 20) {
       newComp = { INFORMASI: 6, GANGGUAN: 7, KELUHAN: 6, PERMOHONAN: 1 };
-      newSvc = { INBOUND: 3, EMAIL: 2, 'DIGI DM': 3, SOSMED: 3, MYICON: 3, OUTBOND: 3, 'BACK OFFICE': 3 };
+      newSvc = { 'I-CHAT': 8, 'LAYANAN DM': 3, 'COMMENT INSTAGRAM': 2, 'GOOGLE PLAY': 1, INBOUND: 4, EMAIL: 1, OUTBOND: 1 };
     } else if (presetTotal === 25) {
       newComp = { INFORMASI: 8, GANGGUAN: 9, KELUHAN: 7, PERMOHONAN: 1 };
-      newSvc = { INBOUND: 4, EMAIL: 3, 'DIGI DM': 4, SOSMED: 4, MYICON: 4, OUTBOND: 3, 'BACK OFFICE': 3 };
+      newSvc = { 'I-CHAT': 10, 'LAYANAN DM': 3, 'COMMENT INSTAGRAM': 3, 'GOOGLE PLAY': 2, INBOUND: 4, EMAIL: 2, OUTBOND: 1 };
     }
 
     setDailyComposition(newComp);
@@ -1593,8 +1670,8 @@ export const AutoDistribution = () => {
       localStorage.setItem(`digiqa_daily_svc_comp_${selectedMonth}`, JSON.stringify(newSvc));
       await api.saveSamplingComposition(selectedMonth, newComp, newSvc, selectedSubCategories, getCompExtraOptions());
       showToast(presetTotal === 14
-        ? 'Skema Default Baru (14/Hari: 10 Digilive + 3 Inbound + 1 DM/Sosmed + Kondisional Email/BO/OB) diterapkan.'
-        : `Preset kuota ${presetTotal} tiket/QA diterapkan & tersimpan.`);
+        ? 'Skema Formula 2027 (14/Hari: 4 Kanal iChat Digilive All + Inbound/Email/Outbound Call; Tanpa Back Office) diterapkan.'
+        : `Preset kuota ${presetTotal} tiket/QA (Formula 2027) diterapkan & tersimpan.`);
     } catch (e) {
       showToast(`Preset kuota ${presetTotal} tiket/QA diterapkan.`);
     }
@@ -1615,7 +1692,7 @@ export const AutoDistribution = () => {
       localStorage.setItem(`digiqa_daily_svc_comp_${selectedMonth}`, JSON.stringify(standardSvc));
       await api.saveSamplingComposition(selectedMonth, standardComp, standardSvc, selectedSubCategories, getCompExtraOptions());
     } catch (e) { }
-    showToast('Komposisi harian dikembalikan ke Standar Default Baru (14 Bucket: 10 Digilive + 3 Inbound + 1 DM/Sosmed + Kondisional Email).');
+    showToast('Komposisi harian dikembalikan ke Standar Formula 2027 (14 Bucket: I-Chat, Layanan DM, Comment IG, Google Play + Non-Digilive).');
   };
 
   const handleExecuteDailyDistribution = async (e) => {
@@ -2178,9 +2255,9 @@ export const AutoDistribution = () => {
         return {
           'No': idx + 1,
           'ID Tiket iCRM (Primary)': t.ticket_id || meta.icrmId || '-',
-          'Asal Tarikan': meta.source === 'ICHAT' ? 'iChat (MyIcon+)' : meta.source === 'OMNI' ? 'Omni' : 'iCRM',
+          'Asal Tarikan': meta.source === 'ICHAT' ? 'iChat (Digilive All)' : 'iCRM (Non-Digilive)',
+          'Sub-Layanan iChat': meta.ichatSubService || '-',
           'ID Tiket iChat (Ref)': meta.ichatId || '-',
-          'ID Tiket Omni (Ref)': meta.omniId || ((t.source_ca && t.source_ca !== t.ticket_id && !String(t.source_ca).startsWith('ICHAT_')) ? t.source_ca : '-'),
           'Tipe Pelanggan': meta.isPelanggan ? 'Pelanggan' : 'Non-Pelanggan',
           'ID Pelanggan (IDPEL)': meta.idpel || t.customer_idpel || '-',
           'Tgl Interaksi': t.transaction_at || '-',
@@ -2252,12 +2329,14 @@ export const AutoDistribution = () => {
           'Nama CSO': cso.agent_name || '-',
           'NIK CSO': cso.nik || '-',
           'Grup Layanan': cso.service_group || '-',
-          'Kelompok': cso.is_under_team !== false ? 'Under-Team Q-Apps' : 'Luar Under-Team (BO/OB)',
+          'Kelompok': 'Under-Team Q-Apps (2x/CSO)',
           'Kanal / Saluran': cso.channel || 'Inbound',
           'Target 1 (Tgl 1-15) Slot': `${t1Slot}/${t1Quota}`,
+          'S.1 (Kunci SPV Digilive)': ['DIGILIVE', 'SOCMED'].includes(String(cso.channel || '').toUpperCase()) ? (cso.s1_locked_service || 'ALL') : '-',
           'Target 1 Selesai': t1Actual,
           'Target 1 Lock': cso.target_1_locked ? 'MELEKAT' : '-',
           'Target 2 (Tgl 16-Akhir) Slot': `${t2Slot}/${t2Quota}`,
+          'S.2 (Kunci SPV Digilive)': ['DIGILIVE', 'SOCMED'].includes(String(cso.channel || '').toUpperCase()) ? (cso.s2_locked_service || 'ALL') : '-',
           'Target 2 Selesai': t2Actual,
           'Target 2 Lock': cso.target_2_locked ? 'MELEKAT' : '-',
           'Total Slot Terisi': `${slotTotal}/${targetSessions}`,
@@ -2272,8 +2351,8 @@ export const AutoDistribution = () => {
       const wb = XLSX.utils.book_new();
       const ws = XLSX.utils.json_to_sheet(rows);
       ws['!cols'] = [
-        { wch: 6 }, { wch: 28 }, { wch: 18 }, { wch: 16 }, { wch: 22 }, { wch: 16 },
-        { wch: 20 }, { wch: 14 }, { wch: 14 }, { wch: 22 }, { wch: 14 }, { wch: 14 },
+        { wch: 6 }, { wch: 28 }, { wch: 18 }, { wch: 16 }, { wch: 24 }, { wch: 16 },
+        { wch: 20 }, { wch: 22 }, { wch: 14 }, { wch: 14 }, { wch: 22 }, { wch: 22 }, { wch: 14 }, { wch: 14 },
         { wch: 16 }, { wch: 18 }, { wch: 16 }, { wch: 16 }, { wch: 16 }, { wch: 12 }
       ];
       XLSX.utils.book_append_sheet(wb, ws, 'Matriks_Sampling_CSO');
@@ -2927,7 +3006,7 @@ export const AutoDistribution = () => {
     return bestRows;
   };
 
-  // Deteksi peran file (iCRM vs Omni vs iChat vs Bad Rating Omni vs Bad Rating iChat vs NAKER)
+  // Deteksi peran file (Formula 2027: iCRM Non-Digilive, iChat Digilive All, Bad Rating iChat, NAKER)
   const detectFileRole = (fileName = '', rows = []) => {
     const fLower = fileName.toLowerCase();
 
@@ -2941,10 +3020,8 @@ export const AutoDistribution = () => {
       fLower.includes('user_satisfaction');
 
     if (isSatOrBadRatingName) {
-      if (fLower.includes('ichat') || fLower.includes('myicon')) return 'badrating_ichat';
-      if (fLower.includes('omni')) return 'badrating_omni';
-      if (fLower.includes('report-satisfaction')) return 'badrating_ichat'; // Format CSAT Live Chat iChat (idRating, ID Chat, ID Tiket CRM, keluhan, namaKondisi)
-      if (fLower.includes('user_satisfaction')) return 'badrating_omni'; // Format CSAT Botika Omnichannel (Ticket Number, Advice, Channel IG/Play)
+      if (fLower.includes('omni') || fLower.includes('user_satisfaction')) return 'omni_deprecated';
+      if (fLower.includes('ichat') || fLower.includes('myicon') || fLower.includes('report-satisfaction')) return 'badrating_ichat';
     }
 
     // 2. Schema / Header Inspection (100% akurat berdasarkan kolom file)
@@ -2952,29 +3029,26 @@ export const AutoDistribution = () => {
       const first = rows[0];
       const keys = Object.keys(first).map(k => k.toLowerCase().trim().replace(/[^a-z0-9]/g, ''));
 
-      // iChat Satisfaction (report-satisfaction): ada idrating atau (rating dan (idchat atau idtiketcrm))
-      if (keys.includes('idrating') || (keys.includes('rating') && (keys.includes('idchat') || keys.includes('idtiketcrm')))) {
+      // iChat Satisfaction (report-satisfaction): ada idrating atau (rating dan (idchat atau idtiketcrm atau via))
+      if (keys.includes('idrating') || (keys.includes('rating') && (keys.includes('idchat') || keys.includes('idtiketcrm') || keys.includes('namakondisi')))) {
         return 'badrating_ichat';
       }
 
-      // Omni Satisfaction (User_Satisfaction_Report_Table Botika): ada rating + (advice/saran/ticketnumber)
-      if (keys.includes('rating') && (keys.includes('advice') || keys.includes('saran') || keys.includes('ticketnumber'))) {
-        return 'badrating_omni';
+      // Omni Satisfaction usang: tolak cleanly
+      if (keys.includes('rating') && (keys.includes('ticketnumber') || fLower.includes('omni'))) {
+        return 'omni_deprecated';
       }
 
       // General bad rating with rating + reason/keluhan/comment
       if (keys.includes('rating') && (keys.includes('advice') || keys.includes('alasan') || keys.includes('bad_rating_reason') || keys.includes('comment') || keys.includes('keluhan'))) {
-        if (keys.includes('idchat') || keys.includes('idtiketcrm') || keys.includes('namakondisi')) {
-          return 'badrating_ichat';
-        }
-        return 'badrating_omni';
+        return 'badrating_ichat';
       }
     }
 
     if (fLower.includes('naker') || fLower.includes('plotting') || fLower.includes('database all naker')) return 'naker';
     if (fLower.includes('report-conversation') || fLower.includes('ichat') || fLower.includes('livechat') || fLower.includes('myicon')) return 'ichat';
     if (fLower.includes('listticketing') || fLower.includes('retail') || fLower.includes('icrm')) return 'icrm';
-    if (fLower.includes('ticket_summary') || fLower.includes('tickets_summary') || fLower.includes('omni') || fLower.includes('summary_iconnet') || fLower.includes('ntjpqhu5') || fLower.includes('ntmg7svr') || fLower.includes('botika')) return 'omni';
+    if (fLower.includes('ticket_summary') || fLower.includes('tickets_summary') || fLower.includes('omni') || fLower.includes('summary_iconnet') || fLower.includes('ntjpqhu5') || fLower.includes('ntmg7svr') || fLower.includes('botika')) return 'omni_deprecated';
 
     if (rows && rows.length > 0) {
       const first = rows[0];
@@ -2982,21 +3056,48 @@ export const AutoDistribution = () => {
       if ((keys.includes('idtiket') || keys.includes('idtiketcrm')) && (keys.includes('idpengguna') || keys.includes('namapengguna') || keys.includes('idagen') || keys.includes('namaagen'))) return 'ichat';
       if (keys.includes('idtiketcrm') && (keys.includes('handlingtime') || keys.includes('tanggalmasuk') || keys.includes('tanggalselesai'))) return 'ichat';
       if (keys.includes('idtiket') || keys.includes('namapelanggan') || keys.includes('penerimalaporan') || keys.includes('namakelompok') || keys.includes('namakondisi') || keys.includes('idpelanggan')) return 'icrm';
-      if (keys.includes('ticket') && (keys.includes('handling') || keys.includes('subject') || keys.includes('channel') || keys.includes('note'))) return 'omni';
+      if (keys.includes('ticket') && (keys.includes('handling') || keys.includes('subject') || keys.includes('channel') || keys.includes('note'))) return 'omni_deprecated';
       if (keys.includes('agent') && keys.includes('idca')) return 'qsf';
     }
     return 'unknown';
   };
 
-  // Helper identifikasi metadata asal tarikan & tipe pelanggan tiket
+  // Helper mapping layanan iChat (Formula 2027 Point 3):
+  // Instagram -> Layanan DM | Instagram Comment -> Comment Instagram | Myiconnet -> I-Chat | Play Store Review -> Google Play
+  const resolveIchatSubService = (row = {}) => {
+    const rawVia = String(getRowVal(row, ['via', 'Via', 'kanal', 'channel', 'Platform', 'platform', 'sub_layanan', 'ichat_sub_service']) || '').trim().toUpperCase();
+    const rawIdVia = String(getRowVal(row, ['idVia', 'id_via', 'IdVia']) || '').trim();
+    if (rawVia.includes('INSTAGRAM COMMENT') || rawVia.includes('COMMENT INSTAGRAM') || rawIdVia === '10') {
+      return 'Comment Instagram';
+    }
+    if (rawVia === 'INSTAGRAM' || rawVia.includes('LAYANAN DM') || rawVia.includes('DM INSTAGRAM') || rawIdVia === '5') {
+      return 'Layanan DM';
+    }
+    if (rawVia.includes('PLAY STORE') || rawVia.includes('PLAYSTORE') || rawVia.includes('GOOGLE PLAY')) {
+      return 'Google Play';
+    }
+    if (rawVia.includes('MYICONNET') || rawVia.includes('MY ICONNET') || rawVia.includes('I-CHAT') || rawVia.includes('ICHAT') || rawIdVia === '6') {
+      return 'I-Chat';
+    }
+    return 'I-Chat';
+  };
+
+  // Helper identifikasi metadata asal tarikan & tipe pelanggan tiket (Formula 2027: iChat Digilive All vs iCRM Non-Digilive)
   const getTicketSourceMetadata = (item) => {
-    if (!item) return { source: 'ICRM', bakuType: 'ICRM', bakuLabel: 'iCRM', bakuId: null, ichatId: null, omniId: null, icrmId: null, isPelanggan: false, idpel: null, isDigilive: false };
+    if (!item) return { source: 'ICRM', bakuType: 'ICRM', bakuLabel: 'iCRM', bakuId: null, ichatId: null, ichatSubService: null, icrmId: null, isPelanggan: false, idpel: null, isDigilive: false };
 
     const hashtag = String(item.hashtag || '');
     let ichatId = item.ichat_ticket_id || item.ichat_id || item.idTiket || null;
-    let omniId = item.omni_ticket_id || item.omni_id || null;
     let icrmId = item.icrm_ticket_id || item.icrm_id || item.id_tiket_crm || item.idTiketCrm || null;
     if (!item.icrm_ticket_id && icrmId && !isValidIcrm(icrmId)) icrmId = null;
+
+    let ichatSubService = item.ichat_sub_service || null;
+    if (!ichatSubService) {
+      const mVia = hashtag.match(/#ICHAT_VIA:([^\n#]+)/);
+      if (mVia && mVia[1]) {
+        ichatSubService = mVia[1].trim();
+      }
+    }
 
     let isPelanggan = item.customer_type === 'PELANGGAN';
     let idpel = item.customer_idpel || item.id_pelanggan || null;
@@ -3004,10 +3105,6 @@ export const AutoDistribution = () => {
     if (!ichatId) {
       const m = hashtag.match(/#ICHAT:([A-Za-z0-9_\-]+)/);
       if (m) ichatId = m[1];
-    }
-    if (!omniId) {
-      const m = hashtag.match(/#OMNI:([A-Za-z0-9_\-]+)/);
-      if (m) omniId = m[1];
     }
     if (!icrmId) {
       const m = hashtag.match(/#ICRM:([A-Za-z0-9_\-]+)/);
@@ -3051,37 +3148,20 @@ export const AutoDistribution = () => {
     if (!ichatId && item.source_ca && String(item.source_ca).startsWith('ICHAT_')) {
       ichatId = String(item.source_ca).replace(/^ICHAT_/, '');
     }
-    if (!omniId && item.source_ca && item.source_ca !== item.ticket_id && !String(item.source_ca).startsWith('ICHAT_') && !isValidIcrm(item.source_ca)) {
-      omniId = item.source_ca;
-    }
 
     const channelName = String(item.channel || item.platform_name || '').toUpperCase();
     const isSocmed = channelName.includes('SOCMED') || channelName.includes('SOSMED');
-    const isDigilive = !isSocmed && (item.is_digilive ?? (channelName.includes('DIGILIVE') || channelName.includes('CHAT') || !!ichatId));
+    const isDigilive = Boolean(ichatId) || channelName.includes('DIGILIVE') || channelName.includes('CHAT') || isSocmed;
 
-    let bakuType = item.baku_type;
-    let bakuId = item.baku_id;
-    let bakuLabel = item.baku_label;
+    let bakuType = item.baku_type === 'OMNI' ? null : item.baku_type;
+    let bakuId = item.baku_type === 'OMNI' ? null : item.baku_id;
+    let bakuLabel = item.baku_type === 'OMNI' ? null : item.baku_label;
 
     if (!bakuType) {
-      if (isDigilive) {
-        if (ichatId) {
-          bakuType = 'ICHAT';
-          bakuId = ichatId;
-          bakuLabel = 'iChat';
-        } else if (omniId) {
-          bakuType = 'OMNI';
-          bakuId = omniId;
-          bakuLabel = 'Omni';
-        } else {
-          bakuType = 'ICRM';
-          bakuId = item.ticket_id || icrmId;
-          bakuLabel = 'iCRM';
-        }
-      } else if (isSocmed && (omniId || item.tarikan_source === 'OMNI' || hashtag.includes('#OMNI'))) {
-        bakuType = 'OMNI';
-        bakuId = omniId || item.ticket_id;
-        bakuLabel = 'Omni';
+      if (isDigilive && ichatId) {
+        bakuType = 'ICHAT';
+        bakuId = ichatId;
+        bakuLabel = ichatSubService ? `iChat (${ichatSubService})` : 'iChat';
       } else {
         bakuType = 'ICRM';
         bakuId = icrmId || item.ticket_id;
@@ -3090,40 +3170,26 @@ export const AutoDistribution = () => {
     }
     if (!bakuId) bakuId = item.ticket_id;
 
-    // Aturan Eksklusif (Mutual Exclusivity):
-    // Jika tiket adalah iChat, maka JANGAN ada Omni.
-    // Jika tiket adalah Omni, maka JANGAN ada iChat.
-    // Jika tiket adalah Socmed, iChat HARUS null (iChat eksklusif MyIcon+ Live Chat).
-    // Jika tiket adalah kanal non-Digilive / non-Omni (iCRM), maka tidak ada iChat maupun Omni.
-    if (bakuType === 'ICHAT') {
-      omniId = null;
-    } else if (bakuType === 'OMNI') {
+    if (bakuType !== 'ICHAT') {
       ichatId = null;
-    } else {
-      ichatId = null;
-      omniId = null;
-    }
-    if (isSocmed) {
-      ichatId = null;
+      ichatSubService = null;
     }
 
     if (icrmId === bakuId) {
       icrmId = null;
     }
 
-    let source = bakuType || (ichatId ? 'ICHAT' : (omniId ? 'OMNI' : 'ICRM'));
+    const source = bakuType || (ichatId ? 'ICHAT' : 'ICRM');
 
-    return { source, bakuType, bakuLabel, bakuId, ichatId, omniId, icrmId, isPelanggan, idpel, isDigilive };
+    return { source, bakuType, bakuLabel, bakuId, ichatId, ichatSubService, icrmId, isPelanggan, idpel, isDigilive };
   };
 
-  // Core Tri-Matching Engine: iCRM (Master 62 Kolom) + Omni (Ticket Summary) + iChat (Report Conversation MyIcon+)
-  // Ditambah Eliminasi Bad Rating (Omni & iChat + DB), Eliminasi Real Monitoring, Eliminasi Non-CSO Alarm / NGAOSS (A...),
-  // dan Eliminasi Tiket Bertanggal Sama atau Lebih dari Hari Sampling (Wajib H-1 atau Sebelumnya)
+  // Core Dual-Source Matching Engine 2027: iCRM (Non-Digilive) + iChat (Digilive All: 4 Kanal)
+  // Tanpa Omni & tanpa Back Office; Tanpa eliminasi silang iCRM vs iChat;
+  // Tetap menerapkan Eliminasi Bad Rating iChat + DB, Real Monitoring, Alarm NGAOSS (A...), dan H-1.
   const executeTriMatching = (
     icrmData = icrmRows,
-    omniData = omniRows,
     ichatData = ichatRows,
-    badRatingOmniData = omniBadRatingRows,
     badRatingIchatData = ichatBadRatingRows,
     eliminationKeys = realMonitEliminationKeys,
     targetDistributionDate = dailyTargetDate,
@@ -3223,7 +3289,7 @@ export const AutoDistribution = () => {
 
       // Site Rule: Hanya Agent SMG (CS.02 / BO.02) yang masuk ke DigiQA (Semarang). Agen JKT / Jakarta / Non-SMG disaring dan diabaikan!
       const rawAgent = getRowVal(row, ['namaAgen', 'Agent', 'agent', 'nama_agen', 'penerimalaporan', 'PenerimaLaporan', 'namaPengguna', 'agent_name']);
-      const agentCheck = validateAgentCode(rawAgent, 'CSO', defaultSource === 'ICHAT' ? 'ICHAT' : (defaultSource === 'OMNI' ? 'OMNI' : 'ICHAT'));
+      const agentCheck = validateAgentCode(rawAgent, 'CSO', 'ICHAT');
       if (!agentCheck.isValid) {
         return; // Lewati agen non-SMG / agen JKT!
       }
@@ -3278,9 +3344,6 @@ export const AutoDistribution = () => {
       });
     };
 
-    if (badRatingOmniData && badRatingOmniData.length > 0) {
-      badRatingOmniData.forEach(r => addBadRatingRow(r, 'OMNI'));
-    }
     if (badRatingIchatData && badRatingIchatData.length > 0) {
       badRatingIchatData.forEach(r => addBadRatingRow(r, 'ICHAT'));
     }
@@ -3320,11 +3383,6 @@ export const AutoDistribution = () => {
       ...(eliminationKeys?.icrm_ticket_ids || [])
     ].map(s => String(s).trim().toUpperCase()));
 
-    const realMonitOmniSet = new Set([
-      ...(eliminationKeys?.omni || []),
-      ...(eliminationKeys?.omni_ticket_ids || [])
-    ].map(s => String(s).trim().toUpperCase()));
-
     const realMonitIchatSet = new Set([
       ...(eliminationKeys?.ichat || []),
       ...(eliminationKeys?.ichat_ticket_ids || [])
@@ -3334,7 +3392,6 @@ export const AutoDistribution = () => {
     const checkElimination = (item) => {
       const tId = item.ticket_id ? String(item.ticket_id).trim().toUpperCase() : '';
       const icrmId = item.icrm_ticket_id ? String(item.icrm_ticket_id).trim().toUpperCase() : '';
-      const omniId = item.omni_ticket_id ? String(item.omni_ticket_id).trim().toUpperCase() : '';
       const ichatId = item.ichat_ticket_id ? String(item.ichat_ticket_id).trim().toUpperCase() : '';
       const trxId = (item.no_transaksi || item.transaksi_id || item.transaction_id || '') ? String(item.no_transaksi || item.transaksi_id || item.transaction_id).trim().toUpperCase() : '';
       const idPel = item.customer_idpel ? String(item.customer_idpel).trim().toUpperCase() : '';
@@ -3346,7 +3403,7 @@ export const AutoDistribution = () => {
       if (item.hashtag) {
         const tagMatches = String(item.hashtag).matchAll(/#([A-Z_]+):([A-Z0-9_\-]+)/gi);
         for (const tm of tagMatches) {
-          if (tm[1]?.toUpperCase() !== 'PELANGGAN' && tm[2]) {
+          if (tm[1]?.toUpperCase() !== 'PELANGGAN' && tm[1]?.toUpperCase() !== 'ICHAT_VIA' && tm[2]) {
             hashtagRefTokens.push(String(tm[2]).trim().toUpperCase());
           }
         }
@@ -3358,9 +3415,9 @@ export const AutoDistribution = () => {
         }
       }
 
-      // Check 1: Bad Rating Match (Omni / iChat / DB Bad Rating) - Bad Rating TIDAK BOLEH di-sampling rutin
+      // Check 1: Bad Rating Match (Bad Rating iChat / DB Bad Rating) - Bad Rating TIDAK BOLEH di-sampling rutin
       let matchedBad = null;
-      for (const k of [tId, icrmId, omniId, ichatId, trxId, rawIcrmRefField, ...hashtagRefTokens, idPel]) {
+      for (const k of [tId, icrmId, ichatId, trxId, rawIcrmRefField, ...hashtagRefTokens, idPel]) {
         if (k && k !== '-' && k.length >= 3) {
           if (badRatingLookup.has(k)) {
             matchedBad = badRatingLookup.get(k);
@@ -3394,10 +3451,9 @@ export const AutoDistribution = () => {
 
       const isTrxMatch = checkKeyMatch(trxId, realMonitTrxSet) || checkKeyMatch(tId, realMonitTrxSet);
       const isIcrmMatch = checkKeyMatch(icrmId, realMonitIcrmSet) || checkKeyMatch(tId, realMonitIcrmSet);
-      const isOmniMatch = checkKeyMatch(omniId, realMonitOmniSet) || checkKeyMatch(tId, realMonitOmniSet);
       const isIchatMatch = checkKeyMatch(ichatId, realMonitIchatSet) || checkKeyMatch(tId, realMonitIchatSet);
 
-      if (isTrxMatch || isIcrmMatch || isOmniMatch || isIchatMatch) {
+      if (isTrxMatch || isIcrmMatch || isIchatMatch) {
         return {
           type: 'REAL_MONITORING',
           elimination_reason: 'Dieliminasi: Sudah Dinilai via Real Monitoring Langsung On-Duty (Cegah Duplikasi)'
@@ -3423,7 +3479,7 @@ export const AutoDistribution = () => {
       const rawAgentUpper = String(item.agent_name || item.raw_handling || item.penerimaLaporan || item.Agent || '').toUpperCase().trim();
       const summaryUpper = String(item.summary || item.notes || item.issue_description || item.isiLaporan || item.keluhan || '').toUpperCase();
       const channelUpper = String(item.channel || item.source_layanan || item.source_ca || item.namaSumber || '').toUpperCase();
-      const isHumanInteractiveChatOrOmni = item.tarikan_source === 'ICHAT' || item.tarikan_source === 'OMNI';
+      const isHumanInteractiveChat = item.tarikan_source === 'ICHAT';
 
       const isNonHumanAgent = (
         !rawAgentUpper ||
@@ -3463,7 +3519,7 @@ export const AutoDistribution = () => {
         channelUpper.includes('PLN MOBILE BOT')
       );
 
-      if (hasNgaossId || isNonHumanAgent || (!isHumanInteractiveChatOrOmni && (isAlarmHardwareSummary || isAutomatedChannel))) {
+      if (hasNgaossId || isNonHumanAgent || (!isHumanInteractiveChat && (isAlarmHardwareSummary || isAutomatedChannel))) {
         return {
           type: 'ALARM_NON_CSO',
           elimination_reason: hasNgaossId
@@ -3738,9 +3794,8 @@ export const AutoDistribution = () => {
     const usedIcrmTicketsForIchat = new Set();
     const seenGlobalCandidateKeys = new Set();
 
-    const ichatPelangganList = [];
-    const omniNonPelangganList = [];
-    const omniPelangganList = [];
+    const ichatDigiliveList = [];
+    const ichatSubServiceCounts = { 'I-Chat': 0, 'Layanan DM': 0, 'Comment Instagram': 0, 'Google Play': 0 };
     const otherChannelsList = [];
     const unmatchedSmgList = [];
     const nonSmgList = [];
@@ -3751,7 +3806,7 @@ export const AutoDistribution = () => {
     const eliminatedAlarmList = [];
     const eliminatedSameDayOrFutureList = [];
 
-    // Shared validator kepemilikan & kecocokan transaksi iChat/Omni terhadap kandidat iCRM
+    // Shared validator kecocokan metadata opsional iChat terhadap iCRM (hanya untuk pengayaan informasi jika Ref cocok; tidak pernah mengeliminasi iChat)
     const areCategoriesSoftCompatible = (c1, c2) => {
       if (!c1 || !c2 || c1 === c2) return true;
       const pair = [c1, c2].sort().join('|');
@@ -3853,13 +3908,12 @@ export const AutoDistribution = () => {
     // Helper push candidate with elimination routing & strict anti-duplication
     const handlePushCandidate = (item, targetList) => {
       // 1. Strict anti-duplicate check
-      const primaryKey = (item.ticket_id || item.icrm_ticket_id || item.source_ca || item.omni_ticket_id || item.ichat_ticket_id || '').toUpperCase().trim();
+      const primaryKey = (item.ticket_id || item.icrm_ticket_id || item.source_ca || item.ichat_ticket_id || '').toUpperCase().trim();
       if (!primaryKey) return;
 
       const altKeys = [
         primaryKey,
         item.icrm_ticket_id ? item.icrm_ticket_id.toUpperCase().trim() : null,
-        item.omni_ticket_id ? item.omni_ticket_id.toUpperCase().trim() : null,
         item.ichat_ticket_id ? item.ichat_ticket_id.toUpperCase().trim() : null,
         item.source_ca ? String(item.source_ca).toUpperCase().trim() : null,
       ].filter(k => k && k !== '-' && k.length >= 3);
@@ -4010,7 +4064,8 @@ export const AutoDistribution = () => {
           return !u || ['-', 'N/A', 'UMUM', 'OTHER', 'LAINNYA', 'MYICON+ LIVECHAT', 'MYICON+ LIVE CHAT', 'MYICON+ (LIVE CHAT)', 'LIVECHAT', 'LIVE CHAT', 'SOCMED INTERACTION', 'BELUM TERKLASIFIKASI (ICRM)'].includes(u);
         };
 
-        // Filter Agen SMG (Semarang): Validasi Human CSO Semarang untuk Live Chat (MyIcon+)
+        const ichatSubService = resolveIchatSubService(r);
+        // Filter Agen SMG (Semarang): Validasi Human CSO Semarang untuk Live Chat (iChat Digilive All)
         const agentVal = validateAgentCode(rawAgent, 'Digilive', 'ICHAT');
         if (!agentVal.isValid) {
           nonSmgList.push({
@@ -4019,7 +4074,8 @@ export const AutoDistribution = () => {
             agent_name: rawAgent,
             raw_handling: rawAgent,
             channel: 'Digilive',
-            sub_category: 'MyIcon+ (Live Chat)',
+            ichat_sub_service: ichatSubService,
+            sub_category: `${ichatSubService} (${chatSubCatRaw || 'Live Chat'})`,
             tarikan_source: 'ICHAT',
             is_matched: false,
             reason: agentVal.reason
@@ -4368,14 +4424,16 @@ export const AutoDistribution = () => {
             ticket_id: ichatTicketId,
             baku_ticket_id: ichatTicketId,
             baku_type: 'ICHAT',
-            baku_label: 'iChat',
+            baku_label: `iChat (${ichatSubService})`,
             baku_id: ichatTicketId,
             is_digilive: true,
+            ichat_sub_service: ichatSubService,
+            service_group: 'DIGILIVE',
             icrm_ticket_id: matchedIcrmTicketId,
             ichat_ticket_id: ichatTicketId,
             omni_ticket_id: null,
             source_ca: ichatTicketId,
-            hashtag: `#ICHAT:${ichatTicketId}${matchedIcrmTicketId ? ' #ICRM:' + matchedIcrmTicketId : ''} ${isPelanggan && finalIdpel ? '#PELANGGAN:' + finalIdpel : '#NON_PELANGGAN'}`,
+            hashtag: `#ICHAT:${ichatTicketId} #ICHAT_VIA:${ichatSubService}${matchedIcrmTicketId ? ' #ICRM:' + matchedIcrmTicketId : ''} ${isPelanggan && finalIdpel ? '#PELANGGAN:' + finalIdpel : '#NON_PELANGGAN'}`,
             agent_name: cleanAgent || rawAgent,
             raw_handling: rawAgent,
             channel: 'Digilive',
@@ -4392,14 +4450,15 @@ export const AutoDistribution = () => {
             tarikan_source: 'ICHAT',
             digilive_sub_source: isPelanggan ? 'ICHAT_PELANGGAN' : 'ICHAT_NON_PELANGGAN',
             summary: [
+              `[${ichatSubService}]`,
               matchedIcrmTicketId ? `Ref iCRM: ${matchedIcrmTicketId}` : null,
               cleanIchatSubCat && !isPlaceholderSubVal(cleanIchatSubCat) ? cleanIchatSubCat : null,
               getRowVal(matchedIcrmRow, ['isiLaporan', 'keluhan']) || chatTopic || null,
             ].filter(Boolean).join(' • ').slice(0, 500),
             note: matchedIcrmTicketId,
             Note: matchedIcrmTicketId,
-            notes: `[iChat MyIcon+] Ref iCRM: ${matchedIcrmTicketId} | No Sesi: ${ichatTicketId} | ID Pengguna: ${finalIdpel || idPengguna || '-'} | Pelapor: ${getRowVal(matchedIcrmRow, ['namaPelapor', 'namapelapor', 'pelapor']) || namaPengguna || '-'} | CSO: ${cleanAgent} | Durasi: ${rawHandlingTime || '-'}`,
-            issue_description: getRowVal(matchedIcrmRow, ['isiLaporan', 'keluhan']) || `Live Chat MyIcon+ #${ichatTicketId}`,
+            notes: `[iChat ${ichatSubService}] Ref iCRM: ${matchedIcrmTicketId} | No Sesi: ${ichatTicketId} | ID Pengguna: ${finalIdpel || idPengguna || '-'} | Pelapor: ${getRowVal(matchedIcrmRow, ['namaPelapor', 'namapelapor', 'pelapor']) || namaPengguna || '-'} | CSO: ${cleanAgent} | Durasi: ${rawHandlingTime || '-'}`,
+            issue_description: getRowVal(matchedIcrmRow, ['isiLaporan', 'keluhan']) || `${ichatSubService} #${ichatTicketId}`,
             interaction_date: interactionDateVal,
             transaction_at: interactionDateVal,
             Date: interactionDateVal,
@@ -4407,31 +4466,39 @@ export const AutoDistribution = () => {
             is_matched: true,
             icrm_matched: true,
             match_confidence: matchConfidenceInfo.confidence,
-            match_reason: matchConfidenceInfo.reason,
+            match_reason: `${matchConfidenceInfo.reason} (${ichatSubService})`,
             ownership_mismatch: Boolean(matchConfidenceInfo.ownershipMismatch),
           };
 
           if (isNoResponseCondition(rawKondisi) || isNoResponseCondition(chatSubCatRaw) || isNoResponseCondition(chatCategoryRaw) || isNoResponseCondition(chatTopic)) {
             noResponseList.push({ ...item, is_matched: false, reason: 'Kondisi: TIDAK ADA RESPON (Disaring)' });
           } else {
-            handlePushCandidate(item, isPelanggan ? ichatPelangganList : omniNonPelangganList);
+            ichatSubServiceCounts[ichatSubService] = (ichatSubServiceCounts[ichatSubService] || 0) + 1;
+            handlePushCandidate(item, ichatDigiliveList);
           }
-        } else if ((hasValidCrmId || Boolean(matchedIcrmTicketId)) && matchConfidenceInfo.confidence !== 'CONFLICT') {
-          // Tiket iChat memiliki Ref iCRM resmi yang valid dari kolom idTiketCrm / topik percakapan
-          const directCrmRef = (hasValidCrmId ? uIdTiketCrm : matchedIcrmTicketId).toUpperCase().trim();
-          const directCrmClean = cleanRefKey(directCrmRef);
-          matchedIcrmTicketSet.add(directCrmRef);
-          usedIcrmTicketsForIchat.add(directCrmRef);
-          if (directCrmClean) {
-            matchedIcrmTicketSet.add(directCrmClean);
-            usedIcrmTicketsForIchat.add(directCrmClean);
+        } else {
+          // Formula 2027 (Poin 3, 4 & 5): iChat dikhususkan untuk seluruh sampling Digilive All (4 Sub-Layanan),
+          // TANPA eliminasi silang terhadap iCRM jika tidak match atau tidak memiliki idTiketCrm.
+          const isConflict = matchConfidenceInfo.confidence === 'CONFLICT';
+          const directCrmRef = (!isConflict && (hasValidCrmId || Boolean(matchedIcrmTicketId)))
+            ? (hasValidCrmId ? uIdTiketCrm : matchedIcrmTicketId).toUpperCase().trim()
+            : (!isConflict && directIcrmInTopic.length > 0 ? directIcrmInTopic[0].toUpperCase().trim() : null);
+
+          if (directCrmRef) {
+            const directCrmClean = cleanRefKey(directCrmRef);
+            matchedIcrmTicketSet.add(directCrmRef);
+            usedIcrmTicketsForIchat.add(directCrmRef);
+            if (directCrmClean) {
+              matchedIcrmTicketSet.add(directCrmClean);
+              usedIcrmTicketsForIchat.add(directCrmClean);
+            }
           }
 
           const interactionDateVal = rawDate || '';
-          const defaultCatForCrmRef = /^A\d+/i.test(directCrmRef) ? 'GANGGUAN' : 'INFORMASI';
-          let resolvedCategory = resolveCategoryName(chatCategoryRaw || chatSubCatRaw || chatTopic, defaultCatForCrmRef);
+          const defaultCat = (directCrmRef && /^A\d+/i.test(directCrmRef)) ? 'GANGGUAN' : 'INFORMASI';
+          const resolvedCategory = resolveCategoryName(chatCategoryRaw || chatSubCatRaw || chatTopic, defaultCat);
 
-          let cleanTopic = (chatSubCatRaw || chatTopic || 'MyIcon+ LiveChat').trim();
+          let cleanTopic = (chatSubCatRaw || chatTopic || `${ichatSubService} LiveChat`).trim();
           if (cleanTopic.length > 100 || cleanTopic.includes('\n') || cleanTopic.includes('\r')) {
             cleanTopic = cleanTopic.replace(/[\r\n\t]+/g, ' ').slice(0, 100);
           }
@@ -4443,14 +4510,16 @@ export const AutoDistribution = () => {
             ticket_id: ichatTicketId,
             baku_ticket_id: ichatTicketId,
             baku_type: 'ICHAT',
-            baku_label: 'iChat',
+            baku_label: `iChat (${ichatSubService})`,
             baku_id: ichatTicketId,
             is_digilive: true,
-            icrm_ticket_id: directCrmRef,
+            ichat_sub_service: ichatSubService,
+            service_group: 'DIGILIVE',
+            icrm_ticket_id: directCrmRef || null,
             ichat_ticket_id: ichatTicketId,
             omni_ticket_id: null,
             source_ca: ichatTicketId,
-            hashtag: `#ICHAT:${ichatTicketId} #ICRM:${directCrmRef} ${isPelanggan && finalIdpel ? '#PELANGGAN:' + finalIdpel : '#NON_PELANGGAN'}`,
+            hashtag: `#ICHAT:${ichatTicketId} #ICHAT_VIA:${ichatSubService}${directCrmRef ? ' #ICRM:' + directCrmRef : ''} ${isPelanggan && finalIdpel ? '#PELANGGAN:' + finalIdpel : '#NON_PELANGGAN'}`,
             agent_name: cleanAgent || rawAgent,
             raw_handling: rawAgent,
             channel: 'Digilive',
@@ -4459,7 +4528,7 @@ export const AutoDistribution = () => {
             namaKelompok: resolvedCategory,
             namaKondisi: cleanTopic,
             _has_explicit_cat_sub: hasExplicitIchatMeta,
-            _needs_icrm_db_lookup: true,
+            _needs_icrm_db_lookup: Boolean(directCrmRef),
             customer_name: namaPengguna || (isPelanggan ? 'Pelanggan' : 'Non-Pelanggan'),
             customer_phone: cleanIchatPhone || '',
             customer_type: isPelanggan ? 'PELANGGAN' : 'NON_PELANGGAN',
@@ -4467,453 +4536,42 @@ export const AutoDistribution = () => {
             transaction_duration_seconds: ichatDurSecDirect,
             tarikan_source: 'ICHAT',
             digilive_sub_source: isPelanggan ? 'ICHAT_PELANGGAN' : 'ICHAT_NON_PELANGGAN',
-            summary: [`Ref iCRM: ${directCrmRef}`, cleanTopic && !isPlaceholderSubVal(cleanTopic) ? cleanTopic : null, chatTopic && chatTopic !== cleanTopic ? chatTopic : null].filter(Boolean).join(' • ').slice(0, 500),
-            note: directCrmRef,
-            Note: directCrmRef,
-            notes: `[iChat MyIcon+] Ref iCRM: ${directCrmRef} | No Sesi: ${ichatTicketId} | ID Pengguna: ${finalIdpel || idPengguna || '-'} | Pelapor: ${namaPengguna || '-'} | CSO: ${cleanAgent} | Durasi: ${rawHandlingTime || '-'}`,
-            issue_description: `Live Chat MyIcon+ #${ichatTicketId} (iCRM: ${directCrmRef})`,
+            summary: [
+              `[${ichatSubService}]`,
+              directCrmRef ? `Ref iCRM: ${directCrmRef}` : null,
+              cleanTopic && !isPlaceholderSubVal(cleanTopic) ? cleanTopic : null,
+              chatTopic && chatTopic !== cleanTopic ? chatTopic : null,
+            ].filter(Boolean).join(' • ').slice(0, 500),
+            note: directCrmRef || '',
+            Note: directCrmRef || '',
+            notes: `[iChat ${ichatSubService}]${directCrmRef ? ` Ref iCRM: ${directCrmRef} |` : ''} No Sesi: ${ichatTicketId} | ID Pengguna: ${finalIdpel || idPengguna || '-'} | Pelapor: ${namaPengguna || '-'} | CSO: ${cleanAgent} | Durasi: ${rawHandlingTime || '-'}`,
+            issue_description: `${ichatSubService} #${ichatTicketId}${directCrmRef ? ` (iCRM: ${directCrmRef})` : ''} - ${cleanTopic}`,
             interaction_date: interactionDateVal,
             transaction_at: interactionDateVal,
             Date: interactionDateVal,
             date: interactionDateVal,
             is_matched: true,
-            icrm_matched: true,
+            icrm_matched: Boolean(directCrmRef),
             match_confidence: 'EXACT_ID',
-            match_reason: hasExplicitIchatMeta ? 'Kolom idTiketCrm + keluhan/namaKondisi eksplisit pada berkas iChat' : 'Kolom idTiketCrm eksplisit pada berkas iChat',
+            match_reason: directCrmRef
+              ? `Tarikan iChat Digilive All (${ichatSubService}) + Ref iCRM`
+              : `Tarikan Mandiri iChat Digilive All (${ichatSubService})`,
             ownership_mismatch: false,
           };
 
           if (isNoResponseCondition(chatSubCatRaw) || isNoResponseCondition(chatCategoryRaw) || isNoResponseCondition(chatTopic)) {
             noResponseList.push({ ...item, is_matched: false, reason: 'Kondisi: TIDAK ADA RESPON (Disaring)' });
           } else {
-            handlePushCandidate(item, isPelanggan ? ichatPelangganList : omniNonPelangganList);
-          }
-        } else {
-          // USER DIRECTIVE: Jika tiket iChat TIDAK MATCH atau berstatus CONFLICT, DIELIMINASI dari antrean sampling!
-          const interactionDateVal = rawDate || '';
-          let resolvedCategory = resolveCategoryName(chatCategoryRaw || chatSubCatRaw || chatTopic, 'INFORMASI');
-
-          let cleanUnmatchedTopic = (chatSubCatRaw || chatTopic || 'MyIcon+ LiveChat').trim();
-          if (cleanUnmatchedTopic.length > 100 || cleanUnmatchedTopic.includes('\n') || cleanUnmatchedTopic.includes('\r')) {
-            cleanUnmatchedTopic = cleanUnmatchedTopic.replace(/[\r\n\t]+/g, ' ').slice(0, 100);
-          }
-
-          const isConflict = matchConfidenceInfo.confidence === 'CONFLICT';
-          const fallbackIcrmId = isConflict ? null : (matchedIcrmTicketId || ((directIcrmInTopic.length > 0) ? directIcrmInTopic[0].toUpperCase().trim() : null));
-
-          const unmatchedItem = {
-            ...r,
-            ticket_id: ichatTicketId,
-            baku_ticket_id: ichatTicketId,
-            baku_type: 'ICHAT',
-            baku_label: 'iChat',
-            baku_id: ichatTicketId,
-            is_digilive: true,
-            icrm_ticket_id: fallbackIcrmId || null,
-            ichat_ticket_id: ichatTicketId,
-            omni_ticket_id: null,
-            source_ca: ichatTicketId,
-            hashtag: `#ICHAT:${ichatTicketId}${fallbackIcrmId ? ' #ICRM:' + fallbackIcrmId : ''} ${isPelanggan && finalIdpel ? '#PELANGGAN:' + finalIdpel : '#NON_PELANGGAN'}`,
-            agent_name: cleanAgent || rawAgent,
-            raw_handling: rawAgent,
-            channel: 'Digilive',
-            category: resolvedCategory,
-            sub_category: cleanUnmatchedTopic,
-            namaKelompok: resolvedCategory,
-            namaKondisi: cleanUnmatchedTopic,
-            customer_name: namaPengguna || idPengguna || (isPelanggan ? 'Pelanggan' : 'Non-Pelanggan'),
-            customer_phone: cleanIchatPhone || '',
-            customer_type: isPelanggan ? 'PELANGGAN' : 'NON_PELANGGAN',
-            customer_idpel: finalIdpel,
-            transaction_duration_seconds: parseDurationSeconds(rawHandlingTime),
-            tarikan_source: 'ICHAT',
-            digilive_sub_source: isPelanggan ? 'ICHAT_PELANGGAN' : 'ICHAT_NON_PELANGGAN',
-            summary: fallbackIcrmId || cleanUnmatchedTopic || chatTopic || '',
-            note: fallbackIcrmId || chatTopic || '',
-            Note: fallbackIcrmId || chatTopic || '',
-            notes: `[iChat MyIcon+]${fallbackIcrmId ? ` Ref iCRM: ${fallbackIcrmId} |` : ''} No Sesi: ${ichatTrxId || ichatTicketId} | ID Pengguna: ${finalIdpel || idPengguna || '-'} | Durasi: ${rawHandlingTime || '-'} | Kondisi: ${cleanUnmatchedTopic || '-'}`,
-            issue_description: `Live Chat MyIcon+ #${ichatTicketId}${fallbackIcrmId ? ` (iCRM: ${fallbackIcrmId})` : ''} - ${cleanUnmatchedTopic || chatTopic || '-'}`,
-            interaction_date: interactionDateVal,
-            transaction_at: interactionDateVal,
-            Date: interactionDateVal,
-            date: interactionDateVal,
-            is_matched: false,
-            icrm_matched: Boolean(fallbackIcrmId),
-            match_confidence: isConflict ? 'CONFLICT' : 'UNMATCHED',
-            match_reason: isConflict ? matchConfidenceInfo.reason : 'Tidak ada pasangan iCRM yang lolos verifikasi CSO & Pelanggan',
-            reason: isConflict
-              ? `CONFLICT: ${matchConfidenceInfo.reason} (Ditolak agar tidak salah pasangan)`
-              : 'Nama pelapor/pelanggan dan transaksi iChat tidak memiliki idTiketCrm valid serta tidak match dengan data iCRM sesuai 5 poin acuan (Dieliminasi dari antrean sampling)'
-          };
-
-          if (isNoResponseCondition(chatSubCatRaw) || isNoResponseCondition(chatCategoryRaw) || isNoResponseCondition(chatTopic)) {
-            noResponseList.push({ ...unmatchedItem, is_matched: false, reason: 'Kondisi: TIDAK ADA RESPON (Disaring)' });
-          } else {
-            if (isConflict) conflictList.push(unmatchedItem);
-            unmatchedSmgList.push(unmatchedItem);
+            ichatSubServiceCounts[ichatSubService] = (ichatSubServiceCounts[ichatSubService] || 0) + 1;
+            handlePushCandidate(item, ichatDigiliveList);
           }
         }
       }
     }
 
-    // 3. PEMROSESAN BERKAS OMNI (Ticket Summary):
-    let omniSmgCount = 0;
-    if (omniData && omniData.length > 0) {
-      for (const omniRow of omniData) {
-        const rawHandling = getRowVal(omniRow, [
-          'Handling', 'handling', 'Agent', 'agent', 'penerimalaporan', 'PenerimaLaporan',
-          'Nama Agent', 'nama_agen', 'Operator', 'operator', 'Petugas', 'CSO', 'cso', 'Nama Lengkap'
-        ]);
-        const omniTicket = getRowVal(omniRow, [
-          'Ticket', 'ticket', 'ticket_id', 'Ticket ID', 'idtiket', 'ID Tiket', 'id_tiket',
-          'ID_Tiket', 'Ticket Number', 'Session ID', 'session_id', 'ID Sesi', 'ID Chat',
-          'noTransaksi', 'notransaksi', 'no_transaksi', 'No Transaksi', 'No_Transaksi',
-          'nomor_transaksi', 'transaksi_id', 'idTransaksi', 'transaction_id', 'noTrx', 'No Trx',
-          'Order ID', 'OrderID', 'order_id', 'No. Transaksi'
-        ]);
-        const omniNote = getRowVal(omniRow, [
-          'Note', 'note', 'Notes', 'notes', 'isiLaporan', 'keterangan', 'tanggapan', 'Keterangan', 'lastkomen', 'deskripsi', 'keluhan'
-        ]);
-        const omniChannelVal = getRowVal(omniRow, ['Channel', 'channel', 'Source', 'source', 'namaSumber', 'namasumber', 'Layanan', 'layanan']);
-        const omniCategory = getRowVal(omniRow, ['namaKelompok', 'namakelompok', 'Category', 'category', 'Topik', 'topik']) || '';
-        const omniDate = getRowVal(omniRow, [
-          'Date', 'date', 'waktuLapor', 'waktuGangguan', 'waktubuat', 'Interaction Date', 'tanggal', 'waktu', 'CreatedAt', 'Timestamp'
-        ]);
-        const omniDurationRaw = getRowVal(omniRow, [
-          'Handling/Resolution Time', 'handling/resolution time', 'Handling / Resolution Time',
-          'Resolution Time', 'Handling Time', 'handlingTime', 'handlingtime', 'Duration', 'duration', 'Durasi', 'durasi', 'AHT'
-        ]);
-        const omniUser = getRowVal(omniRow, ['Name', 'name', 'User', 'user', 'namaPelanggan', 'Customer Name', 'Pelanggan', 'Customer', 'nama']);
-        const omniPhone = getRowVal(omniRow, ['Phone', 'phone', 'telppelanggan', 'Customer Phone', 'Telepon', 'noTelp']);
-
-        const parseOmniCategoryParts = (raw = '') => {
-          const collapsed = String(raw || '').replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
-          if (!collapsed) return { cat: '', sub: '' };
-          const m = collapsed.match(/^(INFORMASI|GANGGUAN|KELUHAN|PERMOHONAN)\s*[-:]\s*(.+)$/i);
-          if (m) {
-            let subPart = m[2].replace(/\s+/g, ' ').trim();
-            if (/^LAIN[\s\-_]+LAIN$/i.test(subPart)) subPart = 'LAIN-LAIN';
-            return { cat: m[1].toUpperCase(), sub: subPart };
-          }
-          return { cat: '', sub: /^LAIN[\s\-_]+LAIN$/i.test(collapsed) ? 'LAIN-LAIN' : collapsed };
-        };
-        const omniCatParts = parseOmniCategoryParts(omniCategory);
-
-        const resolvedChannel = resolveChannel(omniChannelVal || 'Digilive');
-
-        // Filter Agen SMG (Semarang): Validasi Human CSO Semarang untuk Omni
-        const agentVal = validateAgentCode(rawHandling, resolvedChannel, 'OMNI');
-        if (!agentVal.isValid) {
-          nonSmgList.push({
-            ...omniRow,
-            ticket_id: omniTicket,
-            agent_name: rawHandling,
-            raw_handling: rawHandling,
-            channel: resolvedChannel,
-            category: omniCategory,
-            notes: omniNote,
-            tarikan_source: 'OMNI',
-            is_matched: false,
-            reason: agentVal.reason
-          });
-          continue;
-        }
-
-        omniSmgCount++;
-        const cleanAgent = cleanSmgAgentName(rawHandling);
-
-        // Point 1: Matching tiket iCRM dari Note Omni & Nomor Transaksi Omni (dengan Guard Konsistensi CSO, IDPEL, & Tanggal)
-        let matchedIcrmTicket = null;
-        let matchedIcrmRow = null;
-        let omniMatchInfo = { confidence: 'UNMATCHED', reason: 'Belum ada pasangan iCRM', ownershipMismatch: false };
-
-        const omniTrxId = getRowVal(omniRow, [
-          'noTransaksi', 'notransaksi', 'no_transaksi', 'No Transaksi', 'No_Transaksi',
-          'nomor_transaksi', 'transaksi_id', 'idTransaksi', 'transaction_id', 'noTrx', 'No Trx',
-          'Order ID', 'OrderID', 'order_id', 'No. Transaksi'
-        ]);
-        const omniIdpelHint = cleanIdpel(omniUser) || extractIdpelFromText(omniUser) || extractIdpelFromText(omniNote);
-        const parsedOmniDate = parseItemDateString(omniDate);
-        const omniSubjectVal = getRowVal(omniRow, ['Subject', 'subject', 'Deskripsi', 'deskripsi', 'isiLaporan', 'keluhan']);
-        const omniMatchCtx = {
-          idpel: omniIdpelHint,
-          normAgent: normalizeAgentName(rawHandling),
-          cleanAgent,
-          dateStr: parsedOmniDate,
-          category: resolveCategoryName(omniCatParts.cat || omniCategory || omniSubjectVal, ''),
-        };
-
-        const explicitOmniIcrmTokens = extractAllIcrmTokensFromText(omniNote);
-        const omniNoteTokens = omniNote ? (String(omniNote).match(/\b[A-Za-z0-9_\-]{5,25}\b/g) || []) : [];
-        const omniCandidates = [
-          ...explicitOmniIcrmTokens,
-          omniTrxId,
-          omniTicket,
-          ...omniNoteTokens,
-        ].filter(k => {
-          const s = String(k || '').trim();
-          return s !== '' && s !== '-' && (isValidIcrm(s) || /^\d{5,15}$/.test(s));
-        });
-
-        // Ekstrak langsung pola tiket iCRM dari Note Omni (termasuk multi-token tanpa spasi)
-        let directNoteIcrm = explicitOmniIcrmTokens.length > 0 ? explicitOmniIcrmTokens[0] : null;
-        if (!directNoteIcrm) {
-          const mRef = String(omniNote || '').match(/Ref\s+iCRM:\s*([A-Za-z0-9_\-]+)/i) ||
-            String(omniNote || '').match(/(?:iCRM|CRM|Tiket)\s*[:#\s]?\s*([A-Za-z0-9_\-]+)/i);
-          if (mRef && mRef[1] && isValidIcrm(mRef[1])) {
-            directNoteIcrm = mRef[1].toUpperCase().trim();
-          }
-        }
-
-        if (directNoteIcrm && !omniCandidates.includes(directNoteIcrm)) {
-          omniCandidates.unshift(directNoteIcrm);
-        }
-
-        for (const cand of omniCandidates) {
-          const tokUpper = String(cand).toUpperCase().trim();
-          const cleanTok = tokUpper.replace(/[^A-Za-z0-9]/g, '');
-
-          for (const lookupKey of [tokUpper, cleanTok].filter(Boolean)) {
-            if (!icrmMapByTransaction.has(lookupKey)) continue;
-            const rows = icrmMapByTransaction.get(lookupKey);
-            const eligible = rows.filter(cr => {
-              const crTicket = (getRowVal(cr, ['idTiket', 'idtiket', 'ID_Tiket', 'ticket_id', 'Ticket']) || '').toUpperCase().trim();
-              return !usedIcrmTicketsForIchat.has(crTicket) && !matchedIcrmTicketSet.has(crTicket);
-            });
-            let chosen = null;
-            let chosenCheck = null;
-            for (const cr of eligible) {
-              const ck = evaluateIcrmCandidateConsistency(cr, omniMatchCtx, 'EXACT_ID');
-              if (ck.ok && ck.confidence === 'EXACT_ID') {
-                chosen = cr;
-                chosenCheck = ck;
-                break;
-              }
-              if (ck.ok && !chosen) {
-                chosen = cr;
-                chosenCheck = ck;
-              }
-            }
-            if (chosen) {
-              matchedIcrmRow = chosen;
-              matchedIcrmTicket = (getRowVal(chosen, ['idTiket', 'idtiket', 'ID_Tiket', 'ticket_id', 'Ticket']) || '').toUpperCase().trim();
-              matchedIcrmTicketSet.add(matchedIcrmTicket);
-              omniMatchInfo = chosenCheck;
-              break;
-            }
-          }
-          if (matchedIcrmRow) break;
-
-          for (const lookupKey of [tokUpper, cleanTok].filter(Boolean)) {
-            if (!icrmMapByTicket.has(lookupKey)) continue;
-            if (!usedIcrmTicketsForIchat.has(lookupKey) && !matchedIcrmTicketSet.has(lookupKey)) {
-              const cr = icrmMapByTicket.get(lookupKey);
-              const ck = evaluateIcrmCandidateConsistency(cr, omniMatchCtx, 'EXACT_ID');
-              if (ck.ok) {
-                matchedIcrmTicket = lookupKey;
-                matchedIcrmRow = cr;
-                matchedIcrmTicketSet.add(lookupKey);
-                omniMatchInfo = ck;
-                break;
-              } else {
-                omniMatchInfo = ck;
-              }
-            }
-          }
-          if (matchedIcrmRow) break;
-        }
-
-        // Fallback Presisi Note: Jika Note Omni mengandung nomor tiket iCRM eksplisit, selalu gunakan sebagai Ref iCRM bila tidak CONFLICT
-        if (!matchedIcrmTicket && directNoteIcrm && isValidIcrm(directNoteIcrm) && omniMatchInfo.confidence !== 'CONFLICT') {
-          matchedIcrmTicket = directNoteIcrm;
-          omniMatchInfo = { confidence: 'EXACT_ID', reason: 'Ref iCRM eksplisit pada Note Omni', ownershipMismatch: false };
-        }
-
-        // 3. Fallback Khusus Relasi CSO + Tanggal Transaksi (hanya jika IDPEL & Tanggal tidak konflik, serta tidak mencuri iCRM milik iChat eksplisit):
-        if (!matchedIcrmTicket && cleanAgent) {
-          const cleanOmniDate = parsedOmniDate ? parsedOmniDate.replace(/-/g, '') : '';
-          if (cleanOmniDate) {
-            const agentDateKey = `${cleanAgent.toUpperCase()}_${cleanOmniDate}`;
-            const agentRows = icrmMapByAgentAndDate.get(agentDateKey) || [];
-            const found = agentRows.find(cr => {
-              const crTicket = (getRowVal(cr, ['idTiket', 'idtiket', 'ID_Tiket', 'ticket_id', 'Ticket']) || '').toUpperCase().trim();
-              const crClean = cleanRefKey(crTicket);
-              if (usedIcrmTicketsForIchat.has(crTicket) || matchedIcrmTicketSet.has(crTicket) || (crClean && (explicitCrmRefOwner.has(crClean) || matchedIcrmTicketSet.has(crClean)))) return false;
-              const ck = evaluateIcrmCandidateConsistency(cr, omniMatchCtx, 'FALLBACK');
-              return ck.ok;
-            });
-            if (found) {
-              matchedIcrmRow = found;
-              matchedIcrmTicket = (getRowVal(found, ['idTiket', 'idtiket', 'ID_Tiket', 'ticket_id', 'Ticket']) || '').toUpperCase().trim();
-              matchedIcrmTicketSet.add(matchedIcrmTicket);
-              if (cleanRefKey(matchedIcrmTicket)) matchedIcrmTicketSet.add(cleanRefKey(matchedIcrmTicket));
-              omniMatchInfo = { confidence: 'WEAK', reason: 'Fallback CSO + Tanggal Transaksi', ownershipMismatch: false };
-            }
-          }
-        }
-
-        // 4. Fallback Khusus Non-Digilive (Socmed / Email / Inbound) dengan validasi konsistensi:
-        if (!matchedIcrmTicket && resolvedChannel !== 'Digilive' && cleanAgent) {
-          const uAgent = cleanAgent.toUpperCase().trim();
-          const uChan = (resolvedChannel || '').toUpperCase().trim();
-          const agentChanKey = `${uAgent}_${uChan}`;
-          const agentRows = icrmMapByAgentAndChannel.get(agentChanKey) || icrmMapByAgentAndChannel.get(uAgent) || [];
-          const found = agentRows.find(cr => {
-            const crTicket = (getRowVal(cr, ['idTiket', 'idtiket', 'ID_Tiket', 'ticket_id', 'Ticket']) || '').toUpperCase().trim();
-            const crClean = cleanRefKey(crTicket);
-            if (usedIcrmTicketsForIchat.has(crTicket) || matchedIcrmTicketSet.has(crTicket) || (crClean && (explicitCrmRefOwner.has(crClean) || matchedIcrmTicketSet.has(crClean)))) return false;
-            const ck = evaluateIcrmCandidateConsistency(cr, omniMatchCtx, 'FALLBACK');
-            return ck.ok;
-          });
-          if (found) {
-            matchedIcrmRow = found;
-            matchedIcrmTicket = (getRowVal(found, ['idTiket', 'idtiket', 'ID_Tiket', 'ticket_id', 'Ticket']) || '').toUpperCase().trim();
-            matchedIcrmTicketSet.add(matchedIcrmTicket);
-            if (cleanRefKey(matchedIcrmTicket)) matchedIcrmTicketSet.add(cleanRefKey(matchedIcrmTicket));
-            omniMatchInfo = { confidence: 'WEAK', reason: `Fallback Non-Digilive (${resolvedChannel} + CSO)`, ownershipMismatch: false };
-          }
-        }
-
-        const isFullyMatched = Boolean(matchedIcrmTicket);
-        const rawKondisi = getRowVal(matchedIcrmRow, ['namaKondisi', 'namakondisi', 'Sub Kategori', 'Subkategori', 'sub_category'])
-          || getRowVal(omniRow, ['namaKondisi', 'namakondisi', 'Sub Kategori', 'Subkategori', 'sub_category']) || '';
-
-        // Point 3: Kemunculan ID Pelanggan mengacu pada transaksi yang ditemukan di Point 1
-        let isNonPelanggan = false;
-        let idpelVal = null;
-        if (matchedIcrmRow) {
-          const custName = (getRowVal(matchedIcrmRow, ['namaPelanggan', 'namapelanggan', 'Customer Name']) || '').toUpperCase();
-          const rawIdpel = getRowVal(matchedIcrmRow, ['idPelanggan', 'idpelanggan', 'ID Pelanggan', 'id_pelanggan', 'idpel', 'id_pel', 'no_pelanggan', 'noPelanggan']);
-          const cleanedIcrmIdpel = cleanIdpel(rawIdpel) || extractIdpelFromText(custName);
-          if (!cleanedIcrmIdpel || (custName.includes('NON PELANGGAN') && !/^\d{8,16}$/.test(cleanedIcrmIdpel))) {
-            isNonPelanggan = true;
-            idpelVal = null;
-          } else {
-            isNonPelanggan = false;
-            idpelVal = cleanedIcrmIdpel;
-          }
-        } else {
-          const userStr = String(omniUser || '').trim();
-          const extractedOmniIdpel = extractIdpelFromText(userStr) || cleanIdpel(userStr) || extractIdpelFromText(omniNote);
-          if (!extractedOmniIdpel || (userStr.toUpperCase().includes('NON') && !/^\d{8,16}$/.test(extractedOmniIdpel))) {
-            isNonPelanggan = true;
-            idpelVal = null;
-          } else {
-            isNonPelanggan = false;
-            idpelVal = extractedOmniIdpel;
-          }
-        }
-
-        // resolvedChannel sudah didefinisikan di awal loop Omni
-        const omniSubject = getRowVal(omniRow, ['Subject', 'subject', 'Deskripsi', 'deskripsi', 'isiLaporan', 'keluhan']);
-        const matchedIcrmCat = getRowVal(matchedIcrmRow, ['namaKelompok', 'namakelompok', 'Category', 'category']);
-        const rawCatToResolve = matchedIcrmCat || omniCatParts.cat || omniCategory || omniSubject || '';
-        let resolvedCategory = resolveCategoryName(rawCatToResolve, resolveCategoryName(rawKondisi || omniCatParts.sub, 'GANGGUAN'));
-
-        const customerNameVal = getRowVal(matchedIcrmRow, ['namaPelanggan', 'namapelanggan']) || omniUser || '';
-        const customerPhoneVal = getRowVal(matchedIcrmRow, ['telppelanggan', 'telpPelanggan', 'noTelp']) || omniPhone || '';
-        const issueDescVal = getRowVal(matchedIcrmRow, ['isiLaporan', 'keluhan', 'tanggapan']) || omniSubject || omniNote || omniCategory || '';
-        const interactionDateVal = omniDate || getRowVal(matchedIcrmRow, ['waktuLapor', 'waktubuat']) || '';
-
-        // Subkategori sinkron dan konsisten dari namaKondisi iCRM / pecahan Category Omni ("KELOMPOK - KONDISI")
-        let cleanOmniSubCat = (rawKondisi || omniCatParts.sub || omniCategory || (resolvedChannel === 'Socmed' ? 'Socmed Interaction' : 'Umum')).replace(/\s+/g, ' ').trim();
-        if (cleanOmniSubCat.length > 100 || cleanOmniSubCat.includes('\n') || cleanOmniSubCat.includes('\r')) {
-          cleanOmniSubCat = cleanOmniSubCat.replace(/[\r\n\t]+/g, ' ').slice(0, 100);
-        }
-
-        const effectiveOmniTicket = omniTicket || omniTrxId || directNoteIcrm || matchedIcrmTicket || `OMNI_${Date.now()}_${omniSmgCount}`;
-        let omniDurSec = parseDurationSeconds(omniDurationRaw || getRowVal(matchedIcrmRow, ['Durasi Transaksi', 'durasi_transaksi', 'Durasi', 'durasi', 'Duration', 'AHT', 'handlingTime']) || '');
-        if ((omniDurSec === null || omniDurSec === undefined) && matchedIcrmRow) {
-          const mMenit = parseFloat(String(getRowVal(matchedIcrmRow, ['durasiLaporanMenit', 'durasilaporanmenit']) || '').replace(',', '.'));
-          if (!isNaN(mMenit) && mMenit >= 0) omniDurSec = Math.round(mMenit * 60);
-        }
-        const hasExplicitOmniCatSub = Boolean(omniCatParts.cat && cleanOmniSubCat && !['-', 'UMUM', 'SOCMED INTERACTION', 'LAINNYA'].includes(cleanOmniSubCat.toUpperCase()));
-
-        const omniItem = {
-          ticket_id: effectiveOmniTicket,
-          baku_ticket_id: effectiveOmniTicket,
-          baku_type: 'OMNI',
-          baku_label: 'Omni',
-          baku_id: effectiveOmniTicket,
-          is_digilive: (resolvedChannel === 'Digilive'),
-          icrm_ticket_id: matchedIcrmTicket || null,
-          omni_ticket_id: effectiveOmniTicket,
-          ichat_ticket_id: null,
-          source_ca: effectiveOmniTicket,
-          hashtag: `#OMNI:${effectiveOmniTicket} ${matchedIcrmTicket ? '#ICRM:' + matchedIcrmTicket + ' ' : ''}${isNonPelanggan ? '#NON_PELANGGAN' : '#PELANGGAN:' + (idpelVal || '')}`,
-          agent_name: cleanAgent,
-          channel: resolvedChannel,
-          interaction_date: interactionDateVal,
-          transaction_at: interactionDateVal,
-          Date: interactionDateVal,
-          date: interactionDateVal,
-          customer_name: customerNameVal,
-          customer_phone: customerPhoneVal,
-          customer_type: isNonPelanggan ? 'NON_PELANGGAN' : 'PELANGGAN',
-          customer_idpel: idpelVal,
-          tarikan_source: 'OMNI',
-          digilive_sub_source: isNonPelanggan ? 'OMNI_NON_PELANGGAN' : 'OMNI_PELANGGAN',
-          category: resolvedCategory,
-          sub_category: cleanOmniSubCat,
-          namaKelompok: resolvedCategory,
-          namaKondisi: cleanOmniSubCat,
-          _has_explicit_cat_sub: hasExplicitOmniCatSub,
-          _needs_icrm_db_lookup: Boolean(!matchedIcrmRow && (matchedIcrmTicket || directNoteIcrm)),
-          notes: omniNote ? (matchedIcrmTicket && !String(omniNote).includes(matchedIcrmTicket) ? `${omniNote} • Ref iCRM: ${matchedIcrmTicket}` : omniNote) : (matchedIcrmTicket ? `Ref iCRM: ${matchedIcrmTicket}` : ''),
-          note: omniNote || '',
-          Note: omniNote || '',
-          summary: [matchedIcrmTicket ? `Ref iCRM: ${matchedIcrmTicket}` : null, cleanOmniSubCat || null, omniNote || omniSubject || issueDescVal || null].filter(Boolean).join(' • ').slice(0, 500),
-          issue_description: issueDescVal,
-          raw_handling: rawHandling,
-          transaction_duration_seconds: omniDurSec,
-          is_matched: isFullyMatched,
-          icrm_matched: isFullyMatched,
-          match_confidence: omniMatchInfo.confidence,
-          match_reason: omniMatchInfo.reason,
-          ownership_mismatch: Boolean(omniMatchInfo.ownershipMismatch),
-        };
-
-        if (isNoResponseCondition(rawKondisi) || isNoResponseCondition(omniCatParts.sub) || isNoResponseCondition(omniCategory) || isNoResponseCondition(omniNote)) {
-          noResponseList.push({
-            ...omniItem,
-            is_matched: false,
-            reason: 'Kondisi/Note: TIDAK ADA RESPON (Disaring, tidak perlu disampling)'
-          });
-          continue;
-        }
-
-        if (resolvedChannel === 'Digilive') {
-          if (isFullyMatched) {
-            if (isNonPelanggan) {
-              handlePushCandidate(omniItem, omniNonPelangganList);
-            } else {
-              handlePushCandidate(omniItem, omniPelangganList);
-            }
-          } else {
-            // Dieliminasi dari antrean sampling karena tidak match dengan data transaksi iCRM
-            unmatchedSmgList.push({
-              ...omniItem,
-              is_matched: false,
-              reason: `Nomor transaksi / nama pelapor Omni Digilive (${omniTrxId || omniTicket || '-'}) tidak match dengan data iCRM (Dieliminasi dari antrean sampling)`
-            });
-          }
-        } else {
-          // Kanal Socmed (Instagram, X, Facebook, TikTok) dari berkas Omni
-          if (isFullyMatched) {
-            handlePushCandidate(omniItem, otherChannelsList);
-          } else {
-            // Dieliminasi dari antrean sampling karena belum match dengan data iCRM
-            unmatchedSmgList.push({
-              ...omniItem,
-              is_matched: false,
-              reason: `Interaksi Omni Socmed (${omniTrxId || omniTicket || '-'}) belum ter-link ke tiket iCRM CSO (Dieliminasi dari antrean sampling)`
-            });
-          }
-        }
-      }
-    }
-
-    // 4. PEMROSESAN TIKET iCRM: 6 Layanan Lainnya (Inbound, Socmed, Email, Email Outbound, OBC, BO)
+    // 3. PEMROSESAN TIKET iCRM (Formula 2027 Poin 5 & 10):
+    // KHUSUS Non-Digilive (Inbound, Email, Email Outbound, Outbound Call).
+    // Back Office dihapus; Digilive All/Socmed tidak diambil dari iCRM melainkan eksklusif dari tarikan iChat.
     if (icrmData && icrmData.length > 0) {
       for (const r of icrmData) {
         const idTiket = getRowVal(r, ['idTiket', 'idtiket', 'ID_Tiket', 'ID Tiket', 'Ticket', 'ticket', 'id_tiket', 'No Tiket', 'idca', 'IDCA']);
@@ -4953,12 +4611,42 @@ export const AutoDistribution = () => {
         }
 
         const catUpper = (rawKelompok || '').toUpperCase();
+        const sumberUpper = (rawSumber || '').toUpperCase();
         let resolvedCategory = resolveCategoryName(rawKelompok, resolveCategoryName(rawKondisi, 'INFORMASI'));
 
         const cleanAgent = cleanSmgAgentName(rawAgent);
         let resolvedChannel = resolveChannel(rawSumber || 'Inbound');
-        if (catUpper.includes('INTERNAL') || (rawSumber || '').toUpperCase().includes('INTERNAL') || (rawSumber || '').toUpperCase().includes('BACK OFFICE') || (rawSumber || '').toUpperCase().includes('ESKALASI')) {
+        if (
+          catUpper.includes('INTERNAL') ||
+          sumberUpper.includes('INTERNAL') ||
+          sumberUpper.includes('MANAJEMEN') ||
+          sumberUpper.includes('BACK OFFICE') ||
+          sumberUpper.includes('BACKOFFICE') ||
+          sumberUpper.includes('ESKALASI') ||
+          resolvedChannel === 'Back Office'
+        ) {
           resolvedChannel = 'Back Office';
+        }
+
+        // Point 10: Tolak tiket Back Office / Internal dari sampling Non-Digilive 2027
+        if (resolvedChannel === 'Back Office') {
+          unmatchedSmgList.push({
+            ...cleanSpread(r),
+            ticket_id: idTiket,
+            baku_ticket_id: idTiket,
+            baku_type: 'ICRM',
+            baku_label: 'iCRM',
+            baku_id: idTiket,
+            agent_name: cleanAgent || rawAgent,
+            raw_handling: rawAgent,
+            channel: 'Back Office',
+            category: resolvedCategory,
+            sub_category: rawKondisi || '-',
+            tarikan_source: 'ICRM',
+            is_matched: false,
+            reason: 'Dihapus: Tiket Back Office / Internal dikeluarkan dari sampling Non-Digilive 2027',
+          });
+          continue;
         }
 
         let cleanIcrmSubCat = (rawKondisi || '').trim();
@@ -5032,11 +4720,11 @@ export const AutoDistribution = () => {
           continue;
         }
 
-        if (resolvedChannel === 'Digilive') {
+        if (resolvedChannel === 'Digilive' || resolvedChannel === 'Socmed') {
           unmatchedSmgList.push({
             ...icrmItem,
             is_matched: false,
-            reason: 'Tiket Digilive iCRM belum memiliki rekaman interaksi yang match di iChat atau Omni'
+            reason: 'Dialihkan ke iChat: Formula 2027 mengambil Digilive All / Socmed secara eksklusif dari tarikan iChat (Point 5)'
           });
         } else {
           handlePushCandidate(icrmItem, otherChannelsList);
@@ -5049,7 +4737,7 @@ export const AutoDistribution = () => {
       const seen = new Set();
       const unique = [];
       for (const item of list) {
-        const id = (item.ticket_id || item.icrm_ticket_id || item.omni_ticket_id || item.ichat_ticket_id || item.source_ca || '').toUpperCase().trim();
+        const id = (item.ticket_id || item.icrm_ticket_id || item.ichat_ticket_id || item.source_ca || '').toUpperCase().trim();
         if (!id || seen.has(id)) continue;
         seen.add(id);
         unique.push(item);
@@ -5057,22 +4745,9 @@ export const AutoDistribution = () => {
       return unique;
     };
 
-    // 5. PENYELARASAN SOP DIGILIVE 50/50 SEIMBANG (Proporsional iChat vs Omni)
-    const allOmniDigilive = deduplicateTickets([...omniNonPelangganList, ...omniPelangganList]);
-    const balancedDigilive = [];
-
-    if (ichatPelangganList.length > 0 && allOmniDigilive.length > 0) {
-      const balancedHalf = Math.min(ichatPelangganList.length, allOmniDigilive.length);
-      balancedDigilive.push(...ichatPelangganList.slice(0, balancedHalf));
-      balancedDigilive.push(...allOmniDigilive.slice(0, balancedHalf));
-    } else if (ichatPelangganList.length > 0) {
-      balancedDigilive.push(...ichatPelangganList);
-    } else if (allOmniDigilive.length > 0) {
-      balancedDigilive.push(...allOmniDigilive);
-    }
-
-    const sopBalancedList = deduplicateTickets([...otherChannelsList, ...balancedDigilive]);
-    const allMatchedList = deduplicateTickets([...otherChannelsList, ...ichatPelangganList, ...omniNonPelangganList, ...omniPelangganList]);
+    // 4. POOL UNIFIED 2027: iChat Digilive All (4 Sub-Layanan) + iCRM Non-Digilive (Inbound, Email, Email Outbound, Outbound Call)
+    const allMatchedList = deduplicateTickets([...otherChannelsList, ...ichatDigiliveList]);
+    const sopBalancedList = allMatchedList;
 
     const exactMatchCount = allMatchedList.filter(t => !t.match_confidence || t.match_confidence === 'EXACT_ID').length;
     const weakMatchCount = allMatchedList.filter(t => t.match_confidence === 'WEAK').length;
@@ -5099,15 +4774,11 @@ export const AutoDistribution = () => {
       eliminatedSameDayOrFuture: eliminatedSameDayOrFutureList,
       eliminatedSameDayOrFutureCount: eliminatedSameDayOrFutureList.length,
       totalIcrm: icrmData.length,
-      totalOmni: omniData.length,
-      totalOmniSmg: omniSmgCount,
       totalIchat: ichatData.length,
       totalIchatSmg: ichatSmgCount,
-      totalBadRatingOmni: badRatingOmniData ? badRatingOmniData.length : 0,
       totalBadRatingIchat: badRatingIchatData ? badRatingIchatData.length : 0,
-      ichatPelangganCount: ichatPelangganList.length,
-      omniNonPelangganCount: omniNonPelangganList.length,
-      omniPelangganCount: omniPelangganList.length,
+      ichatPelangganCount: ichatDigiliveList.length,
+      ichatSubServiceCounts,
       otherChannelsCount: otherChannelsList.length,
     };
 
@@ -5210,7 +4881,7 @@ export const AutoDistribution = () => {
       const payload = {
         import_type: 'CRM_RAW',
         rows: sampleRows,
-        file_name: ichatFileName || omniFileName || icrmFileName || 'Matched_Tri_CRM_Omni_iChat.xlsx',
+        file_name: ichatFileName || icrmFileName || 'Matched_iCRM_iChat_2027.xlsx',
         channel: 'Auto',
       };
       return api.previewImport(payload);
@@ -5232,11 +4903,11 @@ export const AutoDistribution = () => {
   };
 
   // Backwards compatibility alias
-  const executeDualMatching = (icrmData = [], omniData = []) => {
-    executeTriMatching(icrmData, omniData, ichatRows, omniBadRatingRows, ichatBadRatingRows, realMonitEliminationKeys);
+  const executeDualMatching = (icrmData = []) => {
+    executeTriMatching(icrmData, ichatRows, ichatBadRatingRows, realMonitEliminationKeys);
   };
 
-  // Handler Upload Slot 1: iCRM Retail (ListTicketingRetail 62 Kolom)
+  // Handler Upload Slot 1: iCRM Retail (ListTicketingRetail 62 Kolom — Non-Digilive)
   const handleIcrmFile = (file) => {
     if (!file) return;
     setPreviewLoading(true);
@@ -5248,8 +4919,8 @@ export const AutoDistribution = () => {
         const rows = parseExcelBufferToRows(buffer, file.name);
         const role = detectFileRole(file.name, rows);
 
-        if (role === 'badrating_omni') {
-          handleOmniBadRatingFile(file);
+        if (role === 'omni_deprecated') {
+          showToast('Berkas Omni sudah tidak digunakan pada Q-Apps 2027. Gunakan tarikan iCRM (Non-Digilive), iChat (Digilive All), atau Bad Rating iChat.', 'error');
           return;
         }
         if (role === 'badrating_ichat') {
@@ -5261,17 +4932,8 @@ export const AutoDistribution = () => {
           setIchatFileName(file.name);
           setIchatFileSizeText((file.size / (1024 * 1024)).toFixed(2) + ' MB');
           setIchatRows(rows);
-          showToast(`Berkas terdeteksi sebagai Tarikan iChat (${rows.length.toLocaleString('id-ID')} baris) dan dialihkan ke Slot 3.`);
-          executeTriMatching(icrmRows, omniRows, rows, omniBadRatingRows, ichatBadRatingRows, realMonitEliminationKeys);
-          return;
-        }
-        if (role === 'omni' && (!omniFile || omniRows.length === 0)) {
-          setOmniFile(file);
-          setOmniFileName(file.name);
-          setOmniFileSizeText((file.size / (1024 * 1024)).toFixed(2) + ' MB');
-          setOmniRows(rows);
-          showToast(`Berkas terdeteksi sebagai Tarikan Omni (${rows.length.toLocaleString('id-ID')} tiket) dan dialihkan ke Slot 2.`);
-          executeTriMatching(icrmRows, rows, ichatRows, omniBadRatingRows, ichatBadRatingRows, realMonitEliminationKeys);
+          showToast(`Berkas terdeteksi sebagai Tarikan iChat (${rows.length.toLocaleString('id-ID')} baris) dan dialihkan ke Slot 2.`);
+          executeTriMatching(icrmRows, rows, ichatBadRatingRows, realMonitEliminationKeys);
           return;
         }
 
@@ -5279,9 +4941,9 @@ export const AutoDistribution = () => {
         setIcrmFileName(file.name);
         setIcrmFileSizeText((file.size / (1024 * 1024)).toFixed(2) + ' MB');
         setIcrmRows(rows);
-        showToast(`Berkas iCRM (${rows.length.toLocaleString('id-ID')} baris) berhasil dimuat.`);
+        showToast(`Berkas iCRM Non-Digilive (${rows.length.toLocaleString('id-ID')} baris) berhasil dimuat.`);
 
-        executeTriMatching(rows, omniRows, ichatRows, omniBadRatingRows, ichatBadRatingRows, realMonitEliminationKeys);
+        executeTriMatching(rows, ichatRows, ichatBadRatingRows, realMonitEliminationKeys);
       } catch (err) {
         setImportStatus({ type: 'error', message: 'Gagal membaca berkas iCRM: ' + err.message });
       } finally {
@@ -5291,62 +4953,7 @@ export const AutoDistribution = () => {
     reader.readAsArrayBuffer(file);
   };
 
-  // Handler Upload Slot 2: Omni Ticket Summary
-  const handleOmniFile = (file) => {
-    if (!file) return;
-    setPreviewLoading(true);
-
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      try {
-        const buffer = e.target.result;
-        const rows = parseExcelBufferToRows(buffer, file.name);
-        const role = detectFileRole(file.name, rows);
-
-        if (role === 'badrating_omni') {
-          handleOmniBadRatingFile(file);
-          return;
-        }
-        if (role === 'badrating_ichat') {
-          handleIchatBadRatingFile(file);
-          return;
-        }
-        if (role === 'ichat' && (!ichatFile || ichatRows.length === 0)) {
-          setIchatFile(file);
-          setIchatFileName(file.name);
-          setIchatFileSizeText((file.size / (1024 * 1024)).toFixed(2) + ' MB');
-          setIchatRows(rows);
-          showToast(`Berkas terdeteksi sebagai Tarikan iChat (${rows.length.toLocaleString('id-ID')} baris) dan dialihkan ke Slot 3.`);
-          executeTriMatching(icrmRows, omniRows, rows, omniBadRatingRows, ichatBadRatingRows, realMonitEliminationKeys);
-          return;
-        }
-        if (role === 'icrm' && (!icrmFile || icrmRows.length === 0)) {
-          setIcrmFile(file);
-          setIcrmFileName(file.name);
-          setIcrmFileSizeText((file.size / (1024 * 1024)).toFixed(2) + ' MB');
-          setIcrmRows(rows);
-          showToast(`Berkas terdeteksi sebagai ListTicketingRetail (${rows.length.toLocaleString('id-ID')} baris) dan dialihkan ke Slot 1.`);
-          executeTriMatching(rows, omniRows, ichatRows, omniBadRatingRows, ichatBadRatingRows, realMonitEliminationKeys);
-          return;
-        }
-
-        setOmniFile(file);
-        setOmniFileName(file.name);
-        setOmniFileSizeText((file.size / (1024 * 1024)).toFixed(2) + ' MB');
-        setOmniRows(rows);
-        showToast(`Berkas Omni (${rows.length.toLocaleString('id-ID')} baris) berhasil dimuat.`);
-
-        executeTriMatching(icrmRows, rows, ichatRows, omniBadRatingRows, ichatBadRatingRows, realMonitEliminationKeys);
-      } catch (err) {
-        setImportStatus({ type: 'error', message: 'Gagal membaca berkas Omni: ' + err.message });
-      } finally {
-        setPreviewLoading(false);
-      }
-    };
-    reader.readAsArrayBuffer(file);
-  };
-
-  // Handler Upload Slot 3: iChat Report Conversation MyIcon+
+  // Handler Upload Slot 2: iChat Report Conversation (Digilive All: I-Chat, Layanan DM, Comment IG, Google Play)
   const handleIchatFile = (file) => {
     if (!file) return;
     setPreviewLoading(true);
@@ -5358,12 +4965,12 @@ export const AutoDistribution = () => {
         const rows = parseExcelBufferToRows(buffer, file.name);
         const role = detectFileRole(file.name, rows);
 
-        if (role === 'badrating_ichat') {
-          handleIchatBadRatingFile(file);
+        if (role === 'omni_deprecated') {
+          showToast('Berkas Omni sudah tidak digunakan pada Q-Apps 2027. Unggah Report Conversation iChat untuk Digilive All.', 'error');
           return;
         }
-        if (role === 'badrating_omni') {
-          handleOmniBadRatingFile(file);
+        if (role === 'badrating_ichat') {
+          handleIchatBadRatingFile(file);
           return;
         }
         if (role === 'icrm' && (!icrmFile || icrmRows.length === 0)) {
@@ -5372,16 +4979,7 @@ export const AutoDistribution = () => {
           setIcrmFileSizeText((file.size / (1024 * 1024)).toFixed(2) + ' MB');
           setIcrmRows(rows);
           showToast(`Berkas terdeteksi sebagai ListTicketingRetail dan dialihkan ke Slot 1.`);
-          executeTriMatching(rows, omniRows, ichatRows, omniBadRatingRows, ichatBadRatingRows, realMonitEliminationKeys);
-          return;
-        }
-        if (role === 'omni' && (!omniFile || omniRows.length === 0)) {
-          setOmniFile(file);
-          setOmniFileName(file.name);
-          setOmniFileSizeText((file.size / (1024 * 1024)).toFixed(2) + ' MB');
-          setOmniRows(rows);
-          showToast(`Berkas terdeteksi sebagai Summary Omni dan dialihkan ke Slot 2.`);
-          executeTriMatching(icrmRows, rows, ichatRows, omniBadRatingRows, ichatBadRatingRows, realMonitEliminationKeys);
+          executeTriMatching(rows, ichatRows, ichatBadRatingRows, realMonitEliminationKeys);
           return;
         }
 
@@ -5389,9 +4987,9 @@ export const AutoDistribution = () => {
         setIchatFileName(file.name);
         setIchatFileSizeText((file.size / (1024 * 1024)).toFixed(2) + ' MB');
         setIchatRows(rows);
-        showToast(`Berkas iChat MyIcon+ (${rows.length.toLocaleString('id-ID')} percakapan) berhasil dimuat.`);
+        showToast(`Berkas iChat Digilive All (${rows.length.toLocaleString('id-ID')} percakapan) berhasil dimuat.`);
 
-        executeTriMatching(icrmRows, omniRows, rows, omniBadRatingRows, ichatBadRatingRows, realMonitEliminationKeys);
+        executeTriMatching(icrmRows, rows, ichatBadRatingRows, realMonitEliminationKeys);
       } catch (err) {
         setImportStatus({ type: 'error', message: 'Gagal membaca berkas iChat: ' + err.message });
       } finally {
@@ -5401,33 +4999,7 @@ export const AutoDistribution = () => {
     reader.readAsArrayBuffer(file);
   };
 
-  // Handler Upload Slot 4: Bad Rating Omni (Low CSAT Omni - Acuan Eliminasi)
-  const handleOmniBadRatingFile = (file) => {
-    if (!file) return;
-    setPreviewLoading(true);
-
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      try {
-        const buffer = e.target.result;
-        const rows = parseExcelBufferToRows(buffer, file.name);
-        setOmniBadRatingFile(file);
-        setOmniBadRatingFileName(file.name);
-        setOmniBadRatingFileSizeText((file.size / (1024 * 1024)).toFixed(2) + ' MB');
-        setOmniBadRatingRows(rows);
-        showToast(`Berkas Bad Rating Omni (${rows.length.toLocaleString('id-ID')} baris) berhasil dimuat sebagai acuan eliminasi.`);
-
-        executeTriMatching(icrmRows, omniRows, ichatRows, rows, ichatBadRatingRows, realMonitEliminationKeys);
-      } catch (err) {
-        setImportStatus({ type: 'error', message: 'Gagal membaca berkas Bad Rating Omni: ' + err.message });
-      } finally {
-        setPreviewLoading(false);
-      }
-    };
-    reader.readAsArrayBuffer(file);
-  };
-
-  // Handler Upload Slot 5: Bad Rating iChat (Low CSAT iChat - Acuan Eliminasi)
+  // Handler Upload Slot 3: Bad Rating iChat (Low CSAT iChat - Acuan Eliminasi)
   const handleIchatBadRatingFile = (file) => {
     if (!file) return;
     setPreviewLoading(true);
@@ -5437,13 +5009,18 @@ export const AutoDistribution = () => {
       try {
         const buffer = e.target.result;
         const rows = parseExcelBufferToRows(buffer, file.name);
+        const role = detectFileRole(file.name, rows);
+        if (role === 'omni_deprecated') {
+          showToast('Berkas Bad Rating Omni sudah tidak digunakan pada Q-Apps 2027. Unggah report-satisfaction (Bad Rating iChat).', 'error');
+          return;
+        }
         setIchatBadRatingFile(file);
         setIchatBadRatingFileName(file.name);
         setIchatBadRatingFileSizeText((file.size / (1024 * 1024)).toFixed(2) + ' MB');
         setIchatBadRatingRows(rows);
         showToast(`Berkas Bad Rating iChat (${rows.length.toLocaleString('id-ID')} baris) berhasil dimuat sebagai acuan eliminasi.`);
 
-        executeTriMatching(icrmRows, omniRows, ichatRows, omniBadRatingRows, rows, realMonitEliminationKeys);
+        executeTriMatching(icrmRows, ichatRows, rows, realMonitEliminationKeys);
       } catch (err) {
         setImportStatus({ type: 'error', message: 'Gagal membaca berkas Bad Rating iChat: ' + err.message });
       } finally {
@@ -5453,18 +5030,17 @@ export const AutoDistribution = () => {
     reader.readAsArrayBuffer(file);
   };
 
-  // Multi-File Drop Handler (Mendukung 5 file sekaligus: iCRM, Omni, iChat, Bad Rating Omni, Bad Rating iChat)
+  // Multi-File Drop Handler (Formula 2027: iCRM Non-Digilive, iChat Digilive All, Bad Rating iChat)
   const handleMultiFileDrop = (fileList) => {
     if (!fileList || fileList.length === 0) return;
     const files = Array.from(fileList);
 
     let nextIcrm = icrmRows;
-    let nextOmni = omniRows;
     let nextIchat = ichatRows;
-    let nextOmniBad = omniBadRatingRows;
     let nextIchatBad = ichatBadRatingRows;
 
     let pendingReads = files.length;
+    let skippedOmniCount = 0;
 
     files.forEach(file => {
       const reader = new FileReader();
@@ -5472,12 +5048,8 @@ export const AutoDistribution = () => {
         const rows = parseExcelBufferToRows(e.target.result, file.name);
         const detected = detectFileRole(file.name, rows);
 
-        if (detected === 'badrating_omni') {
-          setOmniBadRatingFile(file);
-          setOmniBadRatingFileName(file.name);
-          setOmniBadRatingFileSizeText((file.size / (1024 * 1024)).toFixed(2) + ' MB');
-          setOmniBadRatingRows(rows);
-          nextOmniBad = rows;
+        if (detected === 'omni_deprecated') {
+          skippedOmniCount++;
         } else if (detected === 'badrating_ichat') {
           setIchatBadRatingFile(file);
           setIchatBadRatingFileName(file.name);
@@ -5490,12 +5062,6 @@ export const AutoDistribution = () => {
           setIchatFileSizeText((file.size / (1024 * 1024)).toFixed(2) + ' MB');
           setIchatRows(rows);
           nextIchat = rows;
-        } else if (detected === 'omni') {
-          setOmniFile(file);
-          setOmniFileName(file.name);
-          setOmniFileSizeText((file.size / (1024 * 1024)).toFixed(2) + ' MB');
-          setOmniRows(rows);
-          nextOmni = rows;
         } else {
           setIcrmFile(file);
           setIcrmFileName(file.name);
@@ -5506,7 +5072,10 @@ export const AutoDistribution = () => {
 
         pendingReads--;
         if (pendingReads === 0) {
-          executeTriMatching(nextIcrm, nextOmni, nextIchat, nextOmniBad, nextIchatBad, realMonitEliminationKeys);
+          if (skippedOmniCount > 0) {
+            showToast(`${skippedOmniCount} berkas Omni dilewati karena Omni tidak lagi digunakan pada Q-Apps 2027.`, 'warning');
+          }
+          executeTriMatching(nextIcrm, nextIchat, nextIchatBad, realMonitEliminationKeys);
         }
       };
       reader.readAsArrayBuffer(file);
@@ -5562,7 +5131,7 @@ export const AutoDistribution = () => {
     }
 
     if (!sourceRows || sourceRows.length === 0) {
-      setImportStatus({ type: 'error', message: 'Pilih dan lakukan matching berkas Excel tarikan CRM/Omni/iChat terlebih dahulu.' });
+      setImportStatus({ type: 'error', message: 'Pilih dan proses berkas Excel tarikan iCRM (Non-Digilive) atau iChat (Digilive All) terlebih dahulu.' });
       return;
     }
 
@@ -5638,11 +5207,11 @@ export const AutoDistribution = () => {
           import_type: 'CRM_RAW',
           rows: currentChunk.map(r => ({
             ...r,
-            source_file: r.tarikan_source === 'ICHAT' ? (ichatFileName || 'report-conversation.xlsx') :
-              r.tarikan_source === 'OMNI' ? (omniFileName || 'Ticket Summary.xlsx') :
-                (icrmFileName || '62 Kolom iCRM.xlsx')
+            source_file: r.tarikan_source === 'ICHAT'
+              ? (ichatFileName || 'report-conversation.xlsx')
+              : (icrmFileName || '62 Kolom iCRM.xlsx')
           })),
-          file_name: ichatFileName || omniFileName || icrmFileName || 'Matched_Tri_CRM_Omni_iChat.xlsx',
+          file_name: ichatFileName || icrmFileName || 'Matched_iCRM_NonDigilive_iChat_Digilive.xlsx',
           channel: selectedChannel,
           import_mode: importMode,
           is_first_batch: isFirst,
@@ -5695,8 +5264,8 @@ export const AutoDistribution = () => {
         });
       }
 
-      // Jika terdapat berkas Bad Rating (Omni atau iChat), sinkronkan eliminasi & penandaan bad rating ke backend
-      if (omniBadRatingRows.length > 0 || ichatBadRatingRows.length > 0) {
+      // Jika terdapat berkas Bad Rating iChat, sinkronkan eliminasi & penandaan bad rating ke backend
+      if (ichatBadRatingRows.length > 0) {
         try {
           // Filter ketat sesuai SOP: Hanya rating 1 - 2 dan Agen SMG murni (JKT / Jakarta / non-SMG disaring)
           const isSmgAgent = (r, defaultSrc = 'ICHAT') => {
@@ -5704,31 +5273,21 @@ export const AutoDistribution = () => {
             return validateAgentCode(rawAgent, 'CSO', defaultSrc).isValid;
           };
 
-          const filteredOmniBad = omniBadRatingRows.filter(r => {
-            const rawRat = r.rating ?? r.Rating ?? r.csat ?? r.CSAT ?? r.nilai ?? 0;
-            const rat = parseFloat(String(rawRat).replace(',', '.'));
-            return !isNaN(rat) && rat > 0 && rat <= 2 && isSmgAgent(r, 'OMNI');
-          }).map(r => ({ ...r, source: 'OMNI' }));
-
           const filteredIchatBad = ichatBadRatingRows.filter(r => {
             const rawRat = r.rating ?? r.Rating ?? r.csat ?? r.CSAT ?? r.nilai ?? 0;
             const rat = parseFloat(String(rawRat).replace(',', '.'));
             return !isNaN(rat) && rat > 0 && rat <= 2 && isSmgAgent(r, 'ICHAT');
           }).map(r => ({ ...r, source: 'ICHAT' }));
 
-          const allBadRatings = [...filteredOmniBad, ...filteredIchatBad];
-
-          if (allBadRatings.length > 0) {
+          if (filteredIchatBad.length > 0) {
             const badRes = await api.syncBadRatingElimination({
               period: selectedMonth,
-              file_name_omni: omniBadRatingFileName || 'BadRating_Omni.xlsx',
               file_name_ichat: ichatBadRatingFileName || 'BadRating_iChat.xlsx',
-              bad_ratings: allBadRatings,
-              omni_bad_ratings: filteredOmniBad,
+              bad_ratings: filteredIchatBad,
               ichat_bad_ratings: filteredIchatBad
             });
             if (badRes?.success) {
-              console.log('Sinkronisasi eliminasi tiket Bad Rating berhasil:', badRes);
+              console.log('Sinkronisasi eliminasi tiket Bad Rating iChat berhasil:', badRes);
               fetchRealMonitoringKeys();
             }
           }
@@ -5739,10 +5298,10 @@ export const AutoDistribution = () => {
 
       setImportStatus({
         type: 'success',
-        message: `Berhasil menginjeksi ${rowsToInject.length.toLocaleString('id-ID')} tiket CRM (SOP Seimbang: 50% iChat Pelanggan + 50% Omni Non-Pelanggan, Acuan Master: iCRM 7 Layanan)! Data siap didistribusikan.`
+        message: `Berhasil menginjeksi ${rowsToInject.length.toLocaleString('id-ID')} tiket CRM & iChat Digilive All (tanpa Omni & Back Office)! Data siap didistribusikan.`
       });
 
-      showToast(`Injeksi ${rowsToInject.length.toLocaleString('id-ID')} tiket hasil matching (iCRM Master) berhasil!`);
+      showToast(`Injeksi ${rowsToInject.length.toLocaleString('id-ID')} tiket iCRM Non-Digilive & iChat Digilive All berhasil!`);
 
       // Auto-Refresh Bucket & Site Target
       fetchBucketTickets(1);
@@ -5770,18 +5329,10 @@ export const AutoDistribution = () => {
     setIcrmFileName('');
     setIcrmFileSizeText('');
     setIcrmRows([]);
-    setOmniFile(null);
-    setOmniFileName('');
-    setOmniFileSizeText('');
-    setOmniRows([]);
     setIchatFile(null);
     setIchatFileName('');
     setIchatFileSizeText('');
     setIchatRows([]);
-    setOmniBadRatingFile(null);
-    setOmniBadRatingFileName('');
-    setOmniBadRatingFileSizeText('');
-    setOmniBadRatingRows([]);
     setIchatBadRatingFile(null);
     setIchatBadRatingFileName('');
     setIchatBadRatingFileSizeText('');
@@ -5803,15 +5354,11 @@ export const AutoDistribution = () => {
       eliminatedSameDayOrFuture: [],
       eliminatedSameDayOrFutureCount: 0,
       totalIcrm: 0,
-      totalOmni: 0,
-      totalOmniSmg: 0,
       totalIchat: 0,
       totalIchatSmg: 0,
-      totalBadRatingOmni: 0,
       totalBadRatingIchat: 0,
       ichatPelangganCount: 0,
-      omniNonPelangganCount: 0,
-      omniPelangganCount: 0,
+      ichatSubServiceCounts: { 'I-Chat': 0, 'Layanan DM': 0, 'Comment Instagram': 0, 'Google Play': 0 },
       otherChannelsCount: 0,
     });
     setPreviewFilterTab('sop_balanced');
@@ -5836,9 +5383,7 @@ export const AutoDistribution = () => {
     setBufferReserveCount(50);
     if (fileInputRef.current) fileInputRef.current.value = '';
     if (icrmFileInputRef.current) icrmFileInputRef.current.value = '';
-    if (omniFileInputRef.current) omniFileInputRef.current.value = '';
     if (ichatFileInputRef.current) ichatFileInputRef.current.value = '';
-    if (omniBadRatingFileInputRef.current) omniBadRatingFileInputRef.current.value = '';
     if (ichatBadRatingFileInputRef.current) ichatBadRatingFileInputRef.current.value = '';
   };
 
@@ -5900,6 +5445,8 @@ export const AutoDistribution = () => {
     } else if (activeTab === 'target_breakdown') {
       fetchSiteSummary();
       fetchCsoTargets();
+    } else if (activeTab === 'digilive_lock') {
+      fetchDigiliveLocks();
     } else if (activeTab === 'sub_category_report') {
       fetchSubCategoryOptions();
       fetchSubCategoryReport();
@@ -5966,6 +5513,8 @@ export const AutoDistribution = () => {
     } else if (activeTab === 'target_breakdown') {
       fetchSiteSummary(true);
       fetchCsoTargets(true);
+    } else if (activeTab === 'digilive_lock') {
+      fetchDigiliveLocks(true);
     } else if (activeTab === 'reassign_logs') {
       fetchReassignmentLogs(true);
     } else if (activeTab === 'audit_abandoned') {
@@ -6053,13 +5602,11 @@ export const AutoDistribution = () => {
 
   const CANONICAL_CHANNEL_OPTIONS = [
     { value: 'all', label: 'Semua Saluran' },
+    { value: 'Digilive', label: 'Digilive (iChat All)' },
     { value: 'Inbound', label: 'Inbound' },
-    { value: 'Digilive', label: 'Digilive' },
-    { value: 'Socmed', label: 'Socmed' },
     { value: 'Email', label: 'Email' },
     { value: 'Email Outbound', label: 'Email Outbound' },
     { value: 'Outbound Call', label: 'Outbound Call' },
-    { value: 'Back Office', label: 'Back Office' }
   ];
 
   // Filtered CSO Matrix for Tab 2
@@ -6116,6 +5663,18 @@ export const AutoDistribution = () => {
               value={selectedMonth}
               onChange={(e) => setSelectedMonth(e.target.value)}
               options={[
+                { value: '2027-01', label: 'Januari 2027' },
+                { value: '2027-02', label: 'Februari 2027' },
+                { value: '2027-03', label: 'Maret 2027' },
+                { value: '2027-04', label: 'April 2027' },
+                { value: '2027-05', label: 'Mei 2027' },
+                { value: '2027-06', label: 'Juni 2027' },
+                { value: '2027-07', label: 'Juli 2027' },
+                { value: '2027-08', label: 'Agustus 2027' },
+                { value: '2027-09', label: 'September 2027' },
+                { value: '2027-10', label: 'Oktober 2027' },
+                { value: '2027-11', label: 'November 2027' },
+                { value: '2027-12', label: 'Desember 2027' },
                 { value: '2026-01', label: 'Januari 2026' },
                 { value: '2026-02', label: 'Februari 2026' },
                 { value: '2026-03', label: 'Maret 2026' },
@@ -6138,6 +5697,7 @@ export const AutoDistribution = () => {
             onClick={() => {
               if (activeTab === 'qa_bucket') fetchBucketTickets(bucketPage);
               else if (activeTab === 'target_breakdown') { fetchSiteSummary(); fetchCsoTargets(); }
+              else if (activeTab === 'digilive_lock') fetchDigiliveLocks();
               else if (activeTab === 'reassign_logs') fetchReassignmentLogs();
             }}
             className="p-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-300 text-slate-700 hover:text-slate-900 transition shadow-2xs flex items-center justify-center cursor-pointer"
@@ -6201,7 +5761,7 @@ export const AutoDistribution = () => {
                   setImportModalOpen(true);
                 }}
                 className="px-2.5 py-2 rounded-xl bg-[#0F2744] hover:bg-[#1A365D] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition cursor-pointer"
-                title="Setor & Unggah File Raw CRM (Excel 62 Kolom, Omni, iChat, Bad Rating)"
+                title="Setor & Unggah File Raw 2027 (iCRM Non-Digilive, iChat Digilive All, Bad Rating iChat)"
               >
                 <Upload className="w-3.5 h-3.5 text-blue-300" />
                 <span>Setor Berkas</span>
@@ -6229,7 +5789,7 @@ export const AutoDistribution = () => {
                     setSpvBadRatingModalOpen(true);
                   }}
                   className="col-span-2 px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 font-bold text-xs border border-amber-200 flex items-center justify-center gap-1.5 shadow-2xs transition cursor-pointer"
-                  title="Monitoring Tiket Bad Rating (Omni & iChat)"
+                  title="Monitoring Tiket Bad Rating iChat (Low CSAT 1 - 2)"
                 >
                   <Ban className="w-3.5 h-3.5 text-amber-700" />
                   <span>Monitoring Bad Rating</span>
@@ -6387,6 +5947,29 @@ export const AutoDistribution = () => {
             }`}>
             {Number(siteSummary?.total_site_quota ?? ((siteSummary?.total_evaluators || 0) * (siteSummary?.target_per_evaluator || ((csoSummary?.under_team_count ?? siteSummary?.under_team_cso_count ?? 145) * 2)))).toLocaleString('id-ID')}
           </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('digilive_lock');
+            fetchDigiliveLocks();
+          }}
+          className={`px-4 py-2.5 text-xs font-bold border-b-2 transition flex items-center gap-2 whitespace-nowrap cursor-pointer ${activeTab === 'digilive_lock'
+            ? 'border-cyan-600 text-cyan-900 bg-cyan-50/40'
+            : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+        >
+          <Lock className="w-3.5 h-3.5 text-cyan-600" />
+          <span>Penguncian CSO Digilive</span>
+          {(digiliveLockSummary?.total_digilive || digiliveLockRows.length) > 0 && (
+            <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold ${activeTab === 'digilive_lock'
+              ? 'bg-cyan-100 text-cyan-900 border border-cyan-300'
+              : 'bg-slate-100 text-slate-600'
+              }`}>
+              {digiliveLockSummary?.total_digilive || digiliveLockRows.length} CSO
+            </span>
+          )}
         </button>
 
         <button
@@ -6820,8 +6403,7 @@ export const AutoDistribution = () => {
                           {(() => {
                             const meta = getTicketSourceMetadata(item);
                             const isIchat = meta.source === 'ICHAT' || meta.bakuType === 'ICHAT';
-                            const isOmni = meta.source === 'OMNI' || meta.bakuType === 'OMNI';
-                            const isIcrm = !isIchat && !isOmni;
+                            const isIcrm = !isIchat;
 
                             return (
                               <div className="flex flex-col gap-1 w-full">
@@ -6841,19 +6423,13 @@ export const AutoDistribution = () => {
                                   </div>
 
                                   {isIchat && (
-                                    <span className="font-mono font-bold text-emerald-800 bg-emerald-50 border border-emerald-300 px-1.5 py-0.5 rounded text-[10px] inline-flex items-center gap-1 shadow-2xs" title="Kanal Baku: iChat MyIcon+">
+                                    <span className="font-mono font-bold text-emerald-800 bg-emerald-50 border border-emerald-300 px-1.5 py-0.5 rounded text-[10px] inline-flex items-center gap-1 shadow-2xs" title={`Kanal Baku: iChat${meta.ichatSubService ? ` (${meta.ichatSubService})` : ''}`}>
                                       <Sparkles className="w-2.5 h-2.5 text-emerald-600" />
-                                      <span>#iChat</span>
-                                    </span>
-                                  )}
-                                  {isOmni && (
-                                    <span className="font-mono font-bold text-purple-800 bg-purple-50 border border-purple-300 px-1.5 py-0.5 rounded text-[10px] inline-flex items-center gap-1 shadow-2xs" title="Kanal Baku: Omni Digilive">
-                                      <MessageSquare className="w-2.5 h-2.5 text-purple-600" />
-                                      <span>#Omni</span>
+                                      <span>#iChat{meta.ichatSubService ? ` • ${meta.ichatSubService}` : ''}</span>
                                     </span>
                                   )}
                                   {isIcrm && (
-                                    <span className="font-mono font-bold text-blue-800 bg-blue-50 border border-blue-300 px-1.5 py-0.5 rounded text-[10px] inline-flex items-center gap-1 shadow-2xs" title="Kanal Baku: iCRM">
+                                    <span className="font-mono font-bold text-blue-800 bg-blue-50 border border-blue-300 px-1.5 py-0.5 rounded text-[10px] inline-flex items-center gap-1 shadow-2xs" title="Kanal Baku: iCRM (Non-Digilive)">
                                       <FileText className="w-2.5 h-2.5 text-blue-600" />
                                       <span>#iCRM</span>
                                     </span>
@@ -7104,12 +6680,11 @@ export const AutoDistribution = () => {
                             {(() => {
                               const meta = getTicketSourceMetadata(item);
                               const isIchat = meta.source === 'ICHAT' || meta.bakuType === 'ICHAT';
-                              const isOmni = meta.source === 'OMNI' || meta.bakuType === 'OMNI';
-                              const isIcrm = !isIchat && !isOmni;
+                              const isIcrm = !isIchat;
 
                               return (
                                 <div className="flex flex-col gap-1.5 min-w-[190px]">
-                                  {/* Baris 1: ID Tiket Baku + Badge Baku (Hanya Salah Satu) + Ref iCRM */}
+                                  {/* Baris 1: ID Tiket Baku + Badge Baku (iChat / iCRM) + Ref iCRM */}
                                   <div className="flex items-center gap-1.5 flex-wrap">
                                     <div className="inline-flex items-center bg-slate-100/90 rounded-md border border-slate-200/90 shadow-2xs overflow-hidden">
                                       <span className="font-mono font-bold text-slate-900 px-2 py-0.5 text-xs">
@@ -7125,21 +6700,15 @@ export const AutoDistribution = () => {
                                       </button>
                                     </div>
 
-                                    {/* Badge Saluran Baku: Hijau Muda (iChat), Ungu (Omni), Biru (iCRM) */}
+                                    {/* Badge Saluran Baku: Hijau Muda (iChat), Biru (iCRM) */}
                                     {isIchat && (
-                                      <span className="font-mono font-bold text-emerald-800 bg-emerald-50 border border-emerald-300 px-2 py-0.5 rounded text-[10px] inline-flex items-center gap-1 shadow-2xs" title="Kanal Baku: iChat MyIcon+">
+                                      <span className="font-mono font-bold text-emerald-800 bg-emerald-50 border border-emerald-300 px-2 py-0.5 rounded text-[10px] inline-flex items-center gap-1 shadow-2xs" title={`Kanal Baku: iChat${meta.ichatSubService ? ` (${meta.ichatSubService})` : ''}`}>
                                         <Sparkles className="w-2.5 h-2.5 text-emerald-600" />
-                                        <span>#iChat</span>
-                                      </span>
-                                    )}
-                                    {isOmni && (
-                                      <span className="font-mono font-bold text-purple-800 bg-purple-50 border border-purple-300 px-2 py-0.5 rounded text-[10px] inline-flex items-center gap-1 shadow-2xs" title="Kanal Baku: Omni Digilive">
-                                        <MessageSquare className="w-2.5 h-2.5 text-purple-600" />
-                                        <span>#Omni</span>
+                                        <span>#iChat{meta.ichatSubService ? ` • ${meta.ichatSubService}` : ''}</span>
                                       </span>
                                     )}
                                     {isIcrm && (
-                                      <span className="font-mono font-bold text-blue-800 bg-blue-50 border border-blue-300 px-2 py-0.5 rounded text-[10px] inline-flex items-center gap-1 shadow-2xs" title="Kanal Baku: iCRM">
+                                      <span className="font-mono font-bold text-blue-800 bg-blue-50 border border-blue-300 px-2 py-0.5 rounded text-[10px] inline-flex items-center gap-1 shadow-2xs" title="Kanal Baku: iCRM (Non-Digilive)">
                                         <FileText className="w-2.5 h-2.5 text-blue-600" />
                                         <span>#iCRM</span>
                                       </span>
@@ -7429,9 +6998,9 @@ export const AutoDistribution = () => {
                     <span className="text-[10px] text-slate-400 block">{totalQaCount} QA × {effectiveTargetPerEval} Sesi</span>
                   </div>
                   <div className="px-2 py-1">
-                    <span className="text-[10px] text-slate-400 font-medium uppercase block">Under-Team Q-Apps</span>
+                    <span className="text-[10px] text-slate-400 font-medium uppercase block">CSO Aktif (2x/Bln)</span>
                     <span className="text-base font-bold text-slate-900 font-mono">{effectiveUnderTeam}</span>
-                    <span className="text-[10px] text-slate-400 block">+ {effectiveExternal} BO/OB Eksternal</span>
+                    <span className="text-[10px] text-emerald-700 font-semibold block">Merata 2x • Tanpa BO</span>
                   </div>
                   <div className="px-2 py-1">
                     <span className="text-[10px] text-slate-400 font-medium uppercase block">Target 1 (Tgl 1–15)</span>
@@ -7530,9 +7099,8 @@ export const AutoDistribution = () => {
                   </span>
                   <div className="inline-flex rounded-lg bg-white border border-slate-300 p-0.5 text-[10.5px] font-bold">
                     {[
-                      { id: 'under_team', label: `Under-Team Q-Apps (${csoSummary?.under_team_count ?? 147})` },
-                      { id: 'external', label: `BO & OB (${csoSummary?.external_count ?? 17})` },
-                      { id: 'all', label: `Semua (${csoSummary?.total_operational_count ?? 164})` },
+                      { id: 'under_team', label: `CSO Operasional 2x (${csoSummary?.under_team_count ?? totalCsoCount})` },
+                      { id: 'all', label: `Semua (${csoSummary?.total_operational_count ?? totalCsoCount})` },
                     ].map(sc => (
                       <button
                         key={sc.id}
@@ -7718,17 +7286,23 @@ export const AutoDistribution = () => {
             )}
 
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse min-w-[820px]">
+              <table className="w-full text-left text-xs border-collapse min-w-[1040px]">
                 <thead>
                   <tr className="bg-slate-50 text-slate-600 border-b border-slate-200 uppercase tracking-wider font-bold text-[10px]">
                     <th className="py-2.5 px-3.5">Nama CSO</th>
                     <th className="py-2.5 px-3.5">NIK</th>
                     <th className="py-2.5 px-3.5">Saluran &amp; Grup</th>
-                    <th className="py-2.5 px-3.5 text-center bg-blue-50/60 text-blue-900">
+                    <th className="py-2.5 px-3 text-center bg-blue-50/60 text-blue-900">
                       Target 1<span className="block text-[9px] font-normal normal-case text-blue-700">Tgl 1–15</span>
                     </th>
-                    <th className="py-2.5 px-3.5 text-center bg-emerald-50/60 text-emerald-900">
+                    <th className="py-2.5 px-3 text-center bg-cyan-50/70 text-cyan-900 min-w-[140px]">
+                      S.1<span className="block text-[9px] font-normal normal-case text-cyan-700">Kunci SPV 1–15</span>
+                    </th>
+                    <th className="py-2.5 px-3 text-center bg-emerald-50/60 text-emerald-900">
                       Target 2<span className="block text-[9px] font-normal normal-case text-emerald-700">Tgl 16–Akhir</span>
+                    </th>
+                    <th className="py-2.5 px-3 text-center bg-teal-50/70 text-teal-900 min-w-[140px]">
+                      S.2<span className="block text-[9px] font-normal normal-case text-teal-700">Kunci SPV 16–Akhir</span>
                     </th>
                     <th className="py-2.5 px-3.5 text-center">Total Selesai</th>
                     <th className="py-2.5 px-3.5 text-center">Rata-Rata CA</th>
@@ -7738,14 +7312,14 @@ export const AutoDistribution = () => {
                 <tbody className="divide-y divide-slate-100">
                   {loadingCso && (!csoMatrix || csoMatrix.length === 0) ? (
                     <tr>
-                      <td colSpan="8" className="py-10 text-center text-slate-500">
+                      <td colSpan="10" className="py-10 text-center text-slate-500">
                         <RefreshCw className="w-4 h-4 text-emerald-600 animate-spin mx-auto mb-1" />
                         <span className="text-xs">Memuat matriks CSO Target 1 &amp; Target 2...</span>
                       </td>
                     </tr>
                   ) : paginatedCsoMatrix.length === 0 ? (
                     <tr>
-                      <td colSpan="8" className="py-8 text-center text-slate-400 text-xs">
+                      <td colSpan="10" className="py-8 text-center text-slate-400 text-xs">
                         Tidak ada data CSO yang cocok dengan filter.
                       </td>
                     </tr>
@@ -7763,16 +7337,14 @@ export const AutoDistribution = () => {
                         ? `${cso.avg_score_ca}%`
                         : (cso.avg_ca !== null && cso.avg_ca !== undefined ? `${cso.avg_ca}%` : '-');
                       const statusText = cso.status || (completedSessions >= targetSessions ? 'COMPLETED' : 'BELUM (0)');
+                      const isDigiliveCso = ['DIGILIVE', 'SOCMED'].includes(String(cso.channel || '').toUpperCase()) || String(cso.service_group || '').toUpperCase().includes('DIGILIVE');
+                      const s1Val = cso.s1_locked_service || 'ALL';
+                      const s2Val = cso.s2_locked_service || 'ALL';
 
                       return (
                         <tr key={cso.id || cso.nik || idx} className="hover:bg-slate-50/80 transition-colors">
                           <td className="py-2.5 px-3.5 font-semibold text-slate-900">
                             <div>{cso.agent_name}</div>
-                            {cso.is_under_team === false && (
-                              <span className="inline-block px-1.5 py-0.2 rounded text-[9px] font-bold bg-amber-100 text-amber-800 mt-0.5">
-                                Luar Under-Team
-                              </span>
-                            )}
                           </td>
                           <td className="py-2.5 px-3.5 font-mono text-slate-500 text-[11px]">{cso.nik}</td>
                           <td className="py-2.5 px-3.5">
@@ -7787,7 +7359,7 @@ export const AutoDistribution = () => {
                               )}
                             </div>
                           </td>
-                          <td className="py-2.5 px-3.5 text-center bg-blue-50/20">
+                          <td className="py-2.5 px-3 text-center bg-blue-50/20">
                             <div className="flex flex-col items-center gap-0.5">
                               <span className={`px-2 py-0.5 rounded text-[10.5px] font-mono font-bold border ${t1Actual >= t1Quota
                                 ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
@@ -7804,7 +7376,32 @@ export const AutoDistribution = () => {
                               </span>
                             </div>
                           </td>
-                          <td className="py-2.5 px-3.5 text-center bg-emerald-50/20">
+                          <td className="py-2.5 px-2.5 text-center bg-cyan-50/20">
+                            {isDigiliveCso ? (
+                              isSupervisor ? (
+                                <select
+                                  value={s1Val}
+                                  disabled={savingDigiliveLockId === `${cso.agent_id}:s1_locked_service`}
+                                  onChange={(e) => handleUpdateDigiliveLock(cso.agent_id, 's1_locked_service', e.target.value)}
+                                  className={`w-full max-w-[140px] px-2 py-1 rounded-lg border text-[10.5px] font-bold cursor-pointer focus:outline-none focus:ring-1 focus:ring-cyan-500 ${s1Val !== 'ALL'
+                                    ? 'bg-cyan-50 text-cyan-900 border-cyan-300'
+                                    : 'bg-white text-slate-600 border-slate-300'
+                                    }`}
+                                >
+                                  {ICHAT_LOCK_OPTIONS.map(opt => (
+                                    <option key={opt.value} value={opt.value}>{opt.value === 'ALL' ? 'Semua iChat' : opt.value}</option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${s1Val !== 'ALL' ? 'bg-cyan-50 text-cyan-900 border-cyan-300' : 'bg-slate-100 text-slate-600 border-slate-200'}`}>
+                                  {s1Val === 'ALL' ? 'Semua iChat' : s1Val}
+                                </span>
+                              )
+                            ) : (
+                              <span className="text-[10px] text-slate-400 font-medium">{cso.channel || '-'}</span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 text-center bg-emerald-50/20">
                             <div className="flex flex-col items-center gap-0.5">
                               <span className={`px-2 py-0.5 rounded text-[10.5px] font-mono font-bold border ${t2Actual >= t2Quota
                                 ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
@@ -7820,6 +7417,31 @@ export const AutoDistribution = () => {
                                 {t2Actual > 0 ? `${t2Actual} selesai` : (t2Slot > 0 ? 'Terisi (Melekat)' : '0 Belum')}
                               </span>
                             </div>
+                          </td>
+                          <td className="py-2.5 px-2.5 text-center bg-teal-50/20">
+                            {isDigiliveCso ? (
+                              isSupervisor ? (
+                                <select
+                                  value={s2Val}
+                                  disabled={savingDigiliveLockId === `${cso.agent_id}:s2_locked_service`}
+                                  onChange={(e) => handleUpdateDigiliveLock(cso.agent_id, 's2_locked_service', e.target.value)}
+                                  className={`w-full max-w-[140px] px-2 py-1 rounded-lg border text-[10.5px] font-bold cursor-pointer focus:outline-none focus:ring-1 focus:ring-teal-500 ${s2Val !== 'ALL'
+                                    ? 'bg-teal-50 text-teal-900 border-teal-300'
+                                    : 'bg-white text-slate-600 border-slate-300'
+                                    }`}
+                                >
+                                  {ICHAT_LOCK_OPTIONS.map(opt => (
+                                    <option key={opt.value} value={opt.value}>{opt.value === 'ALL' ? 'Semua iChat' : opt.value}</option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${s2Val !== 'ALL' ? 'bg-teal-50 text-teal-900 border-teal-300' : 'bg-slate-100 text-slate-600 border-slate-200'}`}>
+                                  {s2Val === 'ALL' ? 'Semua iChat' : s2Val}
+                                </span>
+                              )
+                            ) : (
+                              <span className="text-[10px] text-slate-400 font-medium">{cso.channel || '-'}</span>
+                            )}
                           </td>
                           <td className="py-2.5 px-3.5 text-center font-mono font-semibold text-slate-800">
                             {completedSessions}/{targetSessions}
@@ -7847,6 +7469,296 @@ export const AutoDistribution = () => {
           </div>
         </div>
       )}
+
+      {/* =================================================================== */}
+      {/* TAB 2C: PENGUNCIAN CSO DIGILIVE (SPV DROPDOWN S.1 & S.2 iCHAT)      */}
+      {/* =================================================================== */}
+      {activeTab === 'digilive_lock' && (() => {
+        const subServiceOptions = Array.from(new Set(
+          (digiliveLockRows || [])
+            .map(r => String(r.sub_channel || '').trim())
+            .filter(v => v && v !== '-')
+        )).sort();
+
+        const filteredLocks = (digiliveLockRows || []).filter(row => {
+          const term = digiliveLockSearch.trim().toLowerCase();
+          const matchSearch = !term ||
+            String(row.agent_name || '').toLowerCase().includes(term) ||
+            String(row.nik || '').toLowerCase().includes(term);
+          const subVal = String(row.sub_channel || '-').trim();
+          const matchSub = digiliveLockFilterSub === 'ALL' || subVal === digiliveLockFilterSub;
+          const s1 = row.s1_locked_service || 'ALL';
+          const s2 = row.s2_locked_service || 'ALL';
+          const matchS1 = digiliveLockFilterS1 === 'ALL_FILTER' || s1 === digiliveLockFilterS1;
+          const matchS2 = digiliveLockFilterS2 === 'ALL_FILTER' || s2 === digiliveLockFilterS2;
+          return matchSearch && matchSub && matchS1 && matchS2;
+        });
+
+        const hasActiveFilter = digiliveLockSearch.trim() !== '' || digiliveLockFilterSub !== 'ALL' || digiliveLockFilterS1 !== 'ALL_FILTER' || digiliveLockFilterS2 !== 'ALL_FILTER';
+        const s1Counts = digiliveLockSummary?.summary_s1 || {};
+        const s2Counts = digiliveLockSummary?.summary_s2 || {};
+
+        return (
+          <div className="space-y-4">
+            {/* Banner Penjelasan Fitur Penguncian */}
+            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                <div className="flex items-start gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-cyan-50 border border-cyan-200 flex items-center justify-center text-cyan-700 shrink-0">
+                    <Lock className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-black text-slate-900">
+                      Penguncian Layanan iChat — CSO Digilive NAKER ({(digiliveLockRows || []).length} CSO • Periode {selectedMonth})
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Menampilkan khusus <strong>CSO Digilive aktif sesuai Master NAKER</strong>. Supervisor mengunci saluran iChat untuk <strong>S.1 (Tgl 1–15)</strong> &amp; <strong>S.2 (Tgl 16–Akhir)</strong> dan langsung tersinkron ke Matriks Target &amp; Auto Distribution.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => fetchDigiliveLocks()}
+                  disabled={loadingDigiliveLocks}
+                  className="px-3.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-50 whitespace-nowrap"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingDigiliveLocks ? 'animate-spin' : ''}`} />
+                  <span>Refresh Data NAKER</span>
+                </button>
+              </div>
+
+              {/* Ringkasan 4 Kanal iChat (Klik untuk filter cepat S.1) */}
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+                {[
+                  { key: 'ALL', label: 'Semua iChat', badge: 'bg-slate-100 text-slate-700 border-slate-200 hover:border-slate-400', activeRing: 'ring-2 ring-slate-500 border-slate-400' },
+                  { key: 'I-Chat', label: 'I-Chat', badge: 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:border-emerald-400', activeRing: 'ring-2 ring-emerald-500 border-emerald-400' },
+                  { key: 'Layanan DM', label: 'Layanan DM', badge: 'bg-cyan-50 text-cyan-800 border-cyan-200 hover:border-cyan-400', activeRing: 'ring-2 ring-cyan-500 border-cyan-400' },
+                  { key: 'Comment Instagram', label: 'Comment IG', badge: 'bg-pink-50 text-pink-800 border-pink-200 hover:border-pink-400', activeRing: 'ring-2 ring-pink-500 border-pink-400' },
+                  { key: 'Google Play', label: 'Google Play', badge: 'bg-amber-50 text-amber-800 border-amber-200 hover:border-amber-400', activeRing: 'ring-2 ring-amber-500 border-amber-400' },
+                ].map(item => {
+                  const isCardActive = digiliveLockFilterS1 === item.key;
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => setDigiliveLockFilterS1(prev => (prev === item.key ? 'ALL_FILTER' : item.key))}
+                      className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${item.badge} ${isCardActive ? item.activeRing : ''}`}
+                      title={`Klik untuk memfilter S.1 = ${item.label}`}
+                    >
+                      <span className="text-[10px] font-bold uppercase block">{item.label}</span>
+                      <div className="mt-1 flex items-center justify-between font-mono text-[11px] font-bold">
+                        <span>S.1: {s1Counts[item.key] ?? 0}</span>
+                        <span>S.2: {s2Counts[item.key] ?? 0}</span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Baris 1: Pencarian & Filter */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-2 border-t border-slate-100">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
+                  <input
+                    type="text"
+                    placeholder="Cari nama CSO / NIK..."
+                    value={digiliveLockSearch}
+                    onChange={(e) => setDigiliveLockSearch(e.target.value)}
+                    className="w-full pl-8 pr-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-cyan-500"
+                  />
+                </div>
+                <select
+                  value={digiliveLockFilterSub}
+                  onChange={(e) => setDigiliveLockFilterSub(e.target.value)}
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-700 cursor-pointer focus:outline-none focus:ring-1 focus:ring-cyan-500"
+                >
+                  <option value="ALL">Sub-Layanan NAKER: Semua</option>
+                  {subServiceOptions.map(sub => (
+                    <option key={sub} value={sub}>{sub}</option>
+                  ))}
+                </select>
+                <select
+                  value={digiliveLockFilterS1}
+                  onChange={(e) => setDigiliveLockFilterS1(e.target.value)}
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-700 cursor-pointer focus:outline-none focus:ring-1 focus:ring-cyan-500"
+                >
+                  <option value="ALL_FILTER">Filter S.1 (1–15): Semua Status</option>
+                  {ICHAT_LOCK_OPTIONS.map(o => <option key={o.value} value={o.value}>S.1: {o.label}</option>)}
+                </select>
+                <select
+                  value={digiliveLockFilterS2}
+                  onChange={(e) => setDigiliveLockFilterS2(e.target.value)}
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-700 cursor-pointer focus:outline-none focus:ring-1 focus:ring-teal-500"
+                >
+                  <option value="ALL_FILTER">Filter S.2 (16–Akhir): Semua Status</option>
+                  {ICHAT_LOCK_OPTIONS.map(o => <option key={o.value} value={o.value}>S.2: {o.label}</option>)}
+                </select>
+              </div>
+
+              {/* Baris 2: Counter Tampil + Kontrol Penguncian Massal 1-Baris Sejajar */}
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 bg-slate-50/80 border border-slate-200/80 px-3 py-2 rounded-xl">
+                <div className="flex items-center gap-2 text-xs text-slate-600 flex-wrap">
+                  <span>
+                    Menampilkan <strong className="font-mono text-slate-900">{filteredLocks.length}</strong> dari{' '}
+                    <strong className="font-mono text-slate-900">{(digiliveLockRows || []).length}</strong> CSO Digilive NAKER
+                  </span>
+                  {hasActiveFilter && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDigiliveLockSearch('');
+                        setDigiliveLockFilterSub('ALL');
+                        setDigiliveLockFilterS1('ALL_FILTER');
+                        setDigiliveLockFilterS2('ALL_FILTER');
+                      }}
+                      className="px-2 py-0.5 rounded-md bg-white border border-slate-300 hover:bg-slate-100 text-[11px] font-bold text-slate-700 cursor-pointer"
+                    >
+                      Reset Filter
+                    </button>
+                  )}
+                </div>
+
+                {isSupervisor && (
+                  <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap bg-cyan-50/90 border border-cyan-200 px-3 py-1.5 rounded-xl">
+                    <span className="text-[11px] font-bold text-cyan-950 whitespace-nowrap shrink-0">
+                      Set Massal ({filteredLocks.length} CSO):
+                    </span>
+                    <select
+                      value={bulkLockTargetHalf}
+                      onChange={(e) => setBulkLockTargetHalf(e.target.value)}
+                      className="px-2.5 py-1.5 bg-white border border-cyan-300 rounded-lg text-xs font-bold text-slate-800 cursor-pointer shrink-0"
+                    >
+                      <option value="S1">Hanya S.1 (1–15)</option>
+                      <option value="S2">Hanya S.2 (16–Akhir)</option>
+                      <option value="BOTH">Keduanya (S.1 &amp; S.2)</option>
+                    </select>
+                    <select
+                      value={bulkLockValue}
+                      onChange={(e) => setBulkLockValue(e.target.value)}
+                      className="px-2.5 py-1.5 bg-white border border-cyan-300 rounded-lg text-xs font-bold text-slate-800 cursor-pointer min-w-[165px]"
+                    >
+                      {ICHAT_LOCK_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={bulkSavingDigiliveLocks || filteredLocks.length === 0}
+                      onClick={() => handleBulkSaveDigiliveLocks(filteredLocks)}
+                      className="px-3.5 py-1.5 rounded-lg bg-cyan-700 hover:bg-cyan-800 text-white font-bold text-xs cursor-pointer disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-2xs"
+                    >
+                      {bulkSavingDigiliveLocks ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                      <span>Terapkan Massal</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Tabel Penguncian CSO Digilive */}
+            <div className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse min-w-[1040px]">
+                  <thead>
+                    <tr className="bg-slate-50 text-slate-600 border-b border-slate-200 uppercase tracking-wider font-bold text-[10px]">
+                      <th className="py-2.5 px-3 text-center w-12">No</th>
+                      <th className="py-2.5 px-3.5 min-w-[220px]">Nama CSO Digilive</th>
+                      <th className="py-2.5 px-3.5 min-w-[140px]">ID SIP / NIK</th>
+                      <th className="py-2.5 px-3.5 min-w-[210px]">Sub-Layanan NAKER</th>
+                      <th className="py-2.5 px-3.5 bg-cyan-50/70 text-cyan-950 min-w-[265px]">
+                        S.1 — Kunci SPV (Target 1: Tgl 1–15)
+                      </th>
+                      <th className="py-2.5 px-3.5 bg-teal-50/70 text-teal-950 min-w-[265px]">
+                        S.2 — Kunci SPV (Target 2: Tgl 16–Akhir)
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {loadingDigiliveLocks && filteredLocks.length === 0 ? (
+                      <tr>
+                        <td colSpan="6" className="py-10 text-center text-slate-500">
+                          <RefreshCw className="w-4 h-4 text-cyan-600 animate-spin mx-auto mb-1" />
+                          <span>Memuat daftar CSO Digilive...</span>
+                        </td>
+                      </tr>
+                    ) : filteredLocks.length === 0 ? (
+                      <tr>
+                        <td colSpan="6" className="py-8 text-center text-slate-400">
+                          Tidak ditemukan CSO Digilive sesuai filter.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredLocks.map((row, idx) => {
+                        const s1Val = row.s1_locked_service || 'ALL';
+                        const s2Val = row.s2_locked_service || 'ALL';
+                        const subLabel = (row.sub_channel && row.sub_channel !== '-') ? row.sub_channel : (row.channel || 'Digilive');
+                        return (
+                          <tr key={row.agent_id || idx} className="hover:bg-slate-50/80 transition">
+                            <td className="py-2.5 px-3 text-center font-mono text-slate-400">{idx + 1}</td>
+                            <td className="py-2.5 px-3.5 font-bold text-slate-900 whitespace-nowrap">{row.agent_name}</td>
+                            <td className="py-2.5 px-3.5 font-mono text-slate-500 text-[11px] whitespace-nowrap">{row.nik || '-'}</td>
+                            <td className="py-2.5 px-3.5 whitespace-nowrap">
+                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-blue-50 text-blue-800 border border-blue-200 text-[10px] font-bold">
+                                {subLabel}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3.5 bg-cyan-50/20">
+                              <div className="flex items-center gap-2">
+                                {isSupervisor ? (
+                                  <select
+                                    value={s1Val}
+                                    disabled={savingDigiliveLockId === `${row.agent_id}:s1_locked_service`}
+                                    onChange={(e) => handleUpdateDigiliveLock(row.agent_id, 's1_locked_service', e.target.value)}
+                                    className={`flex-1 min-w-[180px] px-2.5 py-1.5 rounded-lg border text-xs font-bold cursor-pointer focus:outline-none focus:ring-1 focus:ring-cyan-500 ${s1Val !== 'ALL'
+                                      ? 'bg-cyan-50 text-cyan-900 border-cyan-300'
+                                      : 'bg-white text-slate-700 border-slate-300'
+                                      }`}
+                                  >
+                                    {ICHAT_LOCK_OPTIONS.map(opt => (
+                                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                                    ))}
+                                  </select>
+                                ) : (
+                                  <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-bold text-xs">{s1Val}</span>
+                                )}
+                                <span className="px-2 py-1 rounded-md bg-white border border-slate-200 text-[10px] font-mono font-bold text-slate-600 shrink-0 whitespace-nowrap">
+                                  {row.target_1_slot ?? 0}/{row.target_1_quota ?? 1}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3.5 bg-teal-50/20">
+                              <div className="flex items-center gap-2">
+                                {isSupervisor ? (
+                                  <select
+                                    value={s2Val}
+                                    disabled={savingDigiliveLockId === `${row.agent_id}:s2_locked_service`}
+                                    onChange={(e) => handleUpdateDigiliveLock(row.agent_id, 's2_locked_service', e.target.value)}
+                                    className={`flex-1 min-w-[180px] px-2.5 py-1.5 rounded-lg border text-xs font-bold cursor-pointer focus:outline-none focus:ring-1 focus:ring-teal-500 ${s2Val !== 'ALL'
+                                      ? 'bg-teal-50 text-teal-900 border-teal-300'
+                                      : 'bg-white text-slate-700 border-slate-300'
+                                      }`}
+                                  >
+                                    {ICHAT_LOCK_OPTIONS.map(opt => (
+                                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                                    ))}
+                                  </select>
+                                ) : (
+                                  <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-bold text-xs">{s2Val}</span>
+                                )}
+                                <span className="px-2 py-1 rounded-md bg-white border border-slate-200 text-[10px] font-mono font-bold text-slate-600 shrink-0 whitespace-nowrap">
+                                  {row.target_2_slot ?? 0}/{row.target_2_quota ?? 1}
+                                </span>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* =================================================================== */}
       {/* TAB 2B: REPORT SUB-KATEGORI WAJIB & KLASTERING A-D MASTER NAKER     */}
@@ -8154,7 +8066,7 @@ export const AutoDistribution = () => {
                       Under-Team Q-Apps per QA ({clusterData.under_team_count || 145} CSO • 2 Week Awal & Akhir • 11 HK/Periode)
                     </h4>
                     <p className="text-[11px] text-slate-500">
-                      Total CSO aktif: <strong>{clusterData.total_cso || 161}</strong> ({clusterData.under_team_count || 145} Under-Team Q-Apps: Digilive, Inbound, DM/Sosmed, Email kondisional + {clusterData.external_bo_ob_count || 16} BO/OB kondisional luar Under-Team).
+                      Total CSO aktif: <strong>{clusterData.total_cso || 147}</strong> (Semua CSO operasional 2x/bulan: Digilive All 4 kanal iChat + Non-Digilive Inbound, Email &amp; Outbound Call; Back Office dihapus).
                       Distribusi otomatis mengutamakan CSO <strong>0x (Belum Disampling)</strong> di periode 2-Week terpilih.
                     </p>
                   </div>
@@ -8165,14 +8077,14 @@ export const AutoDistribution = () => {
                         onClick={() => setSelectedHalfView('2w_awal')}
                         className={`px-2.5 py-1 rounded-md cursor-pointer transition ${selectedHalfView === '2w_awal' ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'}`}
                       >
-                        2 Week Awal (Tgl 1–15 • Full DM)
+                        2 Week Awal (Tgl 1–15 • S.1)
                       </button>
                       <button
                         type="button"
                         onClick={() => setSelectedHalfView('2w_akhir')}
                         className={`px-2.5 py-1 rounded-md cursor-pointer transition ${selectedHalfView === '2w_akhir' ? 'bg-purple-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'}`}
                       >
-                        2 Week Akhir (Tgl 16–Akhir • Full Sosmed)
+                        2 Week Akhir (Tgl 16–Akhir • S.2)
                       </button>
                     </div>
                     {isSupervisor && (
@@ -8262,14 +8174,7 @@ export const AutoDistribution = () => {
                       onClick={() => setUnderTeamGroupFilter('UNDER_TEAM')}
                       className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition ${underTeamGroupFilter === 'UNDER_TEAM' ? 'bg-slate-900 text-white shadow-2xs' : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'}`}
                     >
-                      Under-Team Q-Apps ({clusterData.under_team?.total_under_team || 145})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setUnderTeamGroupFilter('EXTERNAL')}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition ${underTeamGroupFilter === 'EXTERNAL' ? 'bg-amber-700 text-white shadow-2xs' : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'}`}
-                    >
-                      Luar Under-Team: BO & OB ({clusterData.under_team?.total_external_bo_ob || 16})
+                      CSO Operasional 2x ({clusterData.under_team?.total_under_team || 147})
                     </button>
                     <div className="inline-flex rounded-lg bg-white border border-slate-300 p-0.5 text-[11px] font-bold ml-1">
                       {[
@@ -9249,7 +9154,7 @@ export const AutoDistribution = () => {
 
       {/* =================================================================== */}
       {/* MODALS - OPTIMIZED FOR ANDROID WEBVIEW / MOBILE TOUCH */}
-      {/* =============      {/* 1. Modal Import, 5-File Matching & Eliminasi (iCRM + Omni + iChat + Bad Rating Omni + Bad Rating iChat) */}
+      {/* 1. Modal Import, 3-Slot Upload & Eliminasi (iCRM Non-Digilive + iChat Digilive All + Bad Rating iChat) */}
       {importModalOpen && createPortal(
         <div className="fixed inset-0 top-0 left-0 right-0 bottom-0 w-screen h-screen min-h-[100dvh] z-[99999] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/75 backdrop-blur-xs animate-in fade-in duration-150">
           <div className="bg-white rounded-t-3xl sm:rounded-3xl max-w-4xl w-full max-h-[94dvh] sm:max-h-[92vh] shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
@@ -9261,10 +9166,10 @@ export const AutoDistribution = () => {
                 </div>
                 <div>
                   <h3 className="font-semibold text-slate-900 text-sm sm:text-base">
-                    Setor & Penyelarasan Tiket
+                    Setor &amp; Pemrosesan Tiket 2027 (iCRM &amp; iChat)
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Penyelarasan tiket CRM & Live Chat serta eliminasi otomatis Bad Rating & Real Monitoring.
+                    iCRM untuk Non-Digilive • iChat untuk Digilive All (I-Chat, Layanan DM, Comment IG, Google Play) + Bad Rating iChat &amp; Real Monit.
                   </p>
                 </div>
               </div>
@@ -9291,27 +9196,11 @@ export const AutoDistribution = () => {
                 className="hidden"
               />
               <input
-                ref={omniFileInputRef}
-                type="file"
-                accept=".xlsx, .xls, .csv"
-                onClick={(e) => { e.target.value = null; }}
-                onChange={(e) => e.target.files?.[0] && handleOmniFile(e.target.files[0])}
-                className="hidden"
-              />
-              <input
                 ref={ichatFileInputRef}
                 type="file"
                 accept=".xlsx, .xls, .csv"
                 onClick={(e) => { e.target.value = null; }}
                 onChange={(e) => e.target.files?.[0] && handleIchatFile(e.target.files[0])}
-                className="hidden"
-              />
-              <input
-                ref={omniBadRatingFileInputRef}
-                type="file"
-                accept=".xlsx, .xls, .csv"
-                onClick={(e) => { e.target.value = null; }}
-                onChange={(e) => e.target.files?.[0] && handleOmniBadRatingFile(e.target.files[0])}
                 className="hidden"
               />
               <input
@@ -9345,23 +9234,23 @@ export const AutoDistribution = () => {
                 />
                 <Upload className="w-4 h-4 mx-auto mb-1 text-slate-400" />
                 <p className="text-xs font-semibold text-slate-700">
-                  Tarik & lepas berkas ke sini, atau <span className="text-blue-600 underline">pilih dari perangkat</span>
+                  Tarik &amp; lepas berkas ke sini, atau <span className="text-blue-600 underline">pilih dari perangkat</span>
                 </p>
                 <p className="text-[11px] text-slate-400 mt-0.5">
-                  Format .xlsx, .xls, atau .csv (Ticket ICRM, Ticket Omni, Ticket IChat, Bad Rating)
+                  Format .xlsx, .xls, atau .csv (Ticket iCRM Non-Digilive, Ticket iChat Digilive All, Bad Rating iChat)
                 </p>
               </div>
 
-              {/* Structured 5-Slot Kelengkapan Berkas List */}
+              {/* Structured 3-Slot Kelengkapan Berkas List (Omni dihapus per Formula 2027 Poin 10) */}
               {(() => {
-                const uploadedFilesCount = [icrmFile, omniFile, ichatFile, omniBadRatingFile, ichatBadRatingFile].filter(Boolean).length;
-                const uploadPercent = Math.round((uploadedFilesCount / 5) * 100);
+                const uploadedFilesCount = [icrmFile, ichatFile, ichatBadRatingFile].filter(Boolean).length;
+                const uploadPercent = Math.round((uploadedFilesCount / 3) * 100);
 
                 const slotItems = [
                   {
                     slotNum: 1,
-                    title: 'Ticket ICRM',
-                    desc: 'ListTicketingRetail (62 Kolom)',
+                    title: 'Ticket iCRM (Non-Digilive)',
+                    desc: 'ListTicketingRetail — Inbound, Email, Outbound Call (Tanpa Back Office)',
                     file: icrmFile,
                     fileName: icrmFileName,
                     fileSizeText: icrmFileSizeText,
@@ -9372,30 +9261,13 @@ export const AutoDistribution = () => {
                       setIcrmFileName('');
                       setIcrmFileSizeText('');
                       setIcrmRows([]);
-                      executeTriMatching([], omniRows, ichatRows, omniBadRatingRows, ichatBadRatingRows, realMonitEliminationKeys);
+                      executeTriMatching([], ichatRows, ichatBadRatingRows, realMonitEliminationKeys);
                     }
                   },
                   {
                     slotNum: 2,
-                    title: 'Ticket Omni',
-                    desc: 'Summary Omni (ntmq7xxr_Ticket_Summary)',
-                    file: omniFile,
-                    fileName: omniFileName,
-                    fileSizeText: omniFileSizeText,
-                    rows: omniRows,
-                    inputRef: omniFileInputRef,
-                    onRemove: () => {
-                      setOmniFile(null);
-                      setOmniFileName('');
-                      setOmniFileSizeText('');
-                      setOmniRows([]);
-                      executeTriMatching(icrmRows, [], ichatRows, omniBadRatingRows, ichatBadRatingRows, realMonitEliminationKeys);
-                    }
-                  },
-                  {
-                    slotNum: 3,
-                    title: 'Ticket IChat',
-                    desc: 'Percakapan Live Chat (report-conversation MyIcon+)',
+                    title: 'Ticket iChat (Digilive All)',
+                    desc: 'report-conversation — I-Chat, Layanan DM, Comment Instagram, Google Play',
                     file: ichatFile,
                     fileName: ichatFileName,
                     fileSizeText: ichatFileSizeText,
@@ -9406,30 +9278,13 @@ export const AutoDistribution = () => {
                       setIchatFileName('');
                       setIchatFileSizeText('');
                       setIchatRows([]);
-                      executeTriMatching(icrmRows, omniRows, [], omniBadRatingRows, ichatBadRatingRows, realMonitEliminationKeys);
+                      executeTriMatching(icrmRows, [], ichatBadRatingRows, realMonitEliminationKeys);
                     }
                   },
                   {
-                    slotNum: 4,
-                    title: 'Bad Rating Omni',
-                    desc: 'Low CSAT Omni (Rating 1 - 2)',
-                    file: omniBadRatingFile,
-                    fileName: omniBadRatingFileName,
-                    fileSizeText: omniBadRatingFileSizeText,
-                    rows: omniBadRatingRows,
-                    inputRef: omniBadRatingFileInputRef,
-                    onRemove: () => {
-                      setOmniBadRatingFile(null);
-                      setOmniBadRatingFileName('');
-                      setOmniBadRatingFileSizeText('');
-                      setOmniBadRatingRows([]);
-                      executeTriMatching(icrmRows, omniRows, ichatRows, [], ichatBadRatingRows, realMonitEliminationKeys);
-                    }
-                  },
-                  {
-                    slotNum: 5,
-                    title: 'Bad Rating IChat',
-                    desc: 'Low CSAT iChat (Rating 1 - 2)',
+                    slotNum: 3,
+                    title: 'Bad Rating iChat',
+                    desc: 'report-satisfaction — Low CSAT iChat (Rating 1 - 2, Acuan Eliminasi)',
                     file: ichatBadRatingFile,
                     fileName: ichatBadRatingFileName,
                     fileSizeText: ichatBadRatingFileSizeText,
@@ -9440,201 +9295,189 @@ export const AutoDistribution = () => {
                       setIchatBadRatingFileName('');
                       setIchatBadRatingFileSizeText('');
                       setIchatBadRatingRows([]);
-                            executeTriMatching(icrmRows, omniRows, ichatRows, omniBadRatingRows, [], realMonitEliminationKeys);
-                          }
-                        }
-                      ];
+                      executeTriMatching(icrmRows, ichatRows, [], realMonitEliminationKeys);
+                    }
+                  }
+                ];
 
-                      return (
-                        <div className="border border-slate-200 rounded-xl bg-white overflow-hidden shadow-2xs">
-                          <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs">
-                            <div className="flex items-center gap-2">
-                              <span className="font-semibold text-slate-800">Daftar Berkas</span>
-                              <span className="text-slate-400">•</span>
-                              <span className="text-slate-500 font-medium">{uploadedFilesCount} dari 5 berkas terunggah</span>
+                return (
+                  <div className="border border-slate-200 rounded-xl bg-white overflow-hidden shadow-2xs">
+                    <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-slate-800">Daftar Berkas Tarikan 2027</span>
+                        <span className="text-slate-400">•</span>
+                        <span className="text-slate-500 font-medium">{uploadedFilesCount} dari 3 berkas terunggah</span>
+                      </div>
+                      {uploadedFilesCount > 0 && (
+                        <div className="flex items-center gap-2">
+                          <span className="text-[11px] text-slate-500 font-semibold">{uploadPercent}%</span>
+                          <div className="w-16 h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                            <div
+                              className="h-full bg-slate-800 rounded-full transition-all duration-300"
+                              style={{ width: `${uploadPercent}%` }}
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="divide-y divide-slate-100 text-xs">
+                      {slotItems.map((slot) => (
+                        <div key={slot.slotNum} className="p-3 sm:px-4 sm:py-2.5 flex items-center justify-between gap-3 hover:bg-slate-50/60 transition">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 border ${slot.file ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-slate-50 border-slate-200 text-slate-400'
+                              }`}>
+                              {slot.file ? <Check className="w-3 h-3 text-emerald-600" /> : <div className="w-1.5 h-1.5 rounded-full bg-slate-300" />}
                             </div>
-                            {uploadedFilesCount > 0 && (
-                              <div className="flex items-center gap-2">
-                                <span className="text-[11px] text-slate-500 font-semibold">{uploadPercent}%</span>
-                                <div className="w-16 h-1.5 bg-slate-200 rounded-full overflow-hidden">
-                                  <div
-                                    className="h-full bg-slate-800 rounded-full transition-all duration-300"
-                                    style={{ width: `${uploadPercent}%` }}
-                                  />
-                                </div>
-                              </div>
+                            <div className="min-w-0">
+                              <span className="font-semibold text-slate-900 truncate block text-xs">{slot.title}</span>
+                              {slot.file ? (
+                                <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                                  <span className="font-medium text-slate-800">{slot.fileName}</span> • {slot.fileSizeText} • <span className="text-slate-700 font-medium">{slot.rows.length.toLocaleString('id-ID')} baris</span>
+                                </p>
+                              ) : (
+                                <p className="text-[11px] text-slate-400 truncate mt-0.5">{slot.desc}</p>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {slot.file ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => slot.inputRef.current?.click()}
+                                  className="px-2.5 py-1 rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100 text-[11px] font-semibold cursor-pointer transition"
+                                >
+                                  Ganti
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={slot.onRemove}
+                                  className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer transition"
+                                  title="Hapus berkas"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => slot.inputRef.current?.click()}
+                                className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-[11px] font-semibold cursor-pointer shadow-2xs transition flex items-center gap-1"
+                              >
+                                <Upload className="w-3 h-3 text-slate-400" />
+                                <span>Pilih File</span>
+                              </button>
                             )}
                           </div>
-
-                          <div className="divide-y divide-slate-100 text-xs">
-                            {slotItems.map((slot) => (
-                              <div key={slot.slotNum} className="p-3 sm:px-4 sm:py-2.5 flex items-center justify-between gap-3 hover:bg-slate-50/60 transition">
-                                <div className="flex items-center gap-3 min-w-0">
-                                  <div className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 border ${slot.file ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-slate-50 border-slate-200 text-slate-400'
-                                    }`}>
-                                    {slot.file ? <Check className="w-3 h-3 text-emerald-600" /> : <div className="w-1.5 h-1.5 rounded-full bg-slate-300" />}
-                                  </div>
-                                  <div className="min-w-0">
-                                    <span className="font-semibold text-slate-900 truncate block text-xs">{slot.title}</span>
-                                    {slot.file ? (
-                                      <p className="text-[11px] text-slate-500 truncate mt-0.5">
-                                        <span className="font-medium text-slate-800">{slot.fileName}</span> • {slot.fileSizeText} • <span className="text-slate-700 font-medium">{slot.rows.length.toLocaleString('id-ID')} baris</span>
-                                      </p>
-                                    ) : (
-                                      <p className="text-[11px] text-slate-400 truncate mt-0.5">{slot.desc}</p>
-                                    )}
-                                  </div>
-                                </div>
-
-                                <div className="flex items-center gap-1.5 shrink-0">
-                                  {slot.file ? (
-                                    <>
-                                      <button
-                                        type="button"
-                                        onClick={() => slot.inputRef.current?.click()}
-                                        className="px-2.5 py-1 rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100 text-[11px] font-semibold cursor-pointer transition"
-                                      >
-                                        Ganti
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={slot.onRemove}
-                                        className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer transition"
-                                        title="Hapus berkas"
-                                      >
-                                        <Trash2 className="w-3.5 h-3.5" />
-                                      </button>
-                                    </>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      onClick={() => slot.inputRef.current?.click()}
-                                      className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-[11px] font-semibold cursor-pointer shadow-2xs transition flex items-center gap-1"
-                                    >
-                                      <Upload className="w-3 h-3 text-slate-400" />
-                                      <span>Pilih File</span>
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-                            ))}
-                          </div>
                         </div>
-                      );
-                    })()}
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
 
-                    {/* Matching & Elimination KPI Strip (6 Clean Cards) */}
-                    {(icrmFile || omniFile || ichatFile || omniBadRatingFile || ichatBadRatingFile) && (
-                      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 text-xs">
-                        <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200">
-                          <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Ticket ICRM</span>
-                          <div className="text-sm font-black text-slate-900 mt-0.5">{matchingResult.totalIcrm.toLocaleString('id-ID')}</div>
-                          <span className="text-[9.5px] text-slate-400">Total Tiket</span>
-                        </div>
+              {/* Matching & Elimination KPI Strip (6 Clean Cards — Tanpa Omni) */}
+              {(icrmFile || ichatFile || ichatBadRatingFile) && (
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs">
+                  <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200">
+                    <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">iCRM Non-Digilive</span>
+                    <div className="text-sm font-black text-slate-900 mt-0.5">{matchingResult.otherChannelsCount.toLocaleString('id-ID')}</div>
+                    <span className="text-[9.5px] text-slate-400">Dari {matchingResult.totalIcrm.toLocaleString('id-ID')} baris iCRM</span>
+                  </div>
 
-                        <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200">
-                          <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Ticket Omni</span>
-                          <div className="text-sm font-black text-slate-900 mt-0.5">
-                            {(matchingResult.totalOmniSmg || (matchingResult.omniNonPelangganCount + matchingResult.omniPelangganCount)).toLocaleString('id-ID')}
-                          </div>
-                          <span className="text-[9.5px] text-slate-400">
-                            Non-Pel: {matchingResult.omniNonPelangganCount.toLocaleString('id-ID')} • Pel: {matchingResult.omniPelangganCount.toLocaleString('id-ID')}
+                  <div className="p-2.5 bg-emerald-50/70 rounded-xl border border-emerald-200">
+                    <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider block">iChat Digilive All</span>
+                    <div className="text-sm font-black text-emerald-950 mt-0.5">{matchingResult.ichatPelangganCount.toLocaleString('id-ID')}</div>
+                    <span className="text-[9px] text-emerald-800 block truncate" title="I-Chat • Layanan DM • Comment IG • Google Play">
+                      I:{matchingResult.ichatSubServiceCounts?.['I-Chat'] || 0} DM:{matchingResult.ichatSubServiceCounts?.['Layanan DM'] || 0} C:{matchingResult.ichatSubServiceCounts?.['Comment Instagram'] || 0} GP:{matchingResult.ichatSubServiceCounts?.['Google Play'] || 0}
+                    </span>
+                  </div>
+
+                  <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200">
+                    <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Bad Rating iChat</span>
+                    <div className="text-sm font-black text-slate-900 mt-0.5">{matchingResult.eliminatedBadRatingCount.toLocaleString('id-ID')}</div>
+                    <span className="text-[9.5px] text-slate-400">Dieliminasi</span>
+                  </div>
+
+                  <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200">
+                    <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Real Monit</span>
+                    <div className="text-sm font-black text-slate-900 mt-0.5">{matchingResult.eliminatedRealMonitCount.toLocaleString('id-ID')}</div>
+                    <span className="text-[9.5px] text-slate-400">Dieliminasi</span>
+                  </div>
+
+                  <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200">
+                    <span className="text-[10px] font-bold text-amber-700 uppercase tracking-wider block">Alarm / Tgl ≥ Ini</span>
+                    <div className="text-sm font-black text-amber-800 mt-0.5">
+                      {(matchingResult.eliminatedAlarmCount + matchingResult.eliminatedSameDayOrFutureCount).toLocaleString('id-ID')}
+                    </div>
+                    <span className="text-[9.5px] text-amber-600 font-semibold">NGAOSS &amp; Non H-1</span>
+                  </div>
+
+                  <div className="p-2.5 bg-blue-50/70 rounded-xl border border-blue-200">
+                    <span className="text-[10px] font-bold text-blue-800 uppercase tracking-wider block">Siap Injeksi</span>
+                    <div className="text-sm font-black text-blue-950 mt-0.5">{(matchingResult.sopBalanced?.length || 0).toLocaleString('id-ID')}</div>
+                    <span className="text-[9.5px] text-blue-700 font-semibold">Siap Distribusi 2027</span>
+                  </div>
+                </div>
+              )}
+
+              {/* Review & Preview Tab Table */}
+              {(matchingResult.matched.length > 0 || matchingResult.unmatchedSmg.length > 0 || matchingResult.nonSmgRows.length > 0 || matchingResult.noResponseRows.length > 0 || matchingResult.eliminatedBadRatingCount > 0 || matchingResult.eliminatedRealMonitCount > 0 || matchingResult.eliminatedAlarmCount > 0 || matchingResult.eliminatedSameDayOrFutureCount > 0) && (
+                <div className="space-y-2.5 p-3.5 bg-slate-50/80 rounded-2xl border border-slate-200">
+                  {/* Table Toolbar */}
+                  <div className="space-y-2.5">
+                    {/* Top Row: Primary Data Tabs & Search Input */}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      {/* Primary Dataset Navigation */}
+                      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 scrollbar-none">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewFilterTab('sop_balanced')}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap shadow-2xs ${previewFilterTab === 'sop_balanced'
+                            ? 'bg-slate-900 text-white ring-1 ring-slate-900'
+                            : 'bg-white text-slate-700 hover:bg-slate-100 hover:text-slate-900 border border-slate-200'
+                            }`}
+                        >
+                          <span>🎯 Pool Siap Distribusi</span>
+                          <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${previewFilterTab === 'sop_balanced'
+                            ? 'bg-emerald-500 text-white'
+                            : 'bg-slate-100 text-slate-600'
+                            }`}>
+                            {(matchingResult.sopBalanced?.length || 0).toLocaleString('id-ID')}
                           </span>
-                        </div>
+                        </button>
 
-                        <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200">
-                          <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Ticket IChat</span>
-                          <div className="text-sm font-black text-slate-900 mt-0.5">{matchingResult.ichatPelangganCount.toLocaleString('id-ID')}</div>
-                          <span className="text-[9.5px] text-slate-400">Matched ke IDPEL</span>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setPreviewFilterTab('matched')}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${previewFilterTab === 'matched'
+                            ? 'bg-slate-800 text-white shadow-xs'
+                            : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
+                            }`}
+                        >
+                          <span>Semua Valid</span>
+                          <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${previewFilterTab === 'matched' ? 'bg-slate-700 text-white' : 'bg-slate-100 text-slate-600'
+                            }`}>
+                            {matchingResult.matched.length.toLocaleString('id-ID')}
+                          </span>
+                        </button>
 
-                        <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200">
-                          <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Bad Rating</span>
-                          <div className="text-sm font-black text-slate-900 mt-0.5">{matchingResult.eliminatedBadRatingCount.toLocaleString('id-ID')}</div>
-                          <span className="text-[9.5px] text-slate-400">Dieliminasi</span>
-                        </div>
-
-                        <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200">
-                          <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Real Monit</span>
-                          <div className="text-sm font-black text-slate-900 mt-0.5">{matchingResult.eliminatedRealMonitCount.toLocaleString('id-ID')}</div>
-                          <span className="text-[9.5px] text-slate-400">Dieliminasi</span>
-                        </div>
-
-                        <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200">
-                          <span className="text-[10px] font-bold text-rose-600 uppercase tracking-wider block">Non-CSO / Alarm</span>
-                          <div className="text-sm font-black text-rose-700 mt-0.5">{matchingResult.eliminatedAlarmCount.toLocaleString('id-ID')}</div>
-                          <span className="text-[9.5px] text-rose-500 font-semibold">A14... Dieliminasi</span>
-                        </div>
-
-                        <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200">
-                          <span className="text-[10px] font-bold text-amber-700 uppercase tracking-wider block">Tgl ≥ Hari Ini</span>
-                          <div className="text-sm font-black text-amber-800 mt-0.5">{matchingResult.eliminatedSameDayOrFutureCount.toLocaleString('id-ID')}</div>
-                          <span className="text-[9.5px] text-amber-600 font-semibold">Dieliminasi (H-1)</span>
-                        </div>
-
-                        <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200">
-                          <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Siap Injeksi</span>
-                          <div className="text-sm font-black text-slate-900 mt-0.5">{(matchingResult.sopBalanced?.length || 0).toLocaleString('id-ID')}</div>
-                          <span className="text-[9.5px] text-slate-400 font-semibold">SOP 50/50</span>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Review & Preview Tab Table */}
-                    {(matchingResult.matched.length > 0 || matchingResult.unmatchedSmg.length > 0 || matchingResult.nonSmgRows.length > 0 || matchingResult.noResponseRows.length > 0 || matchingResult.eliminatedBadRatingCount > 0 || matchingResult.eliminatedRealMonitCount > 0 || matchingResult.eliminatedAlarmCount > 0 || matchingResult.eliminatedSameDayOrFutureCount > 0) && (
-                      <div className="space-y-2.5 p-3.5 bg-slate-50/80 rounded-2xl border border-slate-200">
-                        {/* Table Toolbar */}
-                        <div className="space-y-2.5">
-                          {/* Top Row: Primary Data Tabs & Search Input */}
-                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                            {/* Primary Dataset Navigation */}
-                            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 scrollbar-none">
-                              <button
-                                type="button"
-                                onClick={() => setPreviewFilterTab('sop_balanced')}
-                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap shadow-2xs ${previewFilterTab === 'sop_balanced'
-                                  ? 'bg-slate-900 text-white ring-1 ring-slate-900'
-                                  : 'bg-white text-slate-700 hover:bg-slate-100 hover:text-slate-900 border border-slate-200'
-                                  }`}
-                              >
-                                <span>🎯 SOP 50/50 Seimbang</span>
-                                <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${previewFilterTab === 'sop_balanced'
-                                  ? 'bg-emerald-500 text-white'
-                                  : 'bg-slate-100 text-slate-600'
-                                  }`}>
-                                  {(matchingResult.sopBalanced?.length || 0).toLocaleString('id-ID')}
-                                </span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => setPreviewFilterTab('matched')}
-                                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${previewFilterTab === 'matched'
-                                  ? 'bg-slate-800 text-white shadow-xs'
-                                  : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
-                                  }`}
-                              >
-                                <span>Semua Matched</span>
-                                <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${previewFilterTab === 'matched' ? 'bg-slate-700 text-white' : 'bg-slate-100 text-slate-600'
-                                  }`}>
-                                  {matchingResult.matched.length.toLocaleString('id-ID')}
-                                </span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => setPreviewFilterTab('unmatched')}
-                                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${previewFilterTab === 'unmatched'
-                                  ? 'bg-slate-800 text-white shadow-xs'
-                                  : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
-                                  }`}
-                              >
-                                <span>Unmatched</span>
-                                <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${previewFilterTab === 'unmatched' ? 'bg-slate-700 text-white' : 'bg-slate-100 text-slate-600'
-                                  }`}>
-                                  {matchingResult.unmatchedSmg.length.toLocaleString('id-ID')}
-                                </span>
-                              </button>
+                        <button
+                          type="button"
+                          onClick={() => setPreviewFilterTab('unmatched')}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${previewFilterTab === 'unmatched'
+                            ? 'bg-slate-800 text-white shadow-xs'
+                            : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
+                            }`}
+                        >
+                          <span>Dikecualikan (BO/Dialihkan)</span>
+                          <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${previewFilterTab === 'unmatched' ? 'bg-slate-700 text-white' : 'bg-slate-100 text-slate-600'
+                            }`}>
+                            {matchingResult.unmatchedSmg.length.toLocaleString('id-ID')}
+                          </span>
+                        </button>
 
                               <button
                                 type="button"
@@ -9837,25 +9680,10 @@ export const AutoDistribution = () => {
                                   ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs ring-2 ring-emerald-300'
                                   : 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
                                   }`}
-                                title="Filter & tampilkan seluruh tiket iChat MyIcon+ beserta Ref iCRM-nya"
+                                title="Filter & tampilkan seluruh tiket iChat Digilive All (4 sub-layanan)"
                               >
                                 <span className={`w-1.5 h-1.5 rounded-full ${previewBakuFilter === 'ICHAT' ? 'bg-white' : 'bg-emerald-500 animate-pulse'}`} />
                                 <span>Tiket iChat: {matchingResult.ichatPelangganCount.toLocaleString('id-ID')}</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setPreviewBakuFilter(prev => prev === 'OMNI' ? 'ALL' : 'OMNI');
-                                  setPreviewRowLimit(100);
-                                }}
-                                className={`px-2 py-1 rounded-md border font-bold transition cursor-pointer ${previewBakuFilter === 'OMNI'
-                                  ? 'bg-purple-600 text-white border-purple-700 shadow-xs'
-                                  : 'bg-purple-50 text-purple-800 border-purple-200 hover:bg-purple-100'
-                                  }`}
-                                title="Filter hanya tiket Omni"
-                              >
-                                Omni: {(matchingResult.omniNonPelangganCount + matchingResult.omniPelangganCount).toLocaleString('id-ID')}
                               </button>
 
                               <button
@@ -10057,9 +9885,7 @@ export const AutoDistribution = () => {
                                             <td className="py-2 px-3 whitespace-nowrap">
                                               <span className={`font-mono text-[10px] font-bold px-1.5 py-0.5 rounded border ${isIchatRow
                                                 ? (highlightIchat ? 'bg-emerald-600 text-white border-emerald-700 shadow-2xs' : 'bg-emerald-100 text-emerald-800 border-emerald-200')
-                                                : meta.bakuType === 'OMNI'
-                                                  ? 'bg-purple-100 text-purple-800 border-purple-200'
-                                                  : 'bg-blue-100 text-blue-800 border-blue-200'
+                                                : 'bg-blue-100 text-blue-800 border-blue-200'
                                                 }`}>
                                                 {isIchatRow && highlightIchat ? '★ ' : ''}{meta.bakuLabel || meta.source || 'iCRM'}
                                               </span>
@@ -10077,7 +9903,7 @@ export const AutoDistribution = () => {
                                                   ) : (
                                                     <span className="text-slate-400 font-mono">-</span>
                                                   )}
-                                                  {meta.bakuType === 'ICHAT' && meta.omniId && <span className="text-purple-700">Omni: #{meta.omniId}</span>}
+                                                  {meta.ichatSubService && <span className="text-emerald-700 font-semibold">{meta.ichatSubService}</span>}
                                                 </div>
                                               ) : (
                                                 meta.icrmId && meta.icrmId !== (meta.bakuId || row.ticket_id) ? (
@@ -10273,10 +10099,10 @@ export const AutoDistribution = () => {
                             >
                               <div className="font-semibold text-slate-900 flex items-center gap-1.5">
                                 <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                                SOP Digilive 50/50 Seimbang
+                                Pool Unified 2027 (iChat + iCRM)
                               </div>
                               <p className="text-[10.5px] text-slate-500 mt-1">
-                                Menginjeksi <strong>{(matchingResult.sopBalanced?.length || 0).toLocaleString('id-ID')} tiket</strong> (50% Ticket IChat + 50% Ticket Omni + Cadangan + 6 Kanal iCRM). Tiket Bad Rating, Real Monit & Non-CSO Alarm (A14...) telah dieliminasi.
+                                Menginjeksi <strong>{(matchingResult.sopBalanced?.length || 0).toLocaleString('id-ID')} tiket</strong> (iChat Digilive All 4 kanal + iCRM Non-Digilive tanpa Back Office). Tiket Bad Rating, Real Monit &amp; Non-CSO Alarm (A...) telah dieliminasi.
                               </p>
                             </button>
 
@@ -10330,12 +10156,10 @@ export const AutoDistribution = () => {
                               <option value="Auto">Auto (Semua Saluran CRM / Multi-Channel Detect)</option>
                               <optgroup label="── Override Manual (Paksa 1 Saluran) ──">
                                 <option value="Inbound">Inbound (Voice / Telepon)</option>
-                                <option value="Digilive">Digilive (Live Chat MyIcon+)</option>
-                                <option value="Socmed">Socmed (Social Media DM)</option>
+                                <option value="Digilive">Digilive All (iChat 4 Sub-Layanan)</option>
                                 <option value="Email">Email (Email Inbound)</option>
                                 <option value="Email Outbound">Email Outbound</option>
                                 <option value="Outbound Call">Outbound Call</option>
-                                <option value="Back Office">Back Office (Ketepatan Eskalasi BO)</option>
                               </optgroup>
                             </select>
                           </div>
@@ -10427,7 +10251,7 @@ export const AutoDistribution = () => {
                     <button
                       type="button"
                       onClick={resetImport}
-                      disabled={importing || (!icrmFile && !omniFile && !ichatFile && !omniBadRatingFile && !ichatBadRatingFile)}
+                      disabled={importing || (!icrmFile && !ichatFile && !ichatBadRatingFile)}
                       className="px-3 py-2 rounded-xl text-xs font-bold text-slate-500 hover:text-rose-600 hover:bg-slate-100 cursor-pointer disabled:opacity-30 transition flex items-center gap-1.5"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
@@ -10452,7 +10276,7 @@ export const AutoDistribution = () => {
                             ? (matchingResult.sopBalanced?.length || 0) === 0
                             : injectSelection === 'matched_only'
                               ? matchingResult.matched.length === 0
-                              : (matchingResult.totalOmniSmg === 0 && parsedRows.length === 0))
+                              : (matchingResult.matched.length === 0 && parsedRows.length === 0))
                         }
                         className="px-5 py-2.5 rounded-xl bg-[#0F2744] hover:bg-[#1A365D] text-white font-bold text-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 shadow-xs transition"
                       >
@@ -10470,11 +10294,11 @@ export const AutoDistribution = () => {
                                   ? (matchingResult.sopBalanced?.length || 0)
                                   : injectSelection === 'matched_only'
                                     ? matchingResult.matched.length
-                                    : (matchingResult.totalOmniSmg || parsedRows.length);
+                                    : (matchingResult.matched.length || parsedRows.length);
                                 const label = injectSelection === 'sop_digilive_balanced'
-                                  ? 'SOP Digilive 50/50'
+                                  ? 'Unified 2027'
                                   : injectSelection === 'matched_only'
-                                    ? 'Matched'
+                                    ? 'Valid'
                                     : 'Semua SMG';
                                 return count > 0
                                   ? `Injeksi ${count.toLocaleString('id-ID')} Tiket (${label})`
@@ -10491,7 +10315,7 @@ export const AutoDistribution = () => {
               document.body
             )}
 
-            {/* 1.1 Modal SPV: Monitoring Tiket Bad Rating (Omni & iChat) */}
+            {/* 1.1 Modal SPV: Monitoring Tiket Bad Rating iChat */}
             {spvBadRatingModalOpen && createPortal(
               <div className="fixed inset-0 top-0 left-0 right-0 bottom-0 w-screen h-screen min-h-[100dvh] z-[99999] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/75 backdrop-blur-xs animate-in fade-in duration-150">
                 <div className="bg-white rounded-t-3xl sm:rounded-3xl max-w-5xl w-full max-h-[94dvh] sm:max-h-[92vh] shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
@@ -10504,7 +10328,7 @@ export const AutoDistribution = () => {
                       <div>
                         <div className="flex items-center gap-2">
                           <h3 className="font-bold text-slate-900 text-sm sm:text-base">
-                            Monitoring Tiket Bad Rating (Omni & iChat)
+                            Monitoring Tiket Bad Rating (iChat Digilive All)
                           </h3>
                           <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
                             Supervisor Mutu
@@ -10527,11 +10351,11 @@ export const AutoDistribution = () => {
                   {/* Modal Body */}
                   <div className="p-4 sm:p-6 overflow-y-auto space-y-4 flex-1">
                     {/* KPI Metrics */}
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                       <div className="p-3 bg-white rounded-xl border border-slate-200 shadow-2xs">
                         <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Total Bad Rating</span>
                         <div className="text-lg font-black text-slate-900 mt-0.5">{spvBadRatingStats.total_all || 0}</div>
-                        <span className="text-[9.5px] text-slate-400">Omni & iChat</span>
+                        <span className="text-[9.5px] text-slate-400">iChat (Low CSAT 1–2)</span>
                       </div>
                       <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 shadow-2xs">
                         <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider block">Teridentifikasi di QA</span>
@@ -10541,17 +10365,12 @@ export const AutoDistribution = () => {
                       <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 shadow-2xs">
                         <span className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">Belum Disampling</span>
                         <div className="text-lg font-black text-slate-800 mt-0.5">{spvBadRatingStats.total_unmatched || 0}</div>
-                        <span className="text-[9.5px] text-slate-400">Dieleminasi Otomatis</span>
-                      </div>
-                      <div className="p-3 bg-purple-50 rounded-xl border border-purple-200 shadow-2xs">
-                        <span className="text-[10px] font-bold text-purple-800 uppercase tracking-wider block">Bad Rating Omni</span>
-                        <div className="text-lg font-black text-purple-900 mt-0.5">{spvBadRatingStats.total_omni || 0}</div>
-                        <span className="text-[9.5px] text-purple-700">Kanal Omni</span>
+                        <span className="text-[9.5px] text-slate-400">Dieliminasi Otomatis</span>
                       </div>
                       <div className="p-3 bg-sky-50 rounded-xl border border-sky-200 shadow-2xs">
                         <span className="text-[10px] font-bold text-sky-800 uppercase tracking-wider block">Bad Rating iChat</span>
                         <div className="text-lg font-black text-sky-900 mt-0.5">{spvBadRatingStats.total_ichat || 0}</div>
-                        <span className="text-[9.5px] text-sky-700">Live Chat MyIcon+</span>
+                        <span className="text-[9.5px] text-sky-700">Live Chat &amp; Medsos iChat</span>
                       </div>
                     </div>
 
@@ -10569,7 +10388,6 @@ export const AutoDistribution = () => {
                           className="p-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold focus:ring-1 focus:ring-amber-500 focus:outline-hidden"
                         >
                           <option value="ALL">Semua Kanal</option>
-                          <option value="OMNI">Omni</option>
                           <option value="ICHAT">iChat</option>
                         </select>
                         <button
@@ -11774,7 +11592,7 @@ export const AutoDistribution = () => {
             {/* 6. MODAL DISTRIBUSI HARIAN & KUSTOMISASI KOMPOSISI PER BULAN */}
             {showDailyDistModal && isSupervisor && createPortal(
               <div className="fixed inset-0 top-0 left-0 right-0 bottom-0 w-screen h-screen min-h-[100dvh] z-[99999] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/75 backdrop-blur-xs animate-in fade-in duration-150">
-                <div className="bg-white rounded-t-3xl sm:rounded-3xl max-w-xl w-full shadow-2xl border border-slate-200 flex flex-col overflow-hidden max-h-[92dvh] sm:max-h-[90vh]">
+                <div className="bg-white rounded-t-3xl sm:rounded-3xl max-w-2xl w-full shadow-2xl border border-slate-200 flex flex-col overflow-hidden max-h-[92dvh] sm:max-h-[90vh]">
                   {/* Modal Header */}
                   <div className="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between shrink-0 bg-white">
                     <div className="flex items-center gap-2.5">
@@ -11813,10 +11631,10 @@ export const AutoDistribution = () => {
                         <Info className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
                         <div>
                           <span>
-                            <strong>Skema Default Baru (14/Hari • 145 Under-Team/2-Week):</strong> Digilive (MyIcon) <strong>10/hr</strong> + Inbound <strong>3/hr</strong> (=13 Bucket) + <strong>1/hr DM/Sosmed</strong> (2W Awal Tgl 1–15 Full DM, 2W Akhir Tgl 16–Akhir Full Sosmed).
+                            <strong>Formula 2027 (Merata 2x/CSO • Tanpa Back Office):</strong> Digilive All bersumber dari <strong>iChat</strong> (<strong>I-Chat</strong>, <strong>Layanan DM</strong>, <strong>Comment Instagram</strong>, <strong>Google Play</strong> — patuh kunci SPV S.1/S.2).
                           </span>
                           <span className="block text-[10.5px] text-blue-800/80 mt-0.5">
-                            Total 161 CSO / 11 HK: <strong>Email</strong> masuk Under-Team (kondisional max 1/hr, wajib min 1x s/d Tgl 15), <strong>BO &amp; OB</strong> di luar Under-Team 145 (kondisional max 1/hr jika diupload).
+                            Non-Digilive bersumber dari <strong>iCRM</strong> (<strong>Inbound</strong>, <strong>Email</strong>, <strong>Outbound Call</strong>). Setiap CSO wajib 1x Tgl 1–15 (S.1) &amp; 1x Tgl 16–31 (S.2).
                           </span>
                         </div>
                       </div>
@@ -11824,7 +11642,7 @@ export const AutoDistribution = () => {
                         type="button"
                         onClick={handleResetCompositionToDefault}
                         className="px-2.5 py-1 rounded-lg bg-white hover:bg-blue-100/50 text-blue-800 border border-blue-200 text-[11px] font-bold shrink-0 transition cursor-pointer shadow-2xs self-end sm:self-center"
-                        title="Kembalikan ke Standar Default Baru (14 Bucket: 10 Digilive + 3 Inbound + 1 DM/Sosmed + Kondisional Email)"
+                        title="Kembalikan ke Standar Formula 2027 (14 Bucket: I-Chat, Layanan DM, Comment IG, Google Play + Inbound)"
                       >
                         Reset Standar (14)
                       </button>
@@ -11847,9 +11665,9 @@ export const AutoDistribution = () => {
 
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                         {[
-                          { total: 14, title: '⭐ 14 Tiket', sub: 'Default (10+3+1 DM/Sos)' },
+                          { total: 14, title: '⭐ 14 Tiket', sub: 'Default 2027 (4 iChat + IB)' },
                           { total: 13, title: '13 Tiket Base', sub: '10 Digilive + 3 Inbound' },
-                          { total: 15, title: '15 Tiket', sub: 'Target Ekstra' },
+                          { total: 15, title: '15 Tiket', sub: 'Target Ekstra 2027' },
                           { total: 20, title: '20 Tiket', sub: 'Volume Maksimal' },
                         ].map((preset) => {
                           const isActive = dailyTotalPerQa === preset.total;
@@ -11858,14 +11676,14 @@ export const AutoDistribution = () => {
                               key={preset.total}
                               type="button"
                               onClick={() => handleApplyPresetQuota(preset.total)}
-                              className={`px-2.5 py-2 rounded-xl text-left cursor-pointer transition border flex flex-col justify-center ${
+                              className={`px-3 py-2 rounded-xl text-left cursor-pointer transition border flex flex-col justify-center ${
                                 isActive
                                   ? 'bg-blue-600 text-white border-blue-600 shadow-sm ring-2 ring-blue-300/70'
                                   : 'bg-white hover:bg-slate-100/80 text-slate-700 border-slate-200 hover:border-slate-300'
                               }`}
                             >
                               <span className="text-xs font-extrabold leading-tight">{preset.title}</span>
-                              <span className={`text-[10px] mt-0.5 leading-tight truncate ${isActive ? 'text-blue-100 font-semibold' : 'text-slate-500 font-medium'}`}>
+                              <span className={`text-[10px] mt-0.5 leading-snug ${isActive ? 'text-blue-100 font-semibold' : 'text-slate-500 font-medium'}`}>
                                 {preset.sub}
                               </span>
                             </button>
@@ -11950,269 +11768,286 @@ export const AutoDistribution = () => {
 
                       {compositionTab === 'layanan' ? (
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                          {/* 1. INBOUND */}
-                          <div className="p-2.5 rounded-2xl border border-sky-200 bg-sky-50/40 flex items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <span className="w-2 h-2 rounded-full bg-sky-500 shrink-0"></span>
-                                <strong className="text-xs font-bold text-slate-900 truncate">1. INBOUND</strong>
-                              </div>
-                              <p className="text-[10px] text-slate-500 truncate">Telepon 123 • 3/hr Nama Beda</p>
-                            </div>
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => handleStepService('INBOUND', -1)}
-                                className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
-                              >
-                                -
-                              </button>
-                              <input
-                                type="number"
-                                min="0"
-                                max="50"
-                                value={dailyServiceComposition.INBOUND ?? 3}
-                                onChange={(e) => handleServiceChange('INBOUND', e.target.value)}
-                                className="w-11 h-7 text-center font-mono font-bold text-xs bg-white border border-sky-300 rounded-lg focus:ring-1 focus:ring-sky-500 focus:outline-none"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => handleStepService('INBOUND', 1)}
-                                className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
-                              >
-                                +
-                              </button>
-                            </div>
-                          </div>
-
-                          {/* 2. EMAIL */}
-                          <div className="p-2.5 rounded-2xl border border-violet-200 bg-violet-50/40 flex items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <span className="w-2 h-2 rounded-full bg-violet-500 shrink-0"></span>
-                                <strong className="text-xs font-bold text-slate-900 truncate">2. EMAIL</strong>
-                                <span className="px-1.5 py-0.2 rounded text-[8.5px] font-bold bg-violet-100 text-violet-800 shrink-0">Kondisional 1/hr</span>
-                              </div>
-                              <p className="text-[10px] text-slate-500 truncate">Under-Team • Sebar Hari ≤ Tgl 15</p>
-                            </div>
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => handleStepService('EMAIL', -1)}
-                                className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
-                              >
-                                -
-                              </button>
-                              <input
-                                type="number"
-                                min="0"
-                                max="50"
-                                value={dailyServiceComposition.EMAIL ?? 1}
-                                onChange={(e) => handleServiceChange('EMAIL', e.target.value)}
-                                className="w-11 h-7 text-center font-mono font-bold text-xs bg-white border border-violet-300 rounded-lg focus:ring-1 focus:ring-violet-500 focus:outline-none"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => handleStepService('EMAIL', 1)}
-                                className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
-                              >
-                                +
-                              </button>
-                            </div>
-                          </div>
-
-                          {/* 3. DIGI DM */}
-                          <div className="p-2.5 rounded-2xl border border-cyan-200 bg-cyan-50/40 flex items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <span className="w-2 h-2 rounded-full bg-cyan-500 shrink-0"></span>
-                                <strong className="text-xs font-bold text-slate-900 truncate">3. DIGI DM</strong>
-                                <span className="px-1.5 py-0.2 rounded text-[8.5px] font-bold bg-cyan-100 text-cyan-800 shrink-0">2W Awal</span>
-                              </div>
-                              <p className="text-[10px] text-slate-500 truncate">Tgl 1–15 Full DM • 1/hr Nama Beda</p>
-                            </div>
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => handleStepService('DIGI DM', -1)}
-                                className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
-                              >
-                                -
-                              </button>
-                              <input
-                                type="number"
-                                min="0"
-                                max="50"
-                                value={dailyServiceComposition['DIGI DM'] ?? 2}
-                                onChange={(e) => handleServiceChange('DIGI DM', e.target.value)}
-                                className="w-11 h-7 text-center font-mono font-bold text-xs bg-white border border-cyan-300 rounded-lg focus:ring-1 focus:ring-cyan-500 focus:outline-none"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => handleStepService('DIGI DM', 1)}
-                                className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
-                              >
-                                +
-                              </button>
-                            </div>
-                          </div>
-
-                          {/* 4. SOSMED */}
-                          <div className="p-2.5 rounded-2xl border border-pink-200 bg-pink-50/40 flex items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <span className="w-2 h-2 rounded-full bg-pink-500 shrink-0"></span>
-                                <strong className="text-xs font-bold text-slate-900 truncate">4. SOSMED</strong>
-                                <span className="px-1.5 py-0.2 rounded text-[8.5px] font-bold bg-pink-100 text-pink-800 shrink-0">2W Akhir</span>
-                              </div>
-                              <p className="text-[10px] text-slate-500 truncate">Tgl 16–Akhir Full Sosmed • 1/hr</p>
-                            </div>
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => handleStepService('SOSMED', -1)}
-                                className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
-                              >
-                                -
-                              </button>
-                              <input
-                                type="number"
-                                min="0"
-                                max="50"
-                                value={dailyServiceComposition.SOSMED ?? 2}
-                                onChange={(e) => handleServiceChange('SOSMED', e.target.value)}
-                                className="w-11 h-7 text-center font-mono font-bold text-xs bg-white border border-pink-300 rounded-lg focus:ring-1 focus:ring-pink-500 focus:outline-none"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => handleStepService('SOSMED', 1)}
-                                className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
-                              >
-                                +
-                              </button>
-                            </div>
-                          </div>
-
-                          {/* 5. MYICON */}
-                          <div className="p-2.5 rounded-2xl border border-emerald-200 bg-emerald-50/40 flex items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
+                          {/* 1. I-CHAT (MyIconnet) */}
+                          <div className="p-3 rounded-2xl border border-emerald-200 bg-emerald-50/40 flex flex-col justify-between gap-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 min-w-0">
                                 <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
-                                <strong className="text-xs font-bold text-slate-900 truncate">5. MYICON</strong>
-                                <span className="px-1.5 py-0.2 rounded text-[8.5px] font-bold bg-emerald-100 text-emerald-800 shrink-0">10/hari</span>
+                                <strong className="text-xs font-bold text-slate-900">1. I-CHAT</strong>
                               </div>
-                              <p className="text-[10px] text-slate-500 truncate">Digilive iChat • 10 Nama Beda/hr</p>
+                              <span className="px-2 py-0.5 rounded-md text-[9.5px] font-bold bg-emerald-100 text-emerald-800 shrink-0">MyIconnet</span>
                             </div>
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => handleStepService('MYICON', -1)}
-                                className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
-                              >
-                                -
-                              </button>
-                              <input
-                                type="number"
-                                min="0"
-                                max="50"
-                                value={dailyServiceComposition.MYICON ?? 2}
-                                onChange={(e) => handleServiceChange('MYICON', e.target.value)}
-                                className="w-11 h-7 text-center font-mono font-bold text-xs bg-white border border-emerald-300 rounded-lg focus:ring-1 focus:ring-emerald-500 focus:outline-none"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => handleStepService('MYICON', 1)}
-                                className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
-                              >
-                                +
-                              </button>
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="text-[10.5px] text-slate-600 leading-tight">Digilive iChat • Mengacu S.1/S.2</p>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleStepService('I-CHAT', -1)}
+                                  className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
+                                >
+                                  -
+                                </button>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max="50"
+                                  value={dailyServiceComposition['I-CHAT'] ?? 7}
+                                  onChange={(e) => handleServiceChange('I-CHAT', e.target.value)}
+                                  className="w-11 h-7 text-center font-mono font-bold text-xs bg-white border border-emerald-300 rounded-lg focus:ring-1 focus:ring-emerald-500 focus:outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleStepService('I-CHAT', 1)}
+                                  className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
+                                >
+                                  +
+                                </button>
+                              </div>
                             </div>
                           </div>
 
-                          {/* 6. OUTBOND */}
-                          <div className="p-2.5 rounded-2xl border border-amber-200 bg-amber-50/40 flex items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0"></span>
-                                <strong className="text-xs font-bold text-slate-900 truncate">6. OUTBOND</strong>
+                          {/* 2. LAYANAN DM (Instagram) */}
+                          <div className="p-3 rounded-2xl border border-cyan-200 bg-cyan-50/40 flex flex-col justify-between gap-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="w-2 h-2 rounded-full bg-cyan-500 shrink-0"></span>
+                                <strong className="text-xs font-bold text-slate-900">2. LAYANAN DM</strong>
                               </div>
-                              <p className="text-[10px] text-slate-500 truncate">Panggilan Keluar OBC</p>
+                              <span className="px-2 py-0.5 rounded-md text-[9.5px] font-bold bg-cyan-100 text-cyan-800 shrink-0">Instagram</span>
                             </div>
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => handleStepService('OUTBOND', -1)}
-                                className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
-                              >
-                                -
-                              </button>
-                              <input
-                                type="number"
-                                min="0"
-                                max="50"
-                                value={dailyServiceComposition.OUTBOND ?? 2}
-                                onChange={(e) => handleServiceChange('OUTBOND', e.target.value)}
-                                className="w-11 h-7 text-center font-mono font-bold text-xs bg-white border border-amber-300 rounded-lg focus:ring-1 focus:ring-amber-500 focus:outline-none"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => handleStepService('OUTBOND', 1)}
-                                className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
-                              >
-                                +
-                              </button>
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="text-[10.5px] text-slate-600 leading-tight">DM Instagram • Mengacu S.1/S.2</p>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleStepService('LAYANAN DM', -1)}
+                                  className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
+                                >
+                                  -
+                                </button>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max="50"
+                                  value={dailyServiceComposition['LAYANAN DM'] ?? 2}
+                                  onChange={(e) => handleServiceChange('LAYANAN DM', e.target.value)}
+                                  className="w-11 h-7 text-center font-mono font-bold text-xs bg-white border border-cyan-300 rounded-lg focus:ring-1 focus:ring-cyan-500 focus:outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleStepService('LAYANAN DM', 1)}
+                                  className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
+                                >
+                                  +
+                                </button>
+                              </div>
                             </div>
                           </div>
 
-                          {/* 7. BACK OFFICE */}
-                          <div className="p-2.5 rounded-2xl border border-indigo-200 bg-indigo-50/40 flex items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
+                          {/* 3. COMMENT INSTAGRAM */}
+                          <div className="p-3 rounded-2xl border border-pink-200 bg-pink-50/40 flex flex-col justify-between gap-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="w-2 h-2 rounded-full bg-pink-500 shrink-0"></span>
+                                <strong className="text-xs font-bold text-slate-900">3. COMMENT INSTAGRAM</strong>
+                              </div>
+                              <span className="px-2 py-0.5 rounded-md text-[9.5px] font-bold bg-pink-100 text-pink-800 shrink-0">Instagram Comment</span>
+                            </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="text-[10.5px] text-slate-600 leading-tight">Comment IG • Mengacu S.1/S.2</p>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleStepService('COMMENT INSTAGRAM', -1)}
+                                  className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
+                                >
+                                  -
+                                </button>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max="50"
+                                  value={dailyServiceComposition['COMMENT INSTAGRAM'] ?? 1}
+                                  onChange={(e) => handleServiceChange('COMMENT INSTAGRAM', e.target.value)}
+                                  className="w-11 h-7 text-center font-mono font-bold text-xs bg-white border border-pink-300 rounded-lg focus:ring-1 focus:ring-pink-500 focus:outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleStepService('COMMENT INSTAGRAM', 1)}
+                                  className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
+                                >
+                                  +
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* 4. GOOGLE PLAY (Play Store Review) */}
+                          <div className="p-3 rounded-2xl border border-indigo-200 bg-indigo-50/40 flex flex-col justify-between gap-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 min-w-0">
                                 <span className="w-2 h-2 rounded-full bg-indigo-500 shrink-0"></span>
-                                <strong className="text-xs font-bold text-slate-900 truncate">7. BACK OFFICE</strong>
+                                <strong className="text-xs font-bold text-slate-900">4. GOOGLE PLAY</strong>
                               </div>
-                              <p className="text-[10px] text-slate-500 truncate">Penanganan Tiket Eskalasi BO</p>
+                              <span className="px-2 py-0.5 rounded-md text-[9.5px] font-bold bg-indigo-100 text-indigo-800 shrink-0">Play Store</span>
                             </div>
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => handleStepService('BACK OFFICE', -1)}
-                                className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
-                              >
-                                -
-                              </button>
-                              <input
-                                type="number"
-                                min="0"
-                                max="50"
-                                value={dailyServiceComposition['BACK OFFICE'] ?? 2}
-                                onChange={(e) => handleServiceChange('BACK OFFICE', e.target.value)}
-                                className="w-11 h-7 text-center font-mono font-bold text-xs bg-white border border-indigo-300 rounded-lg focus:ring-1 focus:ring-indigo-500 focus:outline-none"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => handleStepService('BACK OFFICE', 1)}
-                                className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
-                              >
-                                +
-                              </button>
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="text-[10.5px] text-slate-600 leading-tight">Play Store Review • Mengacu S.1/S.2</p>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleStepService('GOOGLE PLAY', -1)}
+                                  className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
+                                >
+                                  -
+                                </button>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max="50"
+                                  value={dailyServiceComposition['GOOGLE PLAY'] ?? 1}
+                                  onChange={(e) => handleServiceChange('GOOGLE PLAY', e.target.value)}
+                                  className="w-11 h-7 text-center font-mono font-bold text-xs bg-white border border-indigo-300 rounded-lg focus:ring-1 focus:ring-indigo-500 focus:outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleStepService('GOOGLE PLAY', 1)}
+                                  className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
+                                >
+                                  +
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* 5. INBOUND */}
+                          <div className="p-3 rounded-2xl border border-sky-200 bg-sky-50/40 flex flex-col justify-between gap-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="w-2 h-2 rounded-full bg-sky-500 shrink-0"></span>
+                                <strong className="text-xs font-bold text-slate-900">5. INBOUND</strong>
+                              </div>
+                              <span className="px-2 py-0.5 rounded-md text-[9.5px] font-bold bg-sky-100 text-sky-800 shrink-0">Non-Digilive</span>
+                            </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="text-[10.5px] text-slate-600 leading-tight">iCRM • Telepon 123</p>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleStepService('INBOUND', -1)}
+                                  className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
+                                >
+                                  -
+                                </button>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max="50"
+                                  value={dailyServiceComposition.INBOUND ?? 3}
+                                  onChange={(e) => handleServiceChange('INBOUND', e.target.value)}
+                                  className="w-11 h-7 text-center font-mono font-bold text-xs bg-white border border-sky-300 rounded-lg focus:ring-1 focus:ring-sky-500 focus:outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleStepService('INBOUND', 1)}
+                                  className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
+                                >
+                                  +
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* 6. EMAIL */}
+                          <div className="p-3 rounded-2xl border border-violet-200 bg-violet-50/40 flex flex-col justify-between gap-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="w-2 h-2 rounded-full bg-violet-500 shrink-0"></span>
+                                <strong className="text-xs font-bold text-slate-900">6. EMAIL</strong>
+                              </div>
+                              <span className="px-2 py-0.5 rounded-md text-[9.5px] font-bold bg-violet-100 text-violet-800 shrink-0">Non-Digilive</span>
+                            </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="text-[10.5px] text-slate-600 leading-tight">Email Inbound &amp; Outbound (iCRM)</p>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleStepService('EMAIL', -1)}
+                                  className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
+                                >
+                                  -
+                                </button>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max="50"
+                                  value={dailyServiceComposition.EMAIL ?? 0}
+                                  onChange={(e) => handleServiceChange('EMAIL', e.target.value)}
+                                  className="w-11 h-7 text-center font-mono font-bold text-xs bg-white border border-violet-300 rounded-lg focus:ring-1 focus:ring-violet-500 focus:outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleStepService('EMAIL', 1)}
+                                  className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
+                                >
+                                  +
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* 7. OUTBOND */}
+                          <div className="p-3 rounded-2xl border border-amber-200 bg-amber-50/40 flex flex-col justify-between gap-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0"></span>
+                                <strong className="text-xs font-bold text-slate-900">7. OUTBOND</strong>
+                              </div>
+                              <span className="px-2 py-0.5 rounded-md text-[9.5px] font-bold bg-amber-100 text-amber-800 shrink-0">Non-Digilive</span>
+                            </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="text-[10.5px] text-slate-600 leading-tight">Outbound Call / OBC (iCRM)</p>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleStepService('OUTBOND', -1)}
+                                  className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
+                                >
+                                  -
+                                </button>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max="50"
+                                  value={dailyServiceComposition.OUTBOND ?? 0}
+                                  onChange={(e) => handleServiceChange('OUTBOND', e.target.value)}
+                                  className="w-11 h-7 text-center font-mono font-bold text-xs bg-white border border-amber-300 rounded-lg focus:ring-1 focus:ring-amber-500 focus:outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleStepService('OUTBOND', 1)}
+                                  className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer shadow-2xs"
+                                >
+                                  +
+                                </button>
+                              </div>
                             </div>
                           </div>
 
                           {/* Ringkasan Total 7 Layanan (Penyeimbang Grid 4x2) */}
-                          <div className="p-2.5 rounded-2xl border border-dashed border-slate-300 bg-slate-50/80 flex items-center justify-between gap-2">
+                          <div className="p-3 rounded-2xl border border-dashed border-slate-300 bg-slate-50/80 flex items-center justify-between gap-2">
                             <div className="min-w-0">
                               <div className="flex items-center gap-1.5">
                                 <span className={`w-2 h-2 rounded-full shrink-0 ${dailyServiceTotal === dailyCategoryTotal ? 'bg-emerald-500' : 'bg-amber-500'}`}></span>
-                                <strong className="text-xs font-bold text-slate-800 truncate">Total 7 Layanan</strong>
+                                <strong className="text-xs font-bold text-slate-800">Total 7 Layanan</strong>
                               </div>
-                              <p className="text-[10px] text-slate-500 truncate">
+                              <p className="text-[10.5px] text-slate-600 leading-tight mt-0.5">
                                 {dailyServiceTotal === dailyCategoryTotal
                                   ? 'Sinkron dengan 4 Kategori'
                                   : `Selisih dgn 4 Kategori (${dailyCategoryTotal})`}
                               </p>
                             </div>
-                            <span className={`px-2.5 py-1 rounded-xl font-mono font-extrabold text-xs border shrink-0 ${dailyServiceTotal === dailyCategoryTotal
+                            <span className={`px-3 py-1.5 rounded-xl font-mono font-extrabold text-xs border shrink-0 ${dailyServiceTotal === dailyCategoryTotal
                               ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                               : 'bg-amber-50 text-amber-700 border-amber-200'
                               }`}>
@@ -12265,7 +12100,7 @@ export const AutoDistribution = () => {
                                   type="button"
                                   onClick={() => setRespectServiceInCategory(true)}
                                   className={`px-2 py-0.5 rounded-md transition cursor-pointer ${respectServiceInCategory ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'}`}
-                                  title="Patuhi batas kuota pada tab 7 Layanan (mis. 3 Inbound, 1 Email, 7 Myicon)"
+                                  title="Patuhi batas kuota pada tab 7 Layanan (I-Chat, Layanan DM, Comment IG, Google Play, Inbound, Email, Outbond)"
                                 >
                                   Ikuti 7 Layanan
                                 </button>
@@ -12273,7 +12108,7 @@ export const AutoDistribution = () => {
                                   type="button"
                                   onClick={() => setRespectServiceInCategory(false)}
                                   className={`px-2 py-0.5 rounded-md transition cursor-pointer ${!respectServiceInCategory ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'}`}
-                                  title="Buka semua layanan (Myicon, Inbound, Email, Sosmed, Digi DM, BO) untuk memenuhi kategori & sub-kategori"
+                                  title="Buka semua 7 layanan aktif 2027 (tanpa Back Office) untuk memenuhi kategori & sub-kategori"
                                 >
                                   Semua Layanan
                                 </button>
@@ -12657,8 +12492,8 @@ export const AutoDistribution = () => {
                             const newDate = e.target.value;
                             setDailyTargetDate(newDate);
                             fetchQaRoster(newDate);
-                            if (icrmRows.length > 0 || omniRows.length > 0 || ichatRows.length > 0) {
-                              executeTriMatching(icrmRows, omniRows, ichatRows, omniBadRatingRows, ichatBadRatingRows, realMonitEliminationKeys, newDate);
+                            if (icrmRows.length > 0 || ichatRows.length > 0) {
+                              executeTriMatching(icrmRows, ichatRows, ichatBadRatingRows, realMonitEliminationKeys, newDate);
                             }
                           }}
                           className="w-full p-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-900 focus:ring-1 focus:ring-blue-500 focus:outline-none"
@@ -13067,9 +12902,9 @@ export const AutoDistribution = () => {
                     {/* Kebijakan Sampling Per CSO & Skema Under-Team 145 */}
                     <div className="p-3 bg-purple-50 border border-purple-200 rounded-xl space-y-2">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                        <div className="text-[11px] font-bold text-purple-950 flex items-center gap-1.5">
+                          <div className="text-[11px] font-bold text-purple-950 flex items-center gap-1.5">
                           <Target className="w-3.5 h-3.5 text-purple-600 flex-shrink-0" />
-                          <span>Skema Sampling Under-Team 145 Q-Apps (2W Awal + 2W Akhir = 290/QA)</span>
+                          <span>Skema Pemerataan Formula 2027 (2x / CSO Aktif: Target 1 S.1 + Target 2 S.2)</span>
                         </div>
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <button
@@ -13104,12 +12939,12 @@ export const AutoDistribution = () => {
                           <span className="text-[9.5px] text-sky-700">28 CSO × 1x/2-Week</span>
                         </div>
                         <div className="p-2 bg-white rounded-lg border border-pink-200 text-pink-900 font-semibold text-center">
-                          <strong>DM/SOSMED: 1/hr</strong><br />
-                          <span className="text-[9.5px] text-pink-700">2W Awal DM • 2W Akhir Sosmed</span>
+                          <strong>4 KANAL iCHAT</strong><br />
+                          <span className="text-[9.5px] text-pink-700">I-Chat • DM • Comment IG • GPlay</span>
                         </div>
                         <div className="p-2 bg-white rounded-lg border border-amber-200 text-amber-900 font-semibold text-center">
-                          <strong>EMAIL / BO / OB</strong><br />
-                          <span className="text-[9.5px] text-amber-700">Kondisional Sebar ≤ Tgl 15</span>
+                          <strong>INBOUND / EMAIL / OBC</strong><br />
+                          <span className="text-[9.5px] text-amber-700">Non-Digilive (Tanpa BO) • 2x/CSO</span>
                         </div>
                       </div>
                     </div>
@@ -13221,7 +13056,7 @@ export const AutoDistribution = () => {
                             <div>
                               <span>Akumulasi Target Q-Apps W1–W5: <strong>{totalCalculated}</strong> / {targetGoal} Tiket</span>
                               <span className="text-[10px] font-normal block">
-                                Under-Team Q-Apps: <strong>{underTeamCount}</strong> (2W Awal) + <strong>{underTeamCount}</strong> (2W Akhir) = <strong>{underTeamMonthlyTarget}</strong> • Luar Q-Apps (BO &amp; OB kondisional): <strong>{externalCount}</strong>
+                                CSO Operasional 2027: <strong>{underTeamCount}</strong> (S.1 Tgl 1–15) + <strong>{underTeamCount}</strong> (S.2 Tgl 16–Akhir) = <strong>{underTeamMonthlyTarget}</strong> (Merata 2x/CSO • Tanpa BO)
                               </span>
                             </div>
                           </div>

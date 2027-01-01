@@ -35,45 +35,76 @@ class AutoDistributionEngineService
      * - BACK OFFICE & OUTBOND: Di luar Under-Team 145, kondisional max 1/hari jika file diupload (wajib <= tgl 15 & akhir)
      */
     public const DAILY_SERVICE_TARGETS = [
-        'INBOUND'     => 3,
-        'EMAIL'       => 0,
-        'DIGI DM'     => 1,
-        'SOSMED'      => 0,
-        'MYICON'      => 10,
-        'OUTBOND'     => 0,
-        'BACK OFFICE' => 0,
+        'I-CHAT'            => 9,
+        'LAYANAN DM'        => 1,
+        'COMMENT INSTAGRAM' => 0,
+        'GOOGLE PLAY'       => 0,
+        'INBOUND'           => 3,
+        'EMAIL'             => 1,
+        'OUTBOND'           => 0,
     ];
 
     public const SERVICE_QUOTA_SCHEMA_DEFAULT = [
-        'MYICON'      => ['cso_count' => 104, 'max_per_2w' => 1, 'max_per_cso' => 2, 'daily_cap' => 10, 'conditional' => false, 'in_under_team' => true],
-        'INBOUND'     => ['cso_count' => 28,  'max_per_2w' => 1, 'max_per_cso' => 2, 'daily_cap' => 3,  'conditional' => false, 'in_under_team' => true],
-        'DIGI DM'     => ['cso_count' => 11,  'max_per_2w' => 1, 'max_per_cso' => 2, 'daily_cap' => 1,  'conditional' => false, 'in_under_team' => true, 'half_period' => '2w_awal'],
-        'SOSMED'      => ['cso_count' => 11,  'max_per_2w' => 1, 'max_per_cso' => 2, 'daily_cap' => 1,  'conditional' => false, 'in_under_team' => true, 'half_period' => '2w_akhir'],
-        'EMAIL'       => ['cso_count' => 4,   'max_per_2w' => 1, 'max_per_cso' => 2, 'daily_cap' => 1,  'conditional' => true,  'in_under_team' => true],
-        'BACK OFFICE' => ['cso_count' => 8,   'max_per_2w' => 1, 'max_per_cso' => 2, 'daily_cap' => 1,  'conditional' => true,  'in_under_team' => false],
-        'OUTBOND'     => ['cso_count' => 8,   'max_per_2w' => 1, 'max_per_cso' => 2, 'daily_cap' => 1,  'conditional' => true,  'in_under_team' => false],
+        'I-CHAT'            => ['max_per_2w' => 1, 'max_per_cso' => 2, 'daily_cap' => 9, 'conditional' => false, 'in_under_team' => true],
+        'LAYANAN DM'        => ['max_per_2w' => 1, 'max_per_cso' => 2, 'daily_cap' => 1, 'conditional' => false, 'in_under_team' => true],
+        'COMMENT INSTAGRAM' => ['max_per_2w' => 1, 'max_per_cso' => 2, 'daily_cap' => 0, 'conditional' => false, 'in_under_team' => true],
+        'GOOGLE PLAY'       => ['max_per_2w' => 1, 'max_per_cso' => 2, 'daily_cap' => 0, 'conditional' => false, 'in_under_team' => true],
+        'INBOUND'           => ['max_per_2w' => 1, 'max_per_cso' => 2, 'daily_cap' => 3, 'conditional' => false, 'in_under_team' => true],
+        'EMAIL'             => ['max_per_2w' => 1, 'max_per_cso' => 2, 'daily_cap' => 1, 'conditional' => true,  'in_under_team' => true],
+        'OUTBOND'           => ['max_per_2w' => 1, 'max_per_cso' => 2, 'daily_cap' => 1, 'conditional' => true,  'in_under_team' => true],
     ];
 
     public const DAILY_TOTAL_PER_QA = 14;
     public const DAILY_TOTAL_PER_QA_BAKU = 14;
     public const DAILY_CATEGORY_TARGETS = self::DAILY_CATEGORY_TARGETS_BAKU;
-    public const MAX_PER_AGENT_PER_QA_MONTHLY = 2; // Hard Cap Global: Max 2x/bln (1x di 2W Awal + 1x di 2W Akhir), 3x Dilarang
+    public const MAX_PER_AGENT_PER_QA_MONTHLY = 2; // Hard Cap Global: Max 2x/bln (1x di Tgl 1-15 + 1x di Tgl 16-31), 3x Dilarang
 
     /**
-     * Resolve default daily service targets dynamically based on 2-week half period:
-     * 2W Awal (day <= 15): full DIGI DM (=1, SOSMED=0); 2W Akhir (day >= 16): full SOSMED (=1, DIGI DM=0).
+     * Resolve default daily service targets (2027 Unified iChat 4 Sub-Layanan + Non-Digilive tanpa Back Office).
      */
     public static function getDefaultServiceTargetsForDate(\Carbon\Carbon $date): array
     {
-        $isFirstHalf = ((int)$date->day <= 15);
+        return self::DAILY_SERVICE_TARGETS;
+    }
+
+    /**
+     * Normalisasi peta target layanan harian (mendukung 7 key 2027 maupun alias lama MYICON/DIGI DM/SOSMED; Back Office dihapus).
+     */
+    public static function normalizeServiceTargetsMap(array $svc): array
+    {
+        $u = [];
+        foreach ($svc as $k => $v) {
+            $u[strtoupper(trim((string)$k))] = max(0, (int)$v);
+        }
+
+        $has2027Keys = array_key_exists('I-CHAT', $u)
+            || array_key_exists('LAYANAN DM', $u)
+            || array_key_exists('COMMENT INSTAGRAM', $u)
+            || array_key_exists('GOOGLE PLAY', $u);
+
+        if ($has2027Keys) {
+            return [
+                'I-CHAT'            => (int)($u['I-CHAT'] ?? ($u['ICHAT'] ?? 0)),
+                'LAYANAN DM'        => (int)($u['LAYANAN DM'] ?? ($u['LAYANAN_DM'] ?? 0)),
+                'COMMENT INSTAGRAM' => (int)($u['COMMENT INSTAGRAM'] ?? ($u['COMMENT_INSTAGRAM'] ?? 0)),
+                'GOOGLE PLAY'       => (int)($u['GOOGLE PLAY'] ?? ($u['GOOGLE_PLAY'] ?? 0)),
+                'INBOUND'           => (int)($u['INBOUND'] ?? 0),
+                'EMAIL'             => (int)($u['EMAIL'] ?? 0),
+                'OUTBOND'           => (int)($u['OUTBOND'] ?? ($u['OUTBOUND'] ?? 0)),
+            ];
+        }
+
+        $legacyMyIcon = (int)($u['MYICON'] ?? ($u['MY ICON'] ?? 0));
+        $legacyDmSoc = (int)($u['DIGI DM'] ?? ($u['DIGI_DM'] ?? 0)) + (int)($u['SOSMED'] ?? ($u['SOCMED'] ?? 0));
+
         return [
-            'INBOUND'     => 3,
-            'EMAIL'       => 0,
-            'DIGI DM'     => $isFirstHalf ? 1 : 0,
-            'SOSMED'      => $isFirstHalf ? 0 : 1,
-            'MYICON'      => 10,
-            'OUTBOND'     => 0,
-            'BACK OFFICE' => 0,
+            'I-CHAT'            => $legacyMyIcon,
+            'LAYANAN DM'        => $legacyDmSoc,
+            'COMMENT INSTAGRAM' => 0,
+            'GOOGLE PLAY'       => 0,
+            'INBOUND'           => (int)($u['INBOUND'] ?? 0),
+            'EMAIL'             => (int)($u['EMAIL'] ?? 0),
+            'OUTBOND'           => (int)($u['OUTBOND'] ?? ($u['OUTBOUND'] ?? 0)),
         ];
     }
 
@@ -82,23 +113,32 @@ class AutoDistributionEngineService
      */
     public static function isDefaultOrLegacyServicePreset(array $svc): bool
     {
-        $inb = (int)($svc['INBOUND'] ?? -1);
-        $eml = (int)($svc['EMAIL'] ?? -1);
-        $dm  = (int)($svc['DIGI DM'] ?? ($svc['DIGI_DM'] ?? -1));
-        $soc = (int)($svc['SOSMED'] ?? ($svc['SOCMED'] ?? -1));
-        $myi = (int)($svc['MYICON'] ?? ($svc['MY ICON'] ?? -1));
-        $ob  = (int)($svc['OUTBOND'] ?? ($svc['OUTBOUND'] ?? -1));
-        $bo  = (int)($svc['BACK OFFICE'] ?? ($svc['BACK_OFFICE'] ?? -1));
+        $u = [];
+        foreach ($svc as $k => $v) {
+            $u[strtoupper(trim((string)$k))] = (int)$v;
+        }
 
-        // 1. New default preset (10 Myicon + 3 Inbound + 1 DM/Sosmed)
+        if ((int)($u['I-CHAT'] ?? -1) === 9 && (int)($u['LAYANAN DM'] ?? -1) === 1
+            && (int)($u['COMMENT INSTAGRAM'] ?? 0) === 0 && (int)($u['GOOGLE PLAY'] ?? 0) === 0
+            && (int)($u['INBOUND'] ?? -1) === 3 && (int)($u['EMAIL'] ?? -1) === 1
+            && (int)($u['OUTBOND'] ?? 0) === 0) {
+            return true;
+        }
+
+        $inb = (int)($u['INBOUND'] ?? -1);
+        $eml = (int)($u['EMAIL'] ?? -1);
+        $dm  = (int)($u['DIGI DM'] ?? ($u['DIGI_DM'] ?? -1));
+        $soc = (int)($u['SOSMED'] ?? ($u['SOCMED'] ?? -1));
+        $myi = (int)($u['MYICON'] ?? ($u['MY ICON'] ?? -1));
+        $ob  = (int)($u['OUTBOND'] ?? ($u['OUTBOUND'] ?? -1));
+        $bo  = (int)($u['BACK OFFICE'] ?? ($u['BACK_OFFICE'] ?? -1));
+
         if ($myi === 10 && $inb === 3 && $eml === 0 && $ob === 0 && $bo === 0 && (($dm === 1 && $soc === 0) || ($dm === 0 && $soc === 1))) {
             return true;
         }
-        // 2. Old Skema 197 (7 Myicon + 3 Inbound + 1 Email)
         if ($myi === 7 && $inb === 3 && $eml === 1 && $dm === 0 && $soc === 0 && $ob === 0 && $bo === 0) {
             return true;
         }
-        // 3. Old 10-ticket legacy default (2,1,2,1,2,1,1) or placeholder all-1s (1,1,1,1,1,1,1)
         if ($myi === 2 && $inb === 2 && $eml === 1 && $dm === 2 && $soc === 1 && $ob === 1 && $bo === 1) {
             return true;
         }
@@ -106,6 +146,45 @@ class AutoDistributionEngineService
             return true;
         }
         return false;
+    }
+
+    /**
+     * Formula 2027 Point 3: Pemetaan via / idVia iChat ke 4 kategori baru pengganti Omni:
+     * - Instagram / idVia 5           -> Layanan DM
+     * - Instagram Comment / idVia 10  -> Comment Instagram
+     * - MyIconnet / idVia 6           -> I-Chat
+     * - Play Store Review / Playstore -> Google Play
+     */
+    public static function resolveIchatSubService($asm): string
+    {
+        if (!$asm) {
+            return 'I-Chat';
+        }
+        $viaRaw = trim((string)($asm->ichat_via ?? ($asm->via ?? '')));
+        $idViaRaw = trim((string)($asm->idVia ?? ($asm->id_via ?? '')));
+        $srcLay = trim((string)($asm->source_layanan ?? ($asm->channel ?? '')));
+        $hashtag = strtoupper((string)($asm->hashtag ?? ''));
+        $notes = strtoupper((string)($asm->notes ?? ''));
+
+        if (preg_match('/#ICHAT_VIA:([A-Z0-9_\-]+)/i', $hashtag, $m)) {
+            $tok = strtoupper(str_replace('_', ' ', $m[1]));
+            if (str_contains($tok, 'COMMENT')) return 'Comment Instagram';
+            if (str_contains($tok, 'LAYANAN DM') || str_contains($tok, 'INSTAGRAM') || $tok === 'DM') return 'Layanan DM';
+            if (str_contains($tok, 'PLAY')) return 'Google Play';
+            if (str_contains($tok, 'I CHAT') || str_contains($tok, 'ICHAT') || str_contains($tok, 'MYICON')) return 'I-Chat';
+        }
+
+        $blob = strtoupper(trim("{$viaRaw} {$srcLay} {$notes}"));
+        if (str_contains($blob, 'INSTAGRAM COMMENT') || str_contains($blob, 'COMMENT INSTAGRAM') || str_contains($blob, 'KOMENTAR INSTAGRAM') || $idViaRaw === '10') {
+            return 'Comment Instagram';
+        }
+        if (str_contains($blob, 'PLAY STORE') || str_contains($blob, 'PLAYSTORE') || str_contains($blob, 'GOOGLE PLAY')) {
+            return 'Google Play';
+        }
+        if (str_contains($blob, 'LAYANAN DM') || str_contains($blob, 'INSTAGRAM') || str_contains($blob, 'DM INSTAGRAM') || $idViaRaw === '5') {
+            return 'Layanan DM';
+        }
+        return 'I-Chat';
     }
 
     /**
@@ -635,8 +714,8 @@ class AutoDistributionEngineService
             return 'Back Office';
         }
 
-        // 5. Digilive (Live Chat, Digilive, DIGI DM, Omni, Webhook, Portal, Botika, My Icon+, PLN Mobile, Ngaoss, ichat, Chatbot)
-        if (str_contains($u, 'DIGILIVE') || str_contains($u, 'DIGI DM') || str_contains($u, 'DIGI_DM') || str_contains($u, 'OMNI') || str_contains($u, 'LIVE CHAT') || str_contains($u, 'LIVECHAT') || str_contains($u, 'CHATBOT') || str_contains($u, 'BOTIKA') || str_contains($u, 'WEBHOOK') || str_contains($u, 'PORTAL') || str_contains($u, 'MY ICON') || str_contains($u, 'MYICON') || str_contains($u, 'PLN') || str_contains($u, 'NGAOSS') || str_contains($u, 'ICHAT') || str_contains($u, 'CHAT')) {
+        // 5. Digilive (Live Chat, Digilive, DIGI DM, Omni, Webhook, Portal, Botika, My Icon+, PLN Mobile, Ngaoss, ichat, Chatbot, 2027 iChat sub-services)
+        if (str_contains($u, 'DIGILIVE') || str_contains($u, 'LAYANAN DM') || str_contains($u, 'DM INSTAGRAM') || str_contains($u, 'I-CHAT') || str_contains($u, 'DIGI DM') || str_contains($u, 'DIGI_DM') || str_contains($u, 'OMNI') || str_contains($u, 'LIVE CHAT') || str_contains($u, 'LIVECHAT') || str_contains($u, 'CHATBOT') || str_contains($u, 'BOTIKA') || str_contains($u, 'WEBHOOK') || str_contains($u, 'PORTAL') || str_contains($u, 'MY ICON') || str_contains($u, 'MYICON') || str_contains($u, 'PLN') || str_contains($u, 'NGAOSS') || str_contains($u, 'ICHAT') || str_contains($u, 'CHAT')) {
             return 'Digilive';
         }
 
@@ -654,19 +733,24 @@ class AutoDistributionEngineService
     }
 
     /**
-     * Helper to resolve standardized Layanan from raw assessment (7 Layanan Baku)
-     * 1. INBOUND : Inbound Call / Voice / Phone
-     * 2. EMAIL : Email (Inbound Email)
-     * 3. DIGI DM : Digilive DM (Omni / Live Chat non-iChat)
-     * 4. SOSMED : Social Media (Instagram, FB, Twitter, TikTok, Coster, Google Play)
-     * 5. MYICON : MyIcon+ (Digilive iChat)
-     * 6. OUTBOND : Outbound Call / Email Outbound
-     * 7. BACK OFFICE : Back Office / Eskalasi BO
+     * Helper to resolve standardized Layanan from raw assessment (Formula 2027)
      */
     public static function resolveLayanan($asm, ?array $nakerCaches = null): string
     {
         if (!empty($asm->validated_layanan)) {
             return $asm->validated_layanan;
+        }
+
+        $baku = self::resolveBakuTicketInfo($asm);
+        $u = strtoupper(trim((string)(($asm->source_layanan ?? '') . ' ' . ($asm->source_ca ?? '') . ' ' . ($asm->source_file ?? '') . ' ' . ($asm->hashtag ?? '') . ' ' . ($asm->notes ?? ''))));
+        if ($baku['baku_type'] === 'ICHAT'
+            || str_contains($u, '#ICHAT')
+            || str_contains($u, 'I-CHAT')
+            || str_contains($u, 'LAYANAN DM')
+            || str_contains($u, 'COMMENT INSTAGRAM')
+            || str_contains($u, 'GOOGLE PLAY')
+            || str_contains($u, 'PLAY STORE')) {
+            return strtoupper(self::resolveIchatSubService($asm));
         }
 
         $valChan = $asm->validated_channel ?? null;
@@ -679,26 +763,22 @@ class AutoDistributionEngineService
         if ($valChan === 'Inbound') {
             return 'INBOUND';
         }
-        if ($valChan === 'Socmed') {
-            return 'SOSMED';
-        }
-        if ($valChan === 'Back Office') {
-            return 'BACK OFFICE';
+        if ($valChan === 'Digilive' || $valChan === 'Socmed') {
+            return strtoupper(self::resolveIchatSubService($asm));
         }
 
         $rawChannel = self::resolveChannel($asm->validated_channel ?? ($asm->source_layanan ?? ($asm->channel ?? '')));
-        $u = strtoupper(trim((string)(($asm->source_layanan ?? '') . ' ' . ($asm->source_ca ?? '') . ' ' . ($asm->source_file ?? '') . ' ' . ($asm->hashtag ?? ''))));
 
-        // 1. Back Office (Eskalasi BO / Kategori Internal iCRM / Penugasan Master NAKER)
-        $catName = strtoupper(trim((string)($asm->category?->name ?? ($asm->category_name ?? ''))));
-        if ($rawChannel === 'Back Office' 
-            || str_contains($catName, 'INTERNAL')
-            || str_contains($u, 'BACK OFFICE') 
-            || str_contains($u, 'BACKOFFICE') 
-            || str_contains($u, 'ESKALASI') 
-            || str_contains($u, 'KETEPATAN ESKALASI BO')
-            || str_contains($u, 'INTERNAL')) {
-            return 'BACK OFFICE';
+        if ($rawChannel === 'Outbound Call' || $rawChannel === 'Email Outbound' || str_contains($u, 'OUTBOUND CALL') || str_contains($u, 'OUTBOND CALL') || str_contains($u, 'EMAIL OUTBOUND') || str_contains($u, 'EMAIL OUTBOND') || str_contains($u, 'OBC')) {
+            return 'OUTBOND';
+        }
+
+        if ($rawChannel === 'Email' || str_contains($u, 'EMAIL') || str_contains($u, 'MAIL')) {
+            return 'EMAIL';
+        }
+
+        if ($rawChannel === 'Digilive' || $rawChannel === 'Socmed' || str_contains($u, 'DIGILIVE') || str_contains($u, 'MYICON') || str_contains($u, 'ICHAT')) {
+            return strtoupper(self::resolveIchatSubService($asm));
         }
 
         if ($nakerCaches) {
@@ -707,71 +787,17 @@ class AutoDistributionEngineService
             $cso = NakerVerificationService::classifyCso($rawName, $nik, $nakerCaches);
             if (!empty($cso['employee'])) {
                 $asn = $nakerCaches['assignments']->get($cso['employee']->id) ?? null;
-                $boSvcCode = strtoupper((string)($asn->service?->code ?? ''));
-                if ($asn && ($boSvcCode === 'BACK_OFFICE'
-                    || ($boSvcCode === '' && $asn->service_id == 7)
-                    || str_contains(strtoupper($asn->service?->code ?? ''), 'BACK_OFFICE')
-                    || str_contains(strtoupper($asn->service?->name ?? ''), 'BACK OFFICE')
-                    || str_contains(strtoupper($asn->sub_service ?? ''), 'BACK OFFICE'))) {
-                    return 'BACK OFFICE';
+                $svcCode = strtoupper((string)($asn->service?->code ?? ''));
+                if ($svcCode === 'OUTBOUND_CALL' || ($svcCode === '' && $asn->service_id == 6)) {
+                    return 'OUTBOND';
+                }
+                if (in_array($svcCode, ['EMAIL_INBOUND', 'EMAIL_OUTBOUND', 'EMAIL'], true)) {
+                    return 'EMAIL';
+                }
+                if (in_array($svcCode, ['DIGILIVE', 'SOCMED'], true)) {
+                    return strtoupper(self::resolveIchatSubService($asm));
                 }
             }
-        }
-
-        // 2. Outbound eksplisit pada tiket (Call or Email Outbound)
-        if ($rawChannel === 'Outbound Call' || $rawChannel === 'Email Outbound' || str_contains($u, 'OUTBOUND CALL') || str_contains($u, 'OUTBOND CALL') || str_contains($u, 'EMAIL OUTBOUND') || str_contains($u, 'EMAIL OUTBOND') || str_contains($u, 'OBC')) {
-            return 'OUTBOND';
-        }
-
-        // 3. Email (CSO EMAIL pada service EMAIL_INBOUND / EMAIL_OUTBOUND di Master NAKER dipetakan sebagai EMAIL kecuali Outbound Call/Reguler)
-        if ($rawChannel === 'Email' || str_contains($u, 'EMAIL') || str_contains($u, 'MAIL')) {
-            if ($nakerCaches) {
-                $rawName = (string)($asm->agent_name ?? ($asm->agent?->name ?? ''));
-                $nik = (string)($asm->employee_id ?? ($asm->agent?->nik ?? ''));
-                $cso = NakerVerificationService::classifyCso($rawName, $nik, $nakerCaches);
-                if (!empty($cso['employee'])) {
-                    $asn = $nakerCaches['assignments']->get($cso['employee']->id) ?? null;
-                    $subSvc = strtoupper((string)($asn->sub_service ?? ''));
-                    if ($asn && $subSvc !== 'CSO EMAIL' && (str_contains($u, 'OUTBOUND REGULER') || str_contains($u, 'OUTBOND REGULER'))) {
-                        return 'OUTBOND';
-                    }
-                }
-            }
-            return 'EMAIL';
-        }
-
-        // 4. Inbound / Phone incoming (Presisi Validasi Master NAKER: Outbound Call vs Inbound Call)
-        if ($rawChannel === 'Inbound' || str_contains($u, 'INBOUND') || str_contains($u, 'INBOND') || str_contains($u, 'VOICE') || str_contains($u, 'PHONE') || str_contains($u, 'CALL')) {
-            if ($nakerCaches) {
-                $rawName = (string)($asm->agent_name ?? ($asm->agent?->name ?? ''));
-                $nik = (string)($asm->employee_id ?? ($asm->agent?->nik ?? ''));
-                $cso = NakerVerificationService::classifyCso($rawName, $nik, $nakerCaches);
-                if (!empty($cso['employee'])) {
-                    $asn = $nakerCaches['assignments']->get($cso['employee']->id) ?? null;
-                    $inbSvcCode = strtoupper((string)($asn->service?->code ?? ''));
-                    if ($asn && (($inbSvcCode === '' && $asn->service_id == 6) || str_contains($inbSvcCode, 'OUTBOUND') || str_contains(strtoupper($asn->service?->name ?? ''), 'OUTBOUND') || str_contains(strtoupper($asn->sub_service ?? ''), 'OUTBOUND'))) {
-                        return 'OUTBOND';
-                    }
-                }
-            }
-            return 'INBOUND';
-        }
-
-        // 5. Socmed & Omni DM: #OMNI (Tickets Summary) masuk ke DIGI DM, sedangkan iCRM Socmed non-OMNI masuk ke SOSMED
-        if ($rawChannel === 'Socmed' || str_contains($u, 'SOCMED') || str_contains($u, 'SOSMED') || str_contains($u, 'SOCIAL') || str_contains($u, 'INSTAGRAM') || str_contains($u, 'DIGI DM') || str_contains($u, 'DIGI_DM') || str_contains($u, '#OMNI') || str_contains($u, 'SUMMARY')) {
-            if (str_contains($u, 'DIGI DM') || str_contains($u, 'DIGI_DM') || str_contains($u, '#OMNI') || str_contains($u, 'TICKETS_SUMMARY') || str_contains($u, 'TICKET_SUMMARY') || !empty($asm->omni_ticket_id)) {
-                return 'DIGI DM';
-            }
-            return 'SOSMED';
-        }
-
-        // 6. Digilive: MyIcon vs Digi DM (Omni)
-        if ($rawChannel === 'Digilive' || str_contains($u, 'DIGILIVE') || str_contains($u, 'MYICON') || str_contains($u, 'ICHAT') || str_contains($u, 'OMNI')) {
-            $baku = self::resolveBakuTicketInfo($asm);
-            if ($baku['baku_type'] === 'ICHAT' || str_contains($u, 'MYICON') || str_contains($u, 'ICHAT')) {
-                return 'MYICON';
-            }
-            return 'DIGI DM';
         }
 
         return 'INBOUND';
@@ -844,25 +870,46 @@ class AutoDistributionEngineService
             ];
         }
 
-        // Batasi hanya untuk CSO operasional (berbasis kode layanan DB / bukan TL, Trainer, QA, SPV, Koordinator, Support).
+        // Tolak tiket Omni lama (Point 4 & 10: Omni sudah dinonaktifkan)
+        $hashtagUpper = strtoupper((string)($cand->hashtag ?? ''));
+        $sourceFileLower = strtolower((string)($cand->source_file ?? ''));
+        $sourceCaUpper = strtoupper((string)($cand->source_ca ?? ''));
+        $isIchat = !empty($cand->ichat_ticket_id)
+            || str_contains($hashtagUpper, '#ICHAT')
+            || str_starts_with($sourceCaUpper, 'ICHAT_')
+            || str_contains($sourceFileLower, 'conversation')
+            || str_contains($sourceFileLower, 'ichat');
+        $isOmniLegacy = !empty($cand->omni_ticket_id)
+            || str_contains($hashtagUpper, '#OMNI')
+            || str_contains($sourceFileLower, 'omni')
+            || str_contains($sourceFileLower, 'ticket_summary')
+            || str_contains($sourceFileLower, 'tickets_summary');
+        if ($isOmniLegacy && !$isIchat) {
+            return [false, null, null, null, "Tiket Omni sudah dinonaktifkan pada Formula 2027 (Digilive wajib tarikan iChat)", null];
+        }
+
+        // Batasi hanya untuk CSO operasional (Back Office dihapus per Formula 2027 Point 10).
         $agentMasterServiceCode = strtoupper(trim((string)($asn->service?->code ?? '')));
         $agentMasterServiceName = strtoupper(trim((string)($asn->service?->name ?? '')));
-        $operationalServiceCodes = ['INBOUND', 'DIGILIVE', 'SOCMED', 'EMAIL', 'EMAIL_INBOUND', 'EMAIL_OUTBOUND', 'OUTBOUND_CALL', 'BACK_OFFICE'];
-        $nonOperationalServiceCodes = ['SUPERVISOR', 'QUALITY_ASSURANCE', 'TEAM_LEADER', 'TRAINER', 'KOORDINATOR_QA', 'NON_CSO_SUPPORT'];
+        $operationalServiceCodes = ['INBOUND', 'DIGILIVE', 'SOCMED', 'EMAIL', 'EMAIL_INBOUND', 'EMAIL_OUTBOUND', 'OUTBOUND_CALL'];
+        $nonOperationalServiceCodes = ['SUPERVISOR', 'QUALITY_ASSURANCE', 'TEAM_LEADER', 'TRAINER', 'KOORDINATOR_QA', 'NON_CSO_SUPPORT', 'BACK_OFFICE'];
         $isOperationalRole = in_array($agentMasterServiceCode, $operationalServiceCodes, true)
-            || ($agentMasterServiceCode === '' && !preg_match('/(SUPERVISOR|QUALITY|TEAM LEADER|TRAINER|KOORDINATOR|PENDUKUNG)/i', $agentMasterServiceName) && (int)$asn->service_id <= 7);
+            || ($agentMasterServiceCode === '' && !preg_match('/(SUPERVISOR|QUALITY|TEAM LEADER|TRAINER|KOORDINATOR|PENDUKUNG|BACK OFFICE|BACKOFFICE)/i', $agentMasterServiceName) && (int)$asn->service_id <= 6);
         if (!$isOperationalRole || in_array($agentMasterServiceCode, $nonOperationalServiceCodes, true)) {
             $srvName = $asn->service?->name ?? "ID {$asn->service_id}";
-            return [false, null, null, null, "Employee '{$emp->name}' bukan CSO operasional ({$srvName})", null];
+            return [false, null, null, null, "Layanan '{$srvName}' pada '{$emp->name}' bukan target sampling operasional 2027 (Back Office dihapus)", null];
         }
 
         $subServiceUpper = strtoupper(trim((string)$asn->sub_service));
-        if (str_contains($subServiceUpper, 'NON CSO') || str_contains($subServiceUpper, 'TRAINER') || str_contains($subServiceUpper, 'LEADER')) {
-            return [false, null, null, null, "Employee '{$emp->name}' berstatus non-CSO ({$asn->sub_service})", null];
+        if (str_contains($subServiceUpper, 'NON CSO') || str_contains($subServiceUpper, 'TRAINER') || str_contains($subServiceUpper, 'LEADER') || str_contains($subServiceUpper, 'BACK OFFICE') || str_contains($subServiceUpper, 'BACKOFFICE')) {
+            return [false, null, null, null, "Employee '{$emp->name}' tidak masuk sampling operasional ({$asn->sub_service})", null];
         }
 
-        // Resolusi kanal resmi Master NAKER
+        // Resolusi kanal resmi Master NAKER (Socmed & Digilive disatukan menjadi Digilive All 2027)
         $agentMasterChannel = self::resolveChannel($asn->service?->name ?: $asn->sub_service);
+        if ($agentMasterChannel === 'Socmed' || $agentMasterServiceCode === 'SOCMED') {
+            $agentMasterChannel = 'Digilive';
+        }
         $agentServiceId = (int)$asn->service_id;
         $resolveSvcId = function (string $code, int $legacyId) use ($caches, $asn): int {
             if (!empty($caches['services_by_code'][$code])) {
@@ -875,221 +922,91 @@ class AutoDistributionEngineService
         $ticketRaw = (string)($cand->source_layanan ?: ($cand->source_ca ?: ''));
         $ticketUpper = strtoupper(trim($ticketRaw));
         $ticketChannel = self::resolveChannel($ticketRaw);
-        $validatedLayanan = null;
 
-        // ---------------------------------------------------------------------
-        // 1. ATURAN BAKU EMAIL: Inbound Email vs Email Outbound
-        // ---------------------------------------------------------------------
-        $isEmailTicket = ($ticketChannel === 'Email' || str_contains($ticketUpper, 'EMAIL') || str_contains($ticketUpper, 'MAIL'));
-        $isAgentEmail = ($agentMasterServiceCode === 'EMAIL_INBOUND'
-            || $agentMasterServiceCode === 'EMAIL_OUTBOUND'
-            || $agentMasterServiceCode === 'EMAIL'
-            || str_contains($agentMasterServiceName, 'EMAIL')
-            || str_contains($subServiceUpper, 'EMAIL')
-            || str_contains($agentMasterChannel, 'Email')
-            || ($agentMasterServiceCode === '' && ($agentServiceId === 4 || $agentServiceId === 5)));
-
-        if ($isEmailTicket) {
-            if ($isAgentEmail) {
-                $ticketChannel = 'Email';
-                $agentMasterChannel = 'Email';
-                $agentServiceId = $resolveSvcId('EMAIL_INBOUND', 4);
-                $validatedLayanan = 'EMAIL';
-            } else {
-                return [
-                    false,
-                    null,
-                    null,
-                    null,
-                    "Tiket Email di-handling oleh agen '{$emp->name}' yang di Master NAKER bertugas pada '{$agentMasterChannel}' (Bukan CSO Email)",
-                    null
-                ];
-            }
-        }
-
-        // ---------------------------------------------------------------------
-        // 2. ATURAN BAKU BACK OFFICE: Kategori Internal iCRM & CSO Back Office
-        // ---------------------------------------------------------------------
+        // Point 10: Tolak tiket Back Office / Internal secara mutlak
         $ticketCategory = strtoupper(trim((string)($cand->category?->name ?? ($cand->category_name ?? ''))));
-        $isAgentBackOffice = ($agentMasterServiceCode === 'BACK_OFFICE'
-            || str_contains($agentMasterServiceName, 'BACK OFFICE')
-            || str_contains($agentMasterServiceName, 'BACKOFFICE')
-            || str_contains($subServiceUpper, 'BACK OFFICE')
-            || str_contains($subServiceUpper, 'BACKOFFICE')
-            || ($agentMasterChannel === 'Back Office')
-            || ($agentMasterServiceCode === '' && $agentServiceId === 7));
-
-        $isInternalTicket = ($ticketChannel === 'Back Office'
+        $isBoTicket = ($ticketChannel === 'Back Office'
             || str_contains($ticketCategory, 'INTERNAL')
             || str_contains($ticketUpper, 'INTERNAL')
             || str_contains($ticketUpper, 'BACK OFFICE')
             || str_contains($ticketUpper, 'BACKOFFICE')
-            || str_contains($ticketUpper, 'ESKALASI')
+            || str_contains($ticketUpper, 'ESKALASI BO')
             || str_contains($ticketUpper, 'KETEPATAN ESKALASI BO'));
-
-        if ($isAgentBackOffice) {
-            // Validasi Ketat BO 02: Wajib Agent SMG Semarang. Kode Jakarta (.01 / JKT) ditolak.
-            $rawUpperCheck = strtoupper((string)($cand->agent_name ?? $rawName));
-            $isExplicitNonSmg = preg_match('/(\.0?1\b|\b(CSO|OB|AS|BO|IB|KOOPS|QA|TL)[\s._]*0?1\b|\bJKT\b|JAKARTA)/i', $rawUpperCheck);
-
-            if ($isExplicitNonSmg || !$siteInfo['is_semarang'] || $isInvalidEmpSite) {
-                return [
-                    false,
-                    null,
-                    null,
-                    null,
-                    "Tiket Back Office di-handling oleh agen '{$emp->name}' bukan dari agent SMG Semarang (Wajib BO 02)",
-                    null
-                ];
-            }
-
-            $ticketChannel = 'Back Office';
-            $agentMasterChannel = 'Back Office';
-            $agentServiceId = $resolveSvcId('BACK_OFFICE', 7);
-            $validatedLayanan = 'BACK OFFICE';
-        } elseif ($isInternalTicket && !$isEmailTicket) {
-            return [
-                false,
-                null,
-                null,
-                null,
-                "Tiket Kategori Internal/Back Office di-handling oleh agen '{$emp->name}' yang di Master NAKER bertugas pada '{$agentMasterChannel}' (Bukan CSO Back Office)",
-                null
-            ];
+        if ($isBoTicket) {
+            return [false, null, null, null, "Tiket Back Office / Internal dihapus dari sampling Non-Digilive 2027", null];
         }
 
-        // ---------------------------------------------------------------------
-        // 3. ATURAN BAKU PHONE / TELEPON: Inbound Call vs Outbound Call
-        // ---------------------------------------------------------------------
-        $isOmniTagged = !empty($cand->omni_ticket_id)
-            || !empty($cand->ichat_ticket_id)
-            || str_contains($ticketUpper, 'DIGI DM')
-            || str_contains($ticketUpper, 'DIGI_DM')
-            || str_contains(strtoupper((string)($cand->hashtag ?? '')), '#OMNI')
-            || str_contains(strtoupper((string)($cand->hashtag ?? '')), '#ICHAT');
-        $isPhoneTicket = !$isOmniTagged && ($ticketChannel === 'Inbound' || str_contains($ticketUpper, 'INBOUND') || str_contains($ticketUpper, 'PHONE') || str_contains($ticketUpper, 'VOICE') || str_contains($ticketUpper, 'CALL'));
+        // Point 5: Digilive All wajib berasal dari tarikan iChat; Non-Digilive wajib berasal dari iCRM
+        $isAgentDigiliveAll = ($agentMasterChannel === 'Digilive' || in_array($agentMasterServiceCode, ['DIGILIVE', 'SOCMED'], true));
+        if ($isAgentDigiliveAll) {
+            if (!$isIchat) {
+                return [false, null, null, null, "CSO Digilive '{$emp->name}' wajib disampling dari tarikan iChat (Point 5)", null];
+            }
+            $ichatSub = self::resolveIchatSubService($cand);
+            return [true, $resolveSvcId('DIGILIVE', 2), 'Digilive', $emp->id, 'OK', strtoupper($ichatSub)];
+        }
+
+        if ($isIchat || in_array($ticketChannel, ['Digilive', 'Socmed'], true) || str_contains($ticketUpper, 'ICHAT') || str_contains($ticketUpper, 'LIVE CHAT') || str_contains($ticketUpper, 'MY ICON') || str_contains($ticketUpper, 'MYICON') || str_contains($ticketUpper, 'INSTAGRAM') || str_contains($ticketUpper, 'PLAY STORE')) {
+            return [false, null, null, null, "CSO Non-Digilive '{$emp->name}' ({$agentMasterChannel}) hanya disampling dari iCRM Non-Digilive (Point 5)", null];
+        }
+
+        // Email Inbound & Email Outbound masuk kelompok EMAIL (iCRM)
+        $isEmailTicket = ($ticketChannel === 'Email' || $ticketChannel === 'Email Outbound' || str_contains($ticketUpper, 'EMAIL') || str_contains($ticketUpper, 'MAIL'));
+        $isAgentEmail = (in_array($agentMasterServiceCode, ['EMAIL_INBOUND', 'EMAIL_OUTBOUND', 'EMAIL'], true)
+            || str_contains($agentMasterServiceName, 'EMAIL')
+            || str_contains($subServiceUpper, 'EMAIL')
+            || str_contains($agentMasterChannel, 'Email')
+            || ($agentMasterServiceCode === '' && in_array($agentServiceId, [4, 5], true)));
+
+        if ($isEmailTicket) {
+            if ($isAgentEmail) {
+                return [true, $resolveSvcId('EMAIL_INBOUND', $agentServiceId), 'Email', $emp->id, 'OK', 'EMAIL'];
+            }
+            return [false, null, null, null, "Tiket Email di-handling oleh agen '{$emp->name}' yang bertugas pada '{$agentMasterChannel}'", null];
+        }
+
+        // Telepon (Inbound Call vs Outbound Call)
         $isAgentOutboundCall = ($agentMasterServiceCode === 'OUTBOUND_CALL'
             || str_contains($agentMasterServiceName, 'OUTBOUND CALL')
             || str_contains($agentMasterServiceName, 'OUTBOND CALL')
             || str_contains($subServiceUpper, 'OUTBOUND CALL')
             || str_contains($subServiceUpper, 'OUTBOND CALL')
-            || ($agentMasterChannel === 'Outbound Call')
+            || $agentMasterChannel === 'Outbound Call'
             || ($agentMasterServiceCode === '' && $agentServiceId === 6));
-
         $isAgentInboundCall = ($agentMasterServiceCode === 'INBOUND'
             || (str_contains($agentMasterServiceName, 'INBOUND') && !str_contains($agentMasterServiceName, 'EMAIL'))
-            || ($agentMasterChannel === 'Inbound')
+            || $agentMasterChannel === 'Inbound'
             || ($agentMasterServiceCode === '' && $agentServiceId === 1));
 
-        if ($isPhoneTicket && !$isEmailTicket && !$isAgentBackOffice) {
+        $isPhoneTicket = ($ticketChannel === 'Inbound' || $ticketChannel === 'Outbound Call' || str_contains($ticketUpper, 'INBOUND') || str_contains($ticketUpper, 'OUTBOUND') || str_contains($ticketUpper, 'OUTBOND') || str_contains($ticketUpper, 'PHONE') || str_contains($ticketUpper, 'VOICE') || str_contains($ticketUpper, 'CALL') || str_contains($ticketUpper, 'OBC'));
+        if ($isPhoneTicket) {
             if ($isAgentOutboundCall) {
-                $ticketChannel = 'Outbound Call';
-                $agentMasterChannel = 'Outbound Call';
-                $agentServiceId = $resolveSvcId('OUTBOUND_CALL', 6);
-                $validatedLayanan = 'OUTBOND';
-            } elseif ($isAgentInboundCall) {
-                $ticketChannel = 'Inbound';
-                $agentMasterChannel = 'Inbound';
-                $agentServiceId = $resolveSvcId('INBOUND', 1);
-                $validatedLayanan = 'INBOUND';
-            } else {
-                return [
-                    false,
-                    null,
-                    null,
-                    null,
-                    "Tiket Telepon/Inbound di-handling oleh agen '{$emp->name}' yang di Master NAKER bertugas pada '{$agentMasterChannel}' (Bukan CSO Telepon/Voice)",
-                    null
-                ];
+                return [true, $resolveSvcId('OUTBOUND_CALL', 6), 'Outbound Call', $emp->id, 'OK', 'OUTBOND'];
             }
-        }
-
-        // ---------------------------------------------------------------------
-        // 4. ATURAN DIGILIVE & SOCMED: iChat (MyIcon+) vs Omni (Livechat / DM / Socmed)
-        // ---------------------------------------------------------------------
-        $isIchat = !empty($cand->ichat_ticket_id)
-                || str_contains(strtolower((string)($cand->source_file ?? '')), 'conversation')
-                || str_contains(strtolower((string)($cand->source_file ?? '')), 'ichat')
-                || str_contains(strtoupper((string)($cand->hashtag ?? '')), '#ICHAT');
-        if ($isIchat && !$validatedLayanan) {
-            $ticketChannel = 'Digilive';
-            $agentMasterChannel = 'Digilive';
-            $agentServiceId = $resolveSvcId('DIGILIVE', 2);
-            $validatedLayanan = 'MYICON';
-        }
-
-        // Rule Eliminasi: Tiket Omni dengan sub layanan WhatsApp / Whats Up tidak disampling karena diarahkan ke iChat
-        if (self::isOmniWhatsAppTicket($cand, $caches)) {
-            return [
-                false,
-                null,
-                null,
-                null,
-                "Tiket Omni sub-layanan WhatsApp/Whats Up dieliminasi (layanan WhatsApp telah dialihkan ke iChat MyIcon+)",
-                null
-            ];
-        }
-
-        $isOmniFileOrTag = !empty($cand->omni_ticket_id)
-                        || str_contains(strtolower((string)($cand->source_file ?? '')), 'summary')
-                        || str_contains(strtolower((string)($cand->source_file ?? '')), 'omni')
-                        || str_contains(strtoupper((string)($cand->hashtag ?? '')), '#OMNI');
-        $isOmniOrSocmed = $isOmniFileOrTag
-                       || $ticketChannel === 'Socmed' || $ticketChannel === 'Digilive';
-
-        if ($isOmniOrSocmed && !$validatedLayanan) {
-            if ($agentMasterChannel === 'Digilive') {
-                $ticketChannel = 'Digilive';
-                $agentServiceId = $resolveSvcId('DIGILIVE', 2);
-                $validatedLayanan = 'DIGI DM';
-            } elseif ($agentMasterChannel === 'Socmed' || $agentMasterChannel === 'Sosmed') {
-                $ticketChannel = 'Socmed';
-                $agentServiceId = $resolveSvcId('SOCMED', 3);
-                // Omni (Tickets Summary / #OMNI) diklasifikasikan sebagai DIGI DM (2W Awal), iCRM Socmed sebagai SOSMED (2W Akhir)
-                $validatedLayanan = $isOmniFileOrTag ? 'DIGI DM' : 'SOSMED';
+            if ($isAgentInboundCall) {
+                return [true, $resolveSvcId('INBOUND', 1), 'Inbound', $emp->id, 'OK', 'INBOUND'];
             }
+            return [false, null, null, null, "Tiket Telepon di-handling oleh agen '{$emp->name}' yang bertugas pada '{$agentMasterChannel}'", null];
         }
 
-        // ---------------------------------------------------------------------
-        // 5. ATURAN SOCMED & BACK OFFICE
-        // ---------------------------------------------------------------------
-        if ($ticketChannel === 'Socmed' && ($agentMasterChannel === 'Socmed' || $agentMasterChannel === 'Sosmed') && !$validatedLayanan) {
-            $validatedLayanan = $isOmniFileOrTag ? 'DIGI DM' : 'SOSMED';
+        if ($isAgentEmail) {
+            return [true, $resolveSvcId('EMAIL_INBOUND', $agentServiceId), 'Email', $emp->id, 'OK', 'EMAIL'];
         }
-        if ($ticketChannel === 'Back Office' && $agentMasterChannel === 'Back Office') {
-            $validatedLayanan = 'BACK OFFICE';
+        if ($isAgentOutboundCall) {
+            return [true, $resolveSvcId('OUTBOUND_CALL', 6), 'Outbound Call', $emp->id, 'OK', 'OUTBOND'];
         }
-
-        // Fallback Layanan resolution if not yet resolved
-        if (!$validatedLayanan) {
-            if ($ticketChannel === 'Email Outbound' || $ticketChannel === 'Outbound Call') {
-                $validatedLayanan = 'OUTBOND';
-            } elseif ($ticketChannel === 'Email') {
-                $validatedLayanan = 'EMAIL';
-            } elseif ($ticketChannel === 'Digilive') {
-                $validatedLayanan = $isIchat ? 'MYICON' : 'DIGI DM';
-            } elseif ($ticketChannel === 'Socmed') {
-                $validatedLayanan = 'SOSMED';
-            } elseif ($ticketChannel === 'Back Office') {
-                $validatedLayanan = 'BACK OFFICE';
-            } else {
-                $validatedLayanan = 'INBOUND';
-            }
+        if ($isAgentInboundCall) {
+            return [true, $resolveSvcId('INBOUND', 1), 'Inbound', $emp->id, 'OK', 'INBOUND'];
         }
 
-        // Validasi ketat: Layanan Tiket HARUS sama dengan Layanan Master NAKER
-        if (strtolower($ticketChannel) !== strtolower($agentMasterChannel)) {
-            return [
-                false,
-                null,
-                null,
-                null,
-                "Layanan tiket ('{$ticketChannel}') tidak sesuai dengan layanan Master NAKER ('{$agentMasterChannel}') untuk agen '{$emp->name}'",
-                null
-            ];
-        }
-
-        return [true, $agentServiceId, $ticketChannel, $emp->id, 'OK', $validatedLayanan];
+        return [
+            false,
+            null,
+            null,
+            null,
+            "Layanan tiket ('{$ticketChannel}') tidak sesuai dengan layanan Master NAKER ('{$agentMasterChannel}') untuk agen '{$emp->name}'",
+            null
+        ];
     }
 
     /**
@@ -1142,28 +1059,14 @@ class AutoDistributionEngineService
         $halfPeriodKey = SamplingTargetEngineService::getHalfPeriodKey($targetDate); // '2w_awal' (tgl 1-15) | '2w_akhir' (tgl 16-akhir)
         $remainingWorkDaysInHalf = SamplingTargetEngineService::getRemainingWorkDaysInHalf($targetDate);
 
-        // 1. Resolve service (layanan) composition targets
-        // Default Skema Baru: 10 Digilive (MYICON) + 3 Inbound = 13 + 1 DM/Sosmed (2W Awal Full DM, 2W Akhir Full Sosmed) = 14/hr
-        // Email masuk Under-Team 145 (kondisional max 1/hr), BO & OB di luar Under-Team 145 (kondisional max 1/hr jika ada data).
+        // 1. Resolve service (layanan) composition targets (Formula 2027: 4 iChat Sub-Layanan + Non-Digilive tanpa Back Office)
         $defaultSvcForDate = self::getDefaultServiceTargetsForDate($targetDate);
         $serviceTargets = $defaultSvcForDate;
         $isUsingDefaultServiceSchema = true;
 
         if (!empty($customServiceTargets)) {
-            $cleanedSvc = [];
-            foreach ($customServiceTargets as $k => $v) {
-                $cleanedSvc[strtoupper(trim((string)$k))] = max(0, (int)$v);
-            }
-            $serviceTargets = [
-                'INBOUND'     => isset($cleanedSvc['INBOUND']) ? $cleanedSvc['INBOUND'] : 3,
-                'EMAIL'       => isset($cleanedSvc['EMAIL']) ? $cleanedSvc['EMAIL'] : 0,
-                'DIGI DM'     => isset($cleanedSvc['DIGI DM']) ? $cleanedSvc['DIGI DM'] : (isset($cleanedSvc['DIGI_DM']) ? $cleanedSvc['DIGI_DM'] : ($defaultSvcForDate['DIGI DM'] ?? 0)),
-                'SOSMED'      => isset($cleanedSvc['SOSMED']) ? $cleanedSvc['SOSMED'] : (isset($cleanedSvc['SOCMED']) ? $cleanedSvc['SOCMED'] : ($defaultSvcForDate['SOSMED'] ?? 0)),
-                'MYICON'      => isset($cleanedSvc['MYICON']) ? $cleanedSvc['MYICON'] : (isset($cleanedSvc['MY ICON']) ? $cleanedSvc['MY ICON'] : 10),
-                'OUTBOND'     => isset($cleanedSvc['OUTBOND']) ? $cleanedSvc['OUTBOND'] : (isset($cleanedSvc['OUTBOUND']) ? $cleanedSvc['OUTBOUND'] : 0),
-                'BACK OFFICE' => isset($cleanedSvc['BACK OFFICE']) ? $cleanedSvc['BACK OFFICE'] : (isset($cleanedSvc['BACK_OFFICE']) ? $cleanedSvc['BACK_OFFICE'] : 0),
-            ];
-            if (self::isDefaultOrLegacyServicePreset($serviceTargets)) {
+            $serviceTargets = self::normalizeServiceTargetsMap($customServiceTargets);
+            if (self::isDefaultOrLegacyServicePreset($customServiceTargets) || self::isDefaultOrLegacyServicePreset($serviceTargets)) {
                 $serviceTargets = $defaultSvcForDate;
                 $isUsingDefaultServiceSchema = true;
             } else {
@@ -1171,16 +1074,9 @@ class AutoDistributionEngineService
             }
             $period->update(['daily_service_composition' => $serviceTargets]);
         } elseif (!empty($period->daily_service_composition) && is_array($period->daily_service_composition)) {
-            $savedSvc = [
-                'INBOUND'     => max(0, (int)($period->daily_service_composition['INBOUND'] ?? 3)),
-                'EMAIL'       => max(0, (int)($period->daily_service_composition['EMAIL'] ?? 0)),
-                'DIGI DM'     => max(0, (int)($period->daily_service_composition['DIGI DM'] ?? ($period->daily_service_composition['DIGI_DM'] ?? 0))),
-                'SOSMED'      => max(0, (int)($period->daily_service_composition['SOSMED'] ?? ($period->daily_service_composition['SOCMED'] ?? 0))),
-                'MYICON'      => max(0, (int)($period->daily_service_composition['MYICON'] ?? ($period->daily_service_composition['MY ICON'] ?? 10))),
-                'OUTBOND'     => max(0, (int)($period->daily_service_composition['OUTBOND'] ?? ($period->daily_service_composition['OUTBOUND'] ?? 0))),
-                'BACK OFFICE' => max(0, (int)($period->daily_service_composition['BACK OFFICE'] ?? ($period->daily_service_composition['BACK_OFFICE'] ?? 0))),
-            ];
-            if (self::isDefaultOrLegacyServicePreset($savedSvc)) {
+            $rawSavedSvc = $period->daily_service_composition;
+            $savedSvc = self::normalizeServiceTargetsMap($rawSavedSvc);
+            if (self::isDefaultOrLegacyServicePreset($rawSavedSvc) || self::isDefaultOrLegacyServicePreset($savedSvc)) {
                 $serviceTargets = $defaultSvcForDate;
                 $isUsingDefaultServiceSchema = true;
                 $period->update(['daily_service_composition' => $serviceTargets]);
@@ -1431,25 +1327,24 @@ class AutoDistributionEngineService
             SamplingAssignment::whereIn('id', $mismatchedAssignedIds)->update(['status' => 'CANCELLED']);
         }
 
-        // 2b. Fetch already assigned tickets in this period to enforce anti-duplicate & track per-QA 2-Week progress
+        // 2b. Fetch already assigned tickets in this period & build equal Under-Team set + SPV S.1/S.2 lock map
+        $digiliveLockMap = SamplingTargetEngineService::getDigiliveServiceLockMap($period->id);
+        $activeLockSlot = ($halfPeriodKey === '2w_awal') ? 's1' : 's2';
+
         $underTeamKeySet = [];
         $underTeamByGroup = [
-            'DIGILIVE'    => [],
-            'INBOUND'     => [],
-            'DM_SOSMED'   => [],
-            'EMAIL'       => [],
-            'BACK OFFICE' => [],
-            'OUTBOND'     => [],
+            'DIGILIVE' => [],
+            'INBOUND'  => [],
+            'EMAIL'    => [],
+            'OUTBOND'  => [],
         ];
         foreach ($underTeamRoster['all_operational'] as $rosterAg) {
             $agKeys = self::getCsoIdentityKeys($rosterAg->nik, $rosterAg->name, $rosterAg->id);
             $g = $rosterAg->service_group ?? 'INBOUND';
             if (!isset($underTeamByGroup[$g])) $underTeamByGroup[$g] = [];
             $underTeamByGroup[$g][] = ['agent' => $rosterAg, 'keys' => $agKeys];
-            if (!in_array($g, ['BACK OFFICE', 'OUTBOND'], true)) {
-                foreach ($agKeys as $uk) {
-                    $underTeamKeySet[$uk] = true;
-                }
+            foreach ($agKeys as $uk) {
+                $underTeamKeySet[$uk] = true;
             }
         }
 
@@ -1708,15 +1603,15 @@ class AutoDistributionEngineService
             throw new \Exception("Tiket transaksi mentah CRM untuk tanggal distribusi {$targetDateString} (skema transaksi H-1) belum tersedia di pool cadangan. Pastikan file tarikan CRM harian terbaru telah diunggah di Modul 7.");
         }
 
-        // Categorize available pools by 7 Layanan and 4 Categories
+        // Categorize available pools by 7 Active 2027 Services and 4 Categories (No Back Office / No Omni)
         $servicePools = [
-            'INBOUND'     => collect(),
-            'EMAIL'       => collect(),
-            'DIGI DM'     => collect(),
-            'SOSMED'      => collect(),
-            'MYICON'      => collect(),
-            'OUTBOND'     => collect(),
-            'BACK OFFICE' => collect(),
+            'I-CHAT'            => collect(),
+            'LAYANAN DM'        => collect(),
+            'COMMENT INSTAGRAM' => collect(),
+            'GOOGLE PLAY'       => collect(),
+            'INBOUND'           => collect(),
+            'EMAIL'             => collect(),
+            'OUTBOND'           => collect(),
         ];
         $categorizedPool = [
             'INFORMASI'  => collect(),
@@ -1724,13 +1619,11 @@ class AutoDistributionEngineService
             'KELUHAN'    => collect(),
             'PERMOHONAN' => collect(),
         ];
-        // Fine-grained pools: [Category][Layanan] = collect()
-        // Prioritaskan Digilive (MYICON / iChat & DIGI DM / Omni) di awal urutan layanan
         $categorizedServicePools = [
-            'PERMOHONAN' => ['MYICON' => collect(), 'DIGI DM' => collect(), 'INBOUND' => collect()],
-            'KELUHAN'    => ['MYICON' => collect(), 'DIGI DM' => collect(), 'INBOUND' => collect(), 'EMAIL' => collect(), 'SOSMED' => collect(), 'BACK OFFICE' => collect()],
-            'GANGGUAN'   => ['MYICON' => collect(), 'DIGI DM' => collect(), 'INBOUND' => collect(), 'EMAIL' => collect(), 'OUTBOND' => collect(), 'SOSMED' => collect(), 'BACK OFFICE' => collect()],
-            'INFORMASI'  => ['MYICON' => collect(), 'DIGI DM' => collect(), 'INBOUND' => collect(), 'EMAIL' => collect(), 'OUTBOND' => collect(), 'SOSMED' => collect(), 'BACK OFFICE' => collect()],
+            'PERMOHONAN' => ['I-CHAT' => collect(), 'LAYANAN DM' => collect(), 'COMMENT INSTAGRAM' => collect(), 'GOOGLE PLAY' => collect(), 'INBOUND' => collect()],
+            'KELUHAN'    => ['I-CHAT' => collect(), 'LAYANAN DM' => collect(), 'COMMENT INSTAGRAM' => collect(), 'GOOGLE PLAY' => collect(), 'INBOUND' => collect(), 'EMAIL' => collect(), 'OUTBOND' => collect()],
+            'GANGGUAN'   => ['I-CHAT' => collect(), 'LAYANAN DM' => collect(), 'COMMENT INSTAGRAM' => collect(), 'GOOGLE PLAY' => collect(), 'INBOUND' => collect(), 'EMAIL' => collect(), 'OUTBOND' => collect()],
+            'INFORMASI'  => ['I-CHAT' => collect(), 'LAYANAN DM' => collect(), 'COMMENT INSTAGRAM' => collect(), 'GOOGLE PLAY' => collect(), 'INBOUND' => collect(), 'EMAIL' => collect(), 'OUTBOND' => collect()],
         ];
 
         $seenCandidateTicketIds = [];
@@ -1832,13 +1725,13 @@ class AutoDistributionEngineService
                 'TOTAL' => 0,
             ];
             $serviceCountPerQa[$qaName] = [
-                'INBOUND'     => 0,
-                'EMAIL'       => 0,
-                'DIGI DM'     => 0,
-                'SOSMED'      => 0,
-                'MYICON'      => 0,
-                'OUTBOND'     => 0,
-                'BACK OFFICE' => 0,
+                'I-CHAT'            => 0,
+                'LAYANAN DM'        => 0,
+                'COMMENT INSTAGRAM' => 0,
+                'GOOGLE PLAY'       => 0,
+                'INBOUND'           => 0,
+                'EMAIL'             => 0,
+                'OUTBOND'           => 0,
             ];
             foreach ($categoryTargets as $catKey => $count) {
                 $allocatedPerQa[$qaName][$catKey] = 0;
@@ -1889,10 +1782,10 @@ class AutoDistributionEngineService
             'PERMOHONAN' => [],
         ];
         $serviceDiversityPref = [
-            'PERMOHONAN' => ['MYICON', 'INBOUND'],
-            'KELUHAN'    => ['BACK OFFICE', 'DIGI DM', 'EMAIL', 'SOSMED', 'INBOUND', 'MYICON'],
-            'GANGGUAN'   => ['BACK OFFICE', 'DIGI DM', 'EMAIL', 'OUTBOND', 'SOSMED', 'INBOUND', 'MYICON'],
-            'INFORMASI'  => ['BACK OFFICE', 'EMAIL', 'DIGI DM', 'OUTBOND', 'SOSMED', 'INBOUND', 'MYICON'],
+            'PERMOHONAN' => ['I-CHAT', 'LAYANAN DM', 'COMMENT INSTAGRAM', 'GOOGLE PLAY', 'INBOUND'],
+            'KELUHAN'    => ['LAYANAN DM', 'COMMENT INSTAGRAM', 'GOOGLE PLAY', 'EMAIL', 'OUTBOND', 'INBOUND', 'I-CHAT'],
+            'GANGGUAN'   => ['LAYANAN DM', 'COMMENT INSTAGRAM', 'GOOGLE PLAY', 'EMAIL', 'OUTBOND', 'INBOUND', 'I-CHAT'],
+            'INFORMASI'  => ['EMAIL', 'LAYANAN DM', 'COMMENT INSTAGRAM', 'GOOGLE PLAY', 'OUTBOND', 'INBOUND', 'I-CHAT'],
         ];
 
         // Resolusi canonical channel & service_id standar berbasis ID layanan aktual di DB
@@ -1900,14 +1793,8 @@ class AutoDistributionEngineService
         $resolveCanonicalChannelInfo = function($layanan, $candidate) use ($svcIdsByCode) {
             return match ($layanan) {
                 'EMAIL' => ['Email', $svcIdsByCode['EMAIL_INBOUND'] ?? ($svcIdsByCode['EMAIL_OUTBOUND'] ?? ($svcIdsByCode['EMAIL'] ?? ($candidate->validated_service_id ?? 4)))],
-                'MYICON' => ['Digilive', $svcIdsByCode['DIGILIVE'] ?? ($candidate->validated_service_id ?? 2)],
-                'DIGI DM' => [
-                    $candidate?->validated_channel ?: 'Digilive',
-                    $candidate?->validated_service_id ?? ($svcIdsByCode['SOCMED'] ?? ($svcIdsByCode['DIGILIVE'] ?? 2)),
-                ],
-                'SOSMED' => ['Socmed', $svcIdsByCode['SOCMED'] ?? ($candidate->validated_service_id ?? 3)],
+                'I-CHAT', 'LAYANAN DM', 'COMMENT INSTAGRAM', 'GOOGLE PLAY' => ['Digilive', $svcIdsByCode['DIGILIVE'] ?? ($candidate->validated_service_id ?? 2)],
                 'OUTBOND' => ['Outbound Call', $svcIdsByCode['OUTBOUND_CALL'] ?? ($candidate->validated_service_id ?? 6)],
-                'BACK OFFICE' => ['Back Office', $svcIdsByCode['BACK_OFFICE'] ?? ($candidate->validated_service_id ?? 7)],
                 default => ['Inbound', $svcIdsByCode['INBOUND'] ?? ($candidate->validated_service_id ?? 1)],
             };
         };
@@ -1998,8 +1885,7 @@ class AutoDistributionEngineService
         $canAssignServiceForQa = function (string $qaName, string $svc, bool $allowDailyFlex = false) use (
             &$serviceCountPerQa,
             $serviceTargets,
-            $enforceServiceCaps,
-            $isUsingDefaultServiceSchema
+            $enforceServiceCaps
         ): bool {
             if ($enforceServiceCaps && !$allowDailyFlex) {
                 $dailyCap = (int)($serviceTargets[$svc] ?? 0);
@@ -2008,12 +1894,6 @@ class AutoDistributionEngineService
                 }
                 if (($serviceCountPerQa[$qaName][$svc] ?? 0) >= $dailyCap) {
                     return false;
-                }
-                if ($isUsingDefaultServiceSchema && in_array($svc, ['DIGI DM', 'SOSMED'], true)) {
-                    $dmSocSum = ($serviceCountPerQa[$qaName]['DIGI DM'] ?? 0) + ($serviceCountPerQa[$qaName]['SOSMED'] ?? 0);
-                    if ($dmSocSum >= 1) {
-                        return false;
-                    }
                 }
             }
             return true;
@@ -2051,7 +1931,9 @@ class AutoDistributionEngineService
             $getMaxCsoForService,
             $canAssignServiceForQa,
             $isDefaultUnderTeamMode,
-            $remainingWorkDaysInHalf
+            $remainingWorkDaysInHalf,
+            $digiliveLockMap,
+            $activeLockSlot
         ) {
             $qaActiveCluster = $resolveQaCluster($qaName);
             $bestPick = null;
@@ -2085,7 +1967,16 @@ class AutoDistributionEngineService
                         $agId = $resolveAgentId($cand);
                         $csoKeys = $resolveCsoKeys($cand, $agId);
 
-                        // Under-Team Filter: pastikan slot 145 Q-Apps hanya mengambil CSO Under-Team (diluar BO & OB)
+                        // Formula 2027 Point 1 & 2: Wajib patuhi penguncian layanan iChat oleh SPV pada S.1 (1-15) / S.2 (16-31)
+                        $lockedIchatSvc = $digiliveLockMap[(int)$agId][$activeLockSlot] ?? null;
+                        if ($lockedIchatSvc !== null) {
+                            $candIchatSvc = self::resolveIchatSubService($cand);
+                            if (strcasecmp($candIchatSvc, $lockedIchatSvc) !== 0) {
+                                continue;
+                            }
+                        }
+
+                        // Under-Team Filter: pastikan mengambil CSO operasional aktif sesuai NAKER
                         if ($underTeamOnly && !empty($underTeamKeySet)) {
                             $inUnderTeam = false;
                             foreach ($csoKeys as $ck) {
@@ -2280,7 +2171,7 @@ class AutoDistributionEngineService
 
         // FASE 0: Pengecualian Distribusi per QA (Prioritas Kejar Kategori / Sub-Kategori Belum Achieve)
         $exceptionQaNames = [];
-        $allLayananList = ['MYICON', 'DIGI DM', 'INBOUND', 'EMAIL', 'SOSMED', 'OUTBOND', 'BACK OFFICE'];
+        $allLayananList = ['I-CHAT', 'LAYANAN DM', 'COMMENT INSTAGRAM', 'GOOGLE PLAY', 'INBOUND', 'EMAIL', 'OUTBOND'];
         $activeFase0Services = $enforceServiceCaps
             ? array_values(array_filter($allLayananList, fn($s) => (int)($serviceTargets[$s] ?? 0) > 0))
             : $allLayananList;
@@ -2330,7 +2221,7 @@ class AutoDistributionEngineService
         }
         $allCategoriesFallback = array_values(array_unique(array_merge($activeAllowedCategories, ['KELUHAN', 'INFORMASI', 'GANGGUAN', 'PERMOHONAN'])));
 
-        // FASE 1: Distribusi Berimbang Bucket Dasar Harian (Default: 10 MYICON + 3 INBOUND + 1 DM/Sosmed = 14/QA)
+        // FASE 1: Distribusi Berimbang Bucket Dasar Harian (2027: 4 Layanan iChat + Inbound/Email/Outbound)
         if ($activeMode === 'layanan') {
             $orderedLayananList = array_keys($serviceTargets);
             usort($orderedLayananList, fn($a, $b) => ($serviceTargets[$b] ?? 0) <=> ($serviceTargets[$a] ?? 0));
@@ -2343,13 +2234,8 @@ class AutoDistributionEngineService
 
                     foreach ($normalQaNames as $qaName) {
                         if (($serviceCountPerQa[$qaName][$svc] ?? 0) >= $svcTarget) continue;
-                        if ($isUsingDefaultServiceSchema && in_array($svc, ['DIGI DM', 'SOSMED'], true)) {
-                            $dmSocToday = ($serviceCountPerQa[$qaName]['DIGI DM'] ?? 0) + ($serviceCountPerQa[$qaName]['SOSMED'] ?? 0);
-                            if ($dmSocToday >= 1) continue;
-                        }
                         if ($allocatedPerQa[$qaName]['TOTAL'] >= $dailyTotalPerQa) continue;
 
-                        // Urutkan kategori dari defisit terbesar, lalu sertakan seluruh kategori fallback agar tidak memblokir CSO belum disampling
                         $candidateCats = [];
                         foreach ($activeAllowedCategories as $c) {
                             $cTarget = $categoryTargets[$c] ?? 0;
@@ -2362,18 +2248,10 @@ class AutoDistributionEngineService
                             $allCategoriesFallback
                         )));
 
-                        // Pada Mode Layanan: utamakan CSO belum ke-sampling 1x di 2-week berjalan, fleksibel kategori agar tidak macet
                         $picked = $findBestCandidate($qaName, $orderedCats, [$svc], $selectedSubCategories, $strictSubCategory, false, $allowCrossClusterDefault, 1, false, $baseUnderTeamOnly);
-                        // Jika strictSubCategory menghalangi CSO 1x yg tersisa di layanan tsb, longgarkan ceklis sub-kategori saja (tetap 1x/2-week)
                         if (!$picked && $strictSubCategory) {
                             $picked = $findBestCandidate($qaName, $orderedCats, [$svc], $selectedSubCategories, false, false, $allowCrossClusterDefault, 1, false, $baseUnderTeamOnly);
                         }
-                        // Companion fallback khusus DM / Sosmed (jika 2W Awal DIGI DM kosong atau 2W Akhir iCRM SOSMED belum cukup 11 CSO)
-                        if (!$picked && $isUsingDefaultServiceSchema && in_array($svc, ['DIGI DM', 'SOSMED'], true)) {
-                            $companionSvc = ($svc === 'DIGI DM') ? 'SOSMED' : 'DIGI DM';
-                            $picked = $findBestCandidate($qaName, $orderedCats, [$companionSvc], $selectedSubCategories, false, false, $allowCrossClusterDefault, 1, true, $baseUnderTeamOnly);
-                        }
-                        // Hanya izinkan 2x jika SPV secara eksplisit memilih override 2x
                         if (!$picked && $allowOpt2xExplicit) {
                             $picked = $findBestCandidate($qaName, $orderedCats, [$svc], $selectedSubCategories, false, true, $allowCrossClusterDefault, 1, false, $baseUnderTeamOnly);
                         }
@@ -2391,7 +2269,7 @@ class AutoDistributionEngineService
                 $catTarget = $categoryTargets[$cat] ?? 0;
                 if ($catTarget <= 0) continue;
 
-                $prefServices = $serviceDiversityPref[$cat] ?? ['INBOUND', 'MYICON', 'SOSMED', 'EMAIL', 'DIGI DM', 'OUTBOND', 'BACK OFFICE'];
+                $prefServices = $serviceDiversityPref[$cat] ?? ['INBOUND', 'I-CHAT', 'LAYANAN DM', 'COMMENT INSTAGRAM', 'GOOGLE PLAY', 'EMAIL', 'OUTBOND'];
                 $allowedSvcList = $enforceServiceCaps
                     ? array_values(array_filter($prefServices, fn($s) => (int)($serviceTargets[$s] ?? 0) > 0))
                     : $prefServices;
@@ -2427,19 +2305,16 @@ class AutoDistributionEngineService
             }
         }
 
-        // FASE 1B: Layanan Kondisional Berbasis 2-Week (EMAIL di Under-Team; BACK OFFICE & OUTBOND diluar Under-Team jika ada di pool)
-        // Aturan wajib: min 1x s/d tgl 15 & akhir bulan, HARUS dibagi hari (max 1/hari per QA; tidak boleh selesai dalam 1 hari).
-        $conditionalAllocated = ['EMAIL' => 0, 'BACK OFFICE' => 0, 'OUTBOND' => 0];
+        // FASE 1B: Layanan Non-Digilive Tambahan Berbasis 2-Week (EMAIL & OUTBOND masuk Under-Team 2x; tanpa Back Office)
+        $conditionalAllocated = ['EMAIL' => 0, 'OUTBOND' => 0];
         if ($isDefaultUnderTeamMode) {
-            $condServiceList = ['EMAIL', 'BACK OFFICE', 'OUTBOND'];
+            $condServiceList = ['EMAIL', 'OUTBOND'];
             $allCondCats = $allCategoriesFallback;
 
             foreach ($condServiceList as $condSvc) {
-                // Lewati jika sudah diatur > 0 lewat slider FASE 1 secara eksplisit
                 if ((int)($serviceTargets[$condSvc] ?? 0) > 0) {
                     continue;
                 }
-                // Untuk BO & OB, cek apakah pool hari ini benar-benar memiliki kandidat layanan tsb (karena normalnya dicari di luar Q-Apps)
                 $hasPoolForCondSvc = false;
                 foreach ($allCondCats as $cc) {
                     if (!empty($categorizedServicePools[$cc][$condSvc]) && $categorizedServicePools[$cc][$condSvc]->isNotEmpty()) {
@@ -2451,9 +2326,8 @@ class AutoDistributionEngineService
                     continue;
                 }
 
-                $condUnderTeamOnly = ($condSvc === 'EMAIL');
-                $rosterGroupKey = ($condSvc === 'EMAIL') ? 'EMAIL' : $condSvc;
-                $rosterGroupMembers = $underTeamByGroup[$rosterGroupKey] ?? [];
+                $condUnderTeamOnly = true;
+                $rosterGroupMembers = $underTeamByGroup[$condSvc] ?? [];
 
                 foreach ($normalQaNames as $qaName) {
                     $alreadyTodayCond = (int)($serviceCountPerQa[$qaName][$condSvc] ?? 0);
@@ -2461,7 +2335,6 @@ class AutoDistributionEngineService
                         continue;
                     }
 
-                    // Hitung berapa CSO pada layanan kondisional tsb yang BELUM tersampling oleh QA ini di 2-week berjalan
                     $unsampledCountForQa = 0;
                     foreach ($rosterGroupMembers as $member) {
                         if ($csoKeyMax($halfAgentCountPerQa[$qaName] ?? [], $member['keys']) === 0) {
@@ -2469,11 +2342,9 @@ class AutoDistributionEngineService
                         }
                     }
                     if (!empty($rosterGroupMembers) && $unsampledCountForQa === 0) {
-                        continue; // Semua CSO layanan ini sudah 1x di 2-week berjalan untuk QA ini
+                        continue;
                     }
 
-                    // Aturan sebar hari: normal ketat max 1/hari; hanya izinkan catch-up max 2 di hari kerja terakhir 2-week
-                    // apabila QA sudah memiliki >= 1 hari sebelumnya agar tidak pernah selesai dalam 1 hari.
                     $priorDaysCount = count($halfServiceDaysPerQa[$qaName][$condSvc] ?? []);
                     $dailyCondCap = ($remainingWorkDaysInHalf <= 1 && $priorDaysCount >= 1 && $unsampledCountForQa >= 2) ? 2 : 1;
 
@@ -2484,18 +2355,16 @@ class AutoDistributionEngineService
                             [$condSvc],
                             [],
                             false,
-                            false, // wajib hanya CSO yg belum 1x di 2-week berjalan
+                            false,
                             true,
                             1,
-                            true,  // bypass cap slider base 0 untuk slot kondisional
+                            true,
                             $condUnderTeamOnly
                         );
                         if (!$picked) break;
 
                         [$cand, $cat, $lay, $idx] = $picked;
-                        $tagNote = ($condSvc === 'EMAIL')
-                            ? 'Kondisional Email (Under-Team 1x/2-Week • Sebar Hari)'
-                            : "Kondisional {$condSvc} (Luar Under-Team • Sebar Hari)";
+                        $tagNote = "Equal Under-Team {$condSvc} (1x/2-Week • Sebar Hari)";
                         $commitPick($qaName, $cand, $cat, $lay, $idx, $tagNote);
                         $conditionalAllocated[$condSvc] = ($conditionalAllocated[$condSvc] ?? 0) + 1;
                     }
@@ -2510,8 +2379,7 @@ class AutoDistributionEngineService
         if (empty($activeServiceList)) {
             $activeServiceList = $enforceServiceCaps ? [] : $allLayananList;
         }
-        $condCountForQa = fn(string $q): int => (int)($serviceCountPerQa[$q]['EMAIL'] ?? 0)
-            + ((int)($serviceTargets['BACK OFFICE'] ?? 0) === 0 ? (int)($serviceCountPerQa[$q]['BACK OFFICE'] ?? 0) : 0)
+        $condCountForQa = fn(string $q): int => ((int)($serviceTargets['EMAIL'] ?? 0) === 0 ? (int)($serviceCountPerQa[$q]['EMAIL'] ?? 0) : 0)
             + ((int)($serviceTargets['OUTBOND'] ?? 0) === 0 ? (int)($serviceCountPerQa[$q]['OUTBOND'] ?? 0) : 0);
 
         for ($safetyPass = 1; $safetyPass <= 3; $safetyPass++) {
@@ -3030,12 +2898,9 @@ class AutoDistributionEngineService
                 $sourceFile = strtoupper((string)($asm->source_file ?? ''));
                 $sourceLay = strtoupper((string)($asm->source_layanan ?? ''));
 
-                // Klasifikasi Prioritas Kanal:
-                // Tier 1: iChat (MyIcon+ LiveChat)
-                // Tier 2: Digilive Omni (Live Chat DM Omni)
-                // Tier 3: Kanal lain (Inbound, Email, Outbound, Socmed, Back Office)
-                $isIchat = str_contains($hashtag, '#ICHAT') || str_contains($sourceFile, 'ICHAT') || str_contains($sourceLay, 'ICHAT') || str_contains($sourceLay, 'MYICON') || !empty($asm->ichat_ticket_id);
-                $isDigilive = ($chan === 'Digilive') || str_contains($sourceLay, 'DIGILIVE') || str_contains($sourceLay, 'DIGI DM') || str_contains($hashtag, '#OMNI');
+                // Klasifikasi Prioritas Kanal (Formula 2027: Tier 1 iChat Digilive All -> Tier 2 iCRM Non-Digilive; tanpa Omni & Back Office):
+                $isIchat = str_contains($hashtag, '#ICHAT') || str_contains($sourceFile, 'ICHAT') || str_contains($sourceFile, 'CONVERSATION') || str_contains($sourceLay, 'ICHAT') || str_contains($sourceLay, 'I-CHAT') || str_contains($sourceLay, 'LAYANAN DM') || str_contains($sourceLay, 'COMMENT INSTAGRAM') || str_contains($sourceLay, 'GOOGLE PLAY') || !empty($asm->ichat_ticket_id);
+                $isDigilive = ($chan === 'Digilive') || str_contains($sourceLay, 'DIGILIVE') || $isIchat;
 
                 $priorityTier = $isIchat ? 1 : ($isDigilive ? 2 : 3);
                 $cnt = $currentEvaluatorChannels[$chan] ?? 0;
@@ -3068,10 +2933,14 @@ class AutoDistributionEngineService
         $granted = 0;
         $grantedPerCat = array_fill_keys($effectiveTargetCats, 0);
 
+        $digiliveLockMapExtra = SamplingTargetEngineService::getDigiliveServiceLockMap($period->id);
+        $activeLockSlotExtra = ($halfPeriodKey === '2w_awal') ? 's1' : 's2';
+
         // Strict anti-double sampling per QA: maksimal 1 tiket per CSO per QA per hari, & utamakan CSO belum tersampling di 2-week berjalan
-        $periodSvcCaps = $period->daily_service_composition ?: self::getDefaultServiceTargetsForDate($targetDateCarbon);
+        $rawPeriodSvcCaps = $period->daily_service_composition ?: self::getDefaultServiceTargetsForDate($targetDateCarbon);
+        $periodSvcCaps = self::normalizeServiceTargetsMap($rawPeriodSvcCaps);
         $hasActiveSvcFilter = array_sum(array_map('intval', $periodSvcCaps)) > 0;
-        $isUnderTeamDefaultExtra = self::isDefaultOrLegacyServicePreset($periodSvcCaps);
+        $isUnderTeamDefaultExtra = self::isDefaultOrLegacyServicePreset($rawPeriodSvcCaps) || self::isDefaultOrLegacyServicePreset($periodSvcCaps);
 
         for ($svcFilterPass = 1; $svcFilterPass <= 2; $svcFilterPass++) {
             if ($granted >= $extraCount) break;
@@ -3101,14 +2970,16 @@ class AutoDistributionEngineService
                         $candAgId = $asm->agent_id ?: ($activeAgents->first()->id ?? 1);
                         $candCsoKeys = $resolveExtraCsoKeys($asm, $candAgId);
                         $layanan = self::resolveLayanan($asm, $nakerCachesExtra);
+                        if ($layanan === 'BACK OFFICE') continue;
 
-                        // Pada pass 1 hormati Under-Team Q-Apps (MYICON, INBOUND, DIGI DM, SOSMED, EMAIL) dan skip BO/OB kecuali pass 2
-                        if ($svcFilterPass === 1 && $hasActiveSvcFilter) {
-                            if ($isUnderTeamDefaultExtra) {
-                                if (in_array($layanan, ['BACK OFFICE', 'OUTBOND'], true)) continue;
-                            } elseif ((int)($periodSvcCaps[$layanan] ?? 0) <= 0) {
-                                continue;
-                            }
+                        $lockedIchatExtra = $digiliveLockMapExtra[(int)$candAgId][$activeLockSlotExtra] ?? null;
+                        if ($lockedIchatExtra !== null && strcasecmp(self::resolveIchatSubService($asm), $lockedIchatExtra) !== 0) {
+                            continue;
+                        }
+
+                        // Pada pass 1 hormati komposisi layanan aktif
+                        if ($svcFilterPass === 1 && $hasActiveSvcFilter && (int)($periodSvcCaps[$layanan] ?? 0) <= 0) {
+                            continue;
                         }
 
                         // Ketat per QA: max 1x CSO/hari & STRICT 0x only di Target 1 / Target 2 (melekat)
@@ -3219,7 +3090,11 @@ class AutoDistributionEngineService
                         $candAgId = $asm->agent_id ?: ($activeAgents->first()->id ?? 1);
                         $candCsoKeys = $resolveExtraCsoKeys($asm, $candAgId);
                         $layanan = self::resolveLayanan($asm, $nakerCachesExtra);
-                        if ($svcPass === 1 && $hasActiveSvcFilter && $isUnderTeamDefaultExtra && in_array($layanan, ['BACK OFFICE', 'OUTBOND'], true)) {
+                        if ($layanan === 'BACK OFFICE') {
+                            continue;
+                        }
+                        $lockedIchatExtra = $digiliveLockMapExtra[(int)$candAgId][$activeLockSlotExtra] ?? null;
+                        if ($lockedIchatExtra !== null && strcasecmp(self::resolveIchatSubService($asm), $lockedIchatExtra) !== 0) {
                             continue;
                         }
 
@@ -3479,6 +3354,8 @@ class AutoDistributionEngineService
         }
 
         $halfPeriodKey = SamplingTargetEngineService::getHalfPeriodKey($now);
+        $digiliveLockMap = SamplingTargetEngineService::getDigiliveServiceLockMap($period->id);
+        $activeLockSlot = ($halfPeriodKey === '2w_awal') ? 's1' : 's2';
         $qaLookup = SamplingTargetEngineService::buildQaCanonicalLookup($qaNames);
         $halfTargetPerQa = max($underTeamAgents->count(), SamplingTargetEngineService::DEFAULT_UNDER_TEAM_PER_2W);
 
@@ -3592,11 +3469,19 @@ class AutoDistributionEngineService
                 return $batchCsoMax($qaAgentHalfCounts[$q] ?? [], $csoKeys) === 0;
             })->sortBy(fn($q) => count($qaHalfBuckets[$q]));
 
+            $lockedIchatForAgent = $digiliveLockMap[(int)$agent->id][$activeLockSlot] ?? null;
+
             foreach ($qasNeedingThisCso as $qa) {
-                $cand = $agentAsms->first(function ($a) use ($usedAssessmentIds, $usedTicketIds) {
+                $cand = $agentAsms->first(function ($a) use ($usedAssessmentIds, $usedTicketIds, $lockedIchatForAgent) {
                     $bInfo = self::resolveBakuTicketInfo($a);
                     $tid = $bInfo['canonical_id'];
-                    return !isset($usedAssessmentIds[$a->id]) && !isset($usedTicketIds[$tid]);
+                    if (isset($usedAssessmentIds[$a->id]) || isset($usedTicketIds[$tid])) {
+                        return false;
+                    }
+                    if ($lockedIchatForAgent !== null && strcasecmp(self::resolveIchatSubService($a), $lockedIchatForAgent) !== 0) {
+                        return false;
+                    }
+                    return true;
                 });
                 if (!$cand) break;
 
@@ -3622,7 +3507,7 @@ class AutoDistributionEngineService
                     'ticket_id'          => $tid,
                     'icrm_ticket_id'     => $bInfo['icrm_id'] ?? ($cand->icrm_ticket_id ?? null),
                     'ichat_ticket_id'    => $bInfo['ichat_id'] ?? ($cand->ichat_ticket_id ?? null),
-                    'omni_ticket_id'     => $bInfo['omni_id'] ?? ($cand->omni_ticket_id ?? null),
+                    'omni_ticket_id'     => null,
                     'agent_id'           => $agent->id,
                     'evaluator_name'     => $qa,
                     'service_id'         => $cand->validated_service_id ?: $cand->service_id,
@@ -3948,13 +3833,9 @@ class AutoDistributionEngineService
     }
 
     /**
-     * Resolves canonical / standard (tiket baku) ticket information based on service/channel.
-     * Rule:
-     * - Untuk DIGILIVE (Live Chat / MyIcon+ / Omni): Tiket bakunya adalah ICHAT atau OMNI
-     *   (iChat diprioritaskan karena agen MyIcon+ didominasi iChat, Omni sebagai saluran utama lainnya).
-     *   iCRM tetap disimpan sebagai referensi sekunder (#ICRM:...) karena 1 iCRM bisa disundul banyak sesi chat iChat/Omni.
-     * - Untuk LAYANAN LAIN (Inbound, Email, Back Office, Socmed non-Digilive, dll):
-     *   Tiket bakunya adalah TIKET iCRM (karena kanal ini tidak menggunakan iChat/Omni).
+     * Resolves canonical / standard (tiket baku) ticket information based on Formula 2027:
+     * - Digilive All (Live Chat / MyIcon / Instagram DM / Comment IG / Play Store): Tiket bakunya STRICT ICHAT (tanpa Omni).
+     * - Non-Digilive (Inbound, Email, Email Outbound, Outbound Call): Tiket bakunya STRICT ICRM.
      */
     public static function resolveBakuTicketInfo($asm): array
     {
@@ -3964,28 +3845,27 @@ class AutoDistributionEngineService
         $idca = trim((string)($asm->idca ?? ''));
         $srcFile = strtolower((string)($asm->source_file ?? ''));
 
-        $isSummaryFile = str_contains($srcFile, 'summary') || str_contains($srcFile, 'omni');
         $isConversationFile = str_contains($srcFile, 'conversation') || str_contains($srcFile, 'ichat');
-        $isOmni = (!empty($asm->omni_ticket_id)) || $isSummaryFile || str_contains(strtoupper($hashtag), '#OMNI');
         $isIchat = (!empty($asm->ichat_ticket_id)) || str_contains(strtoupper($hashtag), '#ICHAT') || ($isConversationFile && (str_contains(strtoupper($asm->source_layanan ?? ''), 'DIGILIVE') || is_numeric($ticketId)));
 
         $rawChannel = self::resolveChannel($asm->validated_channel ?? ($asm->source_layanan ?? ($asm->channel ?? '')));
-        $isSocmed = in_array(strtoupper($rawChannel), ['SOCMED', 'SOSMED', 'SOCIAL MEDIA']);
-        $isNonDigiliveChannel = in_array(strtoupper($rawChannel), ['INBOUND', 'BILLING', 'EMAIL', 'EMAIL OUTBOUND', 'OUTBOUND CALL', 'BACK OFFICE', 'WALK IN', 'OUTBOUND', 'SOCMED', 'SOSMED', 'SOCIAL MEDIA']);
+        $srcSubUpper = strtoupper(trim((string)($asm->source_layanan ?? '') . ' ' . ($asm->channel ?? '')));
+        $isIchatSubChannel = str_contains($srcSubUpper, 'LAYANAN DM')
+            || str_contains($srcSubUpper, 'COMMENT INSTAGRAM')
+            || str_contains($srcSubUpper, 'GOOGLE PLAY')
+            || str_contains($srcSubUpper, 'I-CHAT')
+            || str_contains(strtoupper($hashtag), '#ICHAT_VIA:');
+        $isNonDigiliveChannel = !$isIchat && !$isIchatSubChannel && in_array(strtoupper($rawChannel), ['INBOUND', 'BILLING', 'EMAIL', 'EMAIL OUTBOUND', 'OUTBOUND CALL', 'WALK IN', 'OUTBOUND'], true);
 
-        $isDigilive = (strtoupper($rawChannel) === 'DIGILIVE') || (!$isNonDigiliveChannel && ($isOmni || $isIchat));
+        $isDigilive = $isIchatSubChannel || in_array(strtoupper($rawChannel), ['DIGILIVE', 'SOCMED'], true) || (!$isNonDigiliveChannel && $isIchat);
         $channel = $isDigilive ? 'Digilive' : $rawChannel;
 
         $ichatId = !empty($asm->ichat_ticket_id) ? trim((string)$asm->ichat_ticket_id) : null;
-        $omniId = !empty($asm->omni_ticket_id) ? trim((string)$asm->omni_ticket_id) : null;
+        $omniId = null;
         $icrmId = (!empty($asm->icrm_ticket_id) && self::isValidIcrmTicketId($asm->icrm_ticket_id)) ? trim((string)$asm->icrm_ticket_id) : null;
 
-        // 1. Ekstrak dari hashtag (#ICHAT:xxx #OMNI:xxx #ICRM:xxx)
         if (preg_match('/#ICHAT:([^\s#]+)/i', $hashtag, $m)) {
             $ichatId = trim($m[1]);
-        }
-        if (preg_match('/#OMNI:([^\s#]+)/i', $hashtag, $m)) {
-            $omniId = trim($m[1]);
         }
         if (preg_match('/#ICRM:([^\s#]+)/i', $hashtag, $m) && !empty(trim($m[1]))) {
             $candIcrm = trim($m[1]);
@@ -4013,19 +3893,15 @@ class AutoDistributionEngineService
         }
         if (!$icrmId) {
             $textToScan = trim(($asm->notes ?? '') . ' ' . ($asm->summary ?? ''));
-            if (preg_match('/\b(R[0-9A-Z]{7,12})\b/i', $textToScan, $mDirect)) {
+            if (preg_match('/\b([ER][0-9A-Z]{7,12})\b/i', $textToScan, $mDirect)) {
                 $cand = strtoupper(trim($mDirect[1]));
-                if (self::isValidIcrmTicketId($cand) && $cand !== $ichatId && $cand !== $omniId) {
+                if (self::isValidIcrmTicketId($cand) && $cand !== $ichatId) {
                     $icrmId = $cand;
                 }
             }
         }
 
-        // 2. Ekstrak dari source_ca / source_file jika belum ketemu
-        $isSummaryFile = str_contains($srcFile, 'summary') || str_contains($srcFile, 'omni');
-        $isConversationFile = str_contains($srcFile, 'conversation') || str_contains($srcFile, 'ichat');
-
-        if (!$ichatId && !$isSummaryFile) {
+        if (!$ichatId) {
             if (str_starts_with($sourceCa, 'ICHAT_')) {
                 $ichatId = substr($sourceCa, 6);
             } elseif ($isConversationFile && is_numeric($sourceCa)) {
@@ -4033,80 +3909,36 @@ class AutoDistributionEngineService
             }
         }
 
-        if (!$omniId && $isSummaryFile) {
-            // Pada berkas Summary Omni: source_ca menyimpan ID sesi/interaksi Omni (misal 8334074)
-            if ($sourceCa && is_numeric($sourceCa) && !str_starts_with($sourceCa, 'CA-')) {
-                $omniId = $sourceCa;
-            } elseif ($ticketId && is_numeric($ticketId)) {
-                $omniId = $ticketId;
-            } elseif ($sourceCa && !str_starts_with($sourceCa, 'CA-') && $sourceCa !== $ichatId) {
-                $omniId = $sourceCa;
-            }
-        }
-
         if (!$icrmId) {
-            // Pada berkas Summary Omni atau CRM: ticket_id menyimpan nomor tiket iCRM (misal R2JX95TL, R2JCT3NH)
-            if ($ticketId && self::isValidIcrmTicketId($ticketId) && $ticketId !== $ichatId && $ticketId !== $omniId) {
+            if ($ticketId && self::isValidIcrmTicketId($ticketId) && $ticketId !== $ichatId) {
                 $icrmId = $ticketId;
-            } elseif ($sourceCa && self::isValidIcrmTicketId($sourceCa) && $sourceCa !== $ichatId && $sourceCa !== $omniId) {
+            } elseif ($sourceCa && self::isValidIcrmTicketId($sourceCa) && $sourceCa !== $ichatId) {
                 $icrmId = $sourceCa;
             }
         }
 
-        // 3. Tentukan Tiket Baku & Aturan Eksklusif (Mutual Exclusivity)
-        // Rule:
-        // - Jika Digilive:
-        //     * iChat -> bakuType: ICHAT, bakuLabel: 'iChat', canonical_id: ichatId
-        //     * Omni -> bakuType: OMNI, bakuLabel: 'Omni', canonical_id: omniId
-        //     * Lainnya -> bakuType: DIGILIVE_GENERAL, canonical_id: ticketId
-        // - Jika Socmed:
-        //     * Omni -> bakuType: OMNI, bakuLabel: 'Omni', canonical_id: omniId
-        //     * iCRM -> bakuType: ICRM, bakuLabel: 'iCRM', canonical_id: icrmId ?: ticketId
-        // - Jika Non-Digilive (Inbound, Email, Outbound Call, Back Office):
-        //     * bakuType: ICRM, bakuLabel: 'iCRM', canonical_id: icrmId ?: ticketId
         if ($isDigilive) {
             if ($ichatId) {
                 $bakuId = $ichatId;
                 $bakuType = 'ICHAT';
                 $bakuLabel = 'iChat';
-                $omniId = null; // Eksklusif: Hapus Omni jika tiket adalah iChat
-            } elseif ($omniId) {
-                $bakuId = $omniId;
-                $bakuType = 'OMNI';
-                $bakuLabel = 'Omni';
-                $ichatId = null; // Eksklusif: Hapus iChat jika tiket adalah Omni
             } else {
                 $bakuId = $ticketId ?: ($idca ?: "DIG-{$asm->id}");
                 $bakuType = 'DIGILIVE_GENERAL';
                 $bakuLabel = 'Digilive';
                 $ichatId = null;
-                $omniId = null;
-            }
-        } elseif ($isSocmed) {
-            $ichatId = null; // Socmed tidak pernah berasal dari iChat
-            if ($omniId) {
-                $bakuId = $omniId;
-                $bakuType = 'OMNI';
-                $bakuLabel = 'Omni';
-            } else {
-                $bakuId = $icrmId ?: ($ticketId ?: ($idca ?: "SOC-{$asm->id}"));
-                $bakuType = 'ICRM';
-                $bakuLabel = 'iCRM';
             }
         } else {
             $bakuId = $icrmId ?: ($ticketId ?: ($idca ?: "TCK-{$asm->id}"));
             $bakuType = 'ICRM';
             $bakuLabel = 'iCRM';
             $ichatId = null;
-            $omniId = null;
         }
 
-        // Jika tipe baku adalah ICRM atau nomor referensi CRM sama persis dengan bakuId, kosongkan agar tidak redundan
         if ($bakuType === 'ICRM' || $icrmId === $bakuId) {
             $icrmId = null;
         }
 
-        // Point 3: Kemunculan ID Pelanggan pada lembar sampling tiket mengacu pada Point 1 dan 2
         $idpel = null;
         $isPelanggan = false;
         if (preg_match('/#PELANGGAN:([^\s#]+)/i', $hashtag, $m)) {
@@ -4129,13 +3961,9 @@ class AutoDistributionEngineService
         return [
             'canonical_id'   => $bakuId,
             'baku_type'      => $bakuType,
-            'baku_label'     => match($bakuType) {
-                'ICHAT' => 'iChat',
-                'OMNI'  => 'Omni',
-                default => 'iCRM',
-            },
+            'baku_label'     => $bakuType === 'ICHAT' ? 'iChat' : 'iCRM',
             'ichat_id'       => $ichatId,
-            'omni_id'        => $omniId,
+            'omni_id'        => null,
             'icrm_id'        => $icrmId,
             'channel'        => $channel,
             'is_digilive'    => $isDigilive,
@@ -4189,15 +4017,12 @@ class AutoDistributionEngineService
             }
         }
 
-        // 3. Cek Summary Alarm Perangkat / Sistem Unmonitor (hanya untuk tiket standalone iCRM, bukan interaksi CSO iChat/Omni)
+        // 3. Cek Summary Alarm Perangkat / Sistem Unmonitor (hanya untuk tiket standalone iCRM, bukan interaksi CSO iChat)
         $hashtagUpper = strtoupper((string)($asm->hashtag ?? ''));
-        $isInteractiveChatOrOmni = !empty($asm->ichat_ticket_id)
-            || !empty($asm->omni_ticket_id)
+        $isInteractiveChat = !empty($asm->ichat_ticket_id)
             || str_contains($hashtagUpper, '#ICHAT')
-            || str_contains($hashtagUpper, '#OMNI')
-            || str_contains($sourceFile, 'CONVERSATION')
-            || str_contains($sourceFile, 'SUMMARY');
-        if (!$isInteractiveChatOrOmni) {
+            || str_contains($sourceFile, 'CONVERSATION');
+        if (!$isInteractiveChat) {
             $alarmKeywords = [
                 '[OLT]', 'UNMONITOR', '[ALARM]', 'ONT TERDETEKSI OFFLINE', 'PERANGKAT OLT',
                 'FO CUT', 'KABEL PUTUS', 'DEVICE DOWN'
@@ -4228,20 +4053,19 @@ class AutoDistributionEngineService
             }
         }
 
-        // 6. Validasi Khusus Kanal DIGILIVE & Omni WhatsApp:
-        // Rule Eliminasi: Tiket Omni dengan sub layanan WhatsApp / Whats Up tidak disampling karena diarahkan ke iChat
-        if (self::isOmniWhatsAppTicket($asm)) {
+        // 6. Formula 2027: Back Office dihapus; Omni dihapus; Digilive All WAJIB punya ID iChat
+        $channel = self::resolveChannel($asm->validated_channel ?? ($asm->source_layanan ?? ($asm->channel ?? '')));
+        if (strtoupper($channel) === 'BACK OFFICE') {
             return false;
         }
-
-        // Patokan baku adalah iChat / Omni. Tiket Digilive yang tidak punya ID iChat dan tidak punya ID Omni adalah AMBIGU / tidak dapat dicari di aplikasi kerja agent
-        $channel = self::resolveChannel($asm->validated_channel ?? ($asm->source_layanan ?? ($asm->channel ?? '')));
-        if (strtoupper($channel) === 'DIGILIVE') {
+        if (strtoupper($channel) === 'DIGILIVE' || strtoupper($channel) === 'SOCMED') {
             $hashtag = (string)($asm->hashtag ?? '');
             $sourceCa = (string)($asm->source_ca ?? '');
-            $hasIchat = preg_match('/#ICHAT:([^\s#]+)/i', $hashtag) || str_starts_with($sourceCa, 'ICHAT_') || ((str_contains($sourceFile, 'CONVERSATION') || str_contains($sourceFile, 'ICHAT')) && is_numeric($sourceCa));
-            $hasOmni = preg_match('/#OMNI:([^\s#]+)/i', $hashtag) || (str_contains($sourceFile, 'SUMMARY') || str_contains($sourceFile, 'OMNI'));
-            if (!$hasIchat && !$hasOmni) {
+            $hasIchat = !empty($asm->ichat_ticket_id)
+                || preg_match('/#ICHAT:([^\s#]+)/i', $hashtag)
+                || str_starts_with($sourceCa, 'ICHAT_')
+                || ((str_contains($sourceFile, 'CONVERSATION') || str_contains($sourceFile, 'ICHAT')) && is_numeric($sourceCa));
+            if (!$hasIchat) {
                 return false;
             }
         }
@@ -4250,72 +4074,10 @@ class AutoDistributionEngineService
     }
 
     /**
-     * Memeriksa apakah tiket Omni merupakan sub layanan WhatsApp / Whats Up / WA.
-     * Rule: Tiket Omni sub-layanan WhatsApp sudah tidak disampling karena traffic WhatsApp dialihkan ke iChat MyIcon+.
+     * Omni dinonaktifkan pada Formula 2027 (dipertahankan sebagai no-op agar backward-compatible).
      */
     public static function isOmniWhatsAppTicket($asm, ?array $nakerCaches = null): bool
     {
-        if (!$asm) return false;
-
-        $sourceFile = strtolower((string)($asm->source_file ?? ''));
-        $hashtag = strtoupper((string)($asm->hashtag ?? ''));
-        $isOmni = str_contains($sourceFile, 'summary') 
-               || str_contains($sourceFile, 'omni') 
-               || str_contains($hashtag, '#OMNI');
-
-        if (!$isOmni) {
-            return false;
-        }
-
-        // 1. Cek dari platform atau saluran / hashtag resmi sub-layanan (bukan dari isi catatan pelanggan)
-        $sourceLayanan = strtoupper((string)($asm->source_layanan ?? ''));
-        $platformName = strtoupper((string)($asm->platform?->name ?? ''));
-        $subChannel = strtoupper((string)($asm->agent?->sub_channel ?? ''));
-
-        if (str_contains($platformName, 'WHATSAPP') 
-            || str_contains($platformName, 'WHATS UP') 
-            || str_contains($platformName, 'WHATSUP')
-            || str_contains($platformName, 'CHAT - WA')
-            || str_contains($platformName, 'CHAT-WA')
-            || str_contains($hashtag, '#WA')
-            || str_contains($hashtag, '#WHATSAPP')
-            || str_contains($sourceLayanan, 'WHATSAPP')
-            || str_contains($sourceLayanan, 'CHAT - WA')
-            || str_contains($sourceLayanan, 'CHAT-WA')) {
-            return true;
-        }
-
-        // 2. Cek Sub-Channel / Sub-Service Agen di Master Data (misal: "CSO DIGILIVE CHAT - WA")
-        if (str_contains($subChannel, 'WA') || str_contains($subChannel, 'WHATSAPP')) {
-            return true;
-        }
-        $agentName = trim((string)($asm->agent_name ?? ''));
-        if ($agentName) {
-            static $waAgentNames = null;
-            if ($waAgentNames === null) {
-                $waAgentNames = Agent::where(function($q) {
-                    $q->where('sub_channel', 'like', '%WA%')
-                      ->orWhere('sub_channel', 'like', '%WHATSAPP%');
-                })->pluck('name')->map(fn($n) => strtoupper(trim($n)))->flip()->toArray();
-            }
-            if (isset($waAgentNames[strtoupper($agentName)])) {
-                return true;
-            }
-
-            if ($nakerCaches && isset($nakerCaches['employees'])) {
-                $emp = $nakerCaches['employees']->get(strtoupper($agentName));
-                if ($emp) {
-                    $asn = $nakerCaches['assignments']->get($emp->id) ?? null;
-                    if ($asn) {
-                        $subService = strtoupper((string)($asn->sub_service ?? ''));
-                        if (str_contains($subService, 'WA') || str_contains($subService, 'WHATSAPP')) {
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-
         return false;
     }
 
@@ -4342,7 +4104,7 @@ class AutoDistributionEngineService
             $needsSync = $canUpdateTicketId
                 || (empty($a->icrm_ticket_id) && !empty($baku['icrm_id']))
                 || (empty($a->ichat_ticket_id) && !empty($baku['ichat_id']))
-                || (empty($a->omni_ticket_id) && !empty($baku['omni_id']))
+                || !empty($a->omni_ticket_id)
                 || (empty($a->customer_idpel) && !empty($baku['customer_idpel']))
                 || (empty($a->customer_name) && !empty($a->assessment->customer_name))
                 || (empty($a->customer_phone) && !empty($a->assessment->customer_phone));
@@ -4354,7 +4116,7 @@ class AutoDistributionEngineService
                 $updateData = [
                     'icrm_ticket_id'  => $a->icrm_ticket_id ?: ($baku['icrm_id'] ?? null),
                     'ichat_ticket_id' => $a->ichat_ticket_id ?: ($baku['ichat_id'] ?? null),
-                    'omni_ticket_id'  => $a->omni_ticket_id ?: ($baku['omni_id'] ?? null),
+                    'omni_ticket_id'  => null,
                     'customer_type'   => $a->customer_type ?: ($baku['customer_type'] ?? null),
                     'customer_idpel'  => $a->customer_idpel ?: ($baku['customer_idpel'] ?? null),
                     'customer_name'   => $a->customer_name ?: ($a->assessment->customer_name ?: null),

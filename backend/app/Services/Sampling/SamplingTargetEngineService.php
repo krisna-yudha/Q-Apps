@@ -15,14 +15,67 @@ use Illuminate\Support\Facades\DB;
 
 class SamplingTargetEngineService
 {
-    public const DEFAULT_TARGET_PER_QA = 290; // ~145 Under-Team CSO (2W Awal tgl 1-15) + ~145 Under-Team CSO (2W Akhir tgl 16-akhir)
-    public const DEFAULT_UNDER_TEAM_PER_2W = 145; // Digilive + Inbound + DM/Sosmed (+ Email kondisional), diluar BO & OB
-    public const EXTERNAL_TARGET_PER_QA = 32; // Estimasi BO & OB (kondisional luar Under-Team 145)
-    public const FULL_SITE_TARGET_PER_QA = 322; // ~161 CSO x 2 (2W Awal + 2W Akhir)
-    public const DAILY_BASE_BUCKET = 14; // 10 Digilive + 3 Inbound = 13 + 1 DM/Sosmed = 14 (+ kondisional Email/BO/OB max 1/hr)
+    public const DEFAULT_TARGET_PER_QA = 312; // Fallback dynamic 2x active Under-Team CSO (Tgl 1-15 + Tgl 16-Akhir)
+    public const DEFAULT_UNDER_TEAM_PER_2W = 156; // Digilive All (iChat) + Inbound + Email + Outbound Call (Tanpa Back Office)
+    public const EXTERNAL_TARGET_PER_QA = 0; // Seluruh CSO operasional disamaratakan 2x/bulan pada Under-Team
+    public const FULL_SITE_TARGET_PER_QA = 312;
+    public const DAILY_BASE_BUCKET = 14; // Komposisi default harian iChat + Non-Digilive (Tanpa Back Office)
     public const WORKING_DAYS_PER_HALF = 11; // 11 Hari Kerja efektif di 2W Awal & 11 HK di 2W Akhir
-    public const DEFAULT_MANDATORY_PER_CSO = 1; // 1x wajib per CSO Under-Team per periode 2-Week
+    public const DEFAULT_MANDATORY_PER_CSO = 1; // 1x wajib per CSO per periode 2-Week (Tgl 1-15 & Tgl 16-31)
     public const OPTIONAL_MAX_PER_CSO = 2;      // Max 2x sebulan (1x di 2W Awal + 1x di 2W Akhir), 3x dilarang
+
+    public const ICHAT_LOCK_OPTIONS = [
+        'ALL',
+        'I-Chat',
+        'Layanan DM',
+        'Comment Instagram',
+        'Google Play',
+    ];
+
+    /**
+     * Normalisasi pilihan kunci layanan iChat SPV (S.1 / S.2) menjadi label kanonik 2027 atau null (= Semua iChat).
+     */
+    public static function normalizeDigiliveLockService(?string $raw): ?string
+    {
+        if ($raw === null) {
+            return null;
+        }
+        $clean = strtoupper(trim((string)$raw));
+        if ($clean === '' || $clean === 'ALL' || $clean === 'SEMUA' || str_contains($clean, 'SEMUA ICHAT') || str_contains($clean, 'BEBAS')) {
+            return null;
+        }
+        if (str_contains($clean, 'COMMENT') || str_contains($clean, 'KOMENTAR')) {
+            return 'Comment Instagram';
+        }
+        if (str_contains($clean, 'INSTAGRAM') || str_contains($clean, 'LAYANAN DM') || $clean === 'DM' || $clean === 'DIGI DM' || $clean === 'SOSMED' || $clean === 'SOCMED') {
+            return 'Layanan DM';
+        }
+        if (str_contains($clean, 'PLAY') || str_contains($clean, 'GOOGLE')) {
+            return 'Google Play';
+        }
+        if (str_contains($clean, 'I-CHAT') || str_contains($clean, 'ICHAT') || str_contains($clean, 'MYICON') || str_contains($clean, 'MY ICON') || str_contains($clean, 'LIVE CHAT') || str_contains($clean, 'DIGILIVE')) {
+            return 'I-Chat';
+        }
+        return null;
+    }
+
+    /**
+     * Cek apakah group/channel termasuk kategori Digilive All (menggunakan iChat).
+     */
+    public static function isDigiliveGroup(?string $group, ?string $channel = null): bool
+    {
+        $g = strtoupper(trim((string)$group));
+        if (in_array($g, ['DIGILIVE', 'DM_SOSMED'], true)) {
+            return true;
+        }
+        $ch = strtoupper(trim((string)$channel));
+        return str_contains($ch, 'DIGILIVE')
+            || str_contains($ch, 'SOCMED')
+            || str_contains($ch, 'SOSMED')
+            || str_contains($ch, 'MY ICON')
+            || str_contains($ch, 'MYICON')
+            || str_contains($ch, 'ICHAT');
+    }
 
     /**
      * Determine 2-week half-period key ('2w_awal' for day 1-15, '2w_akhir' for day 16-end).
@@ -83,7 +136,7 @@ class SamplingTargetEngineService
     }
 
     /**
-     * Classify an Agent channel/sub_channel into canonical operational group or null if Non-CSO.
+     * Classify an Agent channel/sub_channel into canonical operational group or null if Non-CSO / Excluded (Back Office removed in 2027).
      */
     public static function classifyAgentServiceGroup(?string $channel, ?string $subChannel = null): ?string
     {
@@ -97,19 +150,24 @@ class SamplingTargetEngineService
             || str_contains($combined, 'SUPERVISOR')) {
             return null;
         }
-        if (str_contains($combined, 'BACK OFFICE') || str_contains($combined, 'BACKOFFICE')) {
-            return 'BACK OFFICE';
+        // Formula 2027 Point 10: Hapus Back Office dari sampling Non-Digilive
+        if (str_contains($combined, 'BACK OFFICE') || str_contains($combined, 'BACKOFFICE') || str_contains($combined, 'ESKALASI BO')) {
+            return null;
         }
-        if (str_contains($combined, 'OUTBOUND CALL') || str_contains($combined, 'OUTBOND CALL') || $ch === 'OUTBOUND CALL' || $ch === 'OUTBOND') {
-            return 'OUTBOND';
+        if (str_contains($combined, 'OUTBOUND') || str_contains($combined, 'OUTBOND') || $ch === 'OUTBOUND CALL' || $ch === 'OUTBOND' || $ch === 'OBC') {
+            return str_contains($combined, 'EMAIL') ? 'EMAIL' : 'OUTBOND';
         }
         if (str_contains($combined, 'EMAIL')) {
             return 'EMAIL';
         }
-        if (str_contains($combined, 'SOCMED') || str_contains($combined, 'SOSMED') || str_contains($combined, 'SOCIAL MEDIA')) {
-            return 'DM_SOSMED';
-        }
-        if (str_contains($combined, 'DIGILIVE') || str_contains($combined, 'MY ICON') || str_contains($combined, 'MYICON')) {
+        // Formula 2027 Point 3 & 5: Seluruh Socmed & Digilive disatukan menjadi Digilive All (tarikan iChat).
+        // Gunakan $ch terlebih dahulu bila channel NAKER eksplisit Non-Digilive agar CSO mutasi tidak nyangkut.
+        $isExplicitNonDigilive = in_array($ch, ['INBOUND', 'EMAIL', 'EMAIL INBOUND', 'EMAIL OUTBOUND', 'OUTBOUND CALL', 'OUTBOND', 'OUTBOUND'], true);
+        if (!$isExplicitNonDigilive && (
+            str_contains($combined, 'SOCMED') || str_contains($combined, 'SOSMED') || str_contains($combined, 'SOCIAL MEDIA')
+            || str_contains($combined, 'DIGILIVE') || str_contains($combined, 'MY ICON') || str_contains($combined, 'MYICON')
+            || str_contains($combined, 'ICHAT')
+        )) {
             return 'DIGILIVE';
         }
         if (str_contains($combined, 'INBOUND')) {
@@ -119,11 +177,33 @@ class SamplingTargetEngineService
     }
 
     /**
-     * Fetch active Semarang operational CSOs split into Q-Apps Under-Team (~145) vs External (BO & OB).
+     * Fetch active Semarang operational CSOs (equal 2x/bulan across all active services, mengacu plotting Master NAKER terbaru, tanpa Back Office).
      */
     public static function getUnderTeamRoster(): array
     {
         $smgSiteId = NakerVerificationService::getSemarangSiteId();
+
+        // Overlay latest active NAKER plotting (employee_assignments status=1) so name/service/sub_service stay strictly synced
+        $latestAssignments = \App\Models\EmployeeAssignment::with(['employee', 'service'])
+            ->where('status', true)
+            ->orderByDesc('id')
+            ->get()
+            ->unique('employee_id');
+        $latestAssignmentsByEmp = $latestAssignments->keyBy('employee_id');
+        $latestAssignmentsBySip = [];
+        $latestAssignmentsByNormName = [];
+        foreach ($latestAssignments as $la) {
+            if ($la->employee?->sip_id) {
+                $latestAssignmentsBySip[strtolower(trim((string)$la->employee->sip_id))] = $la;
+            }
+            if ($la->employee?->name) {
+                $normClean = preg_replace('/[^a-z0-9]/', '', strtolower(NakerVerificationService::cleanCsoName((string)$la->employee->name)));
+                if ($normClean !== '') {
+                    $latestAssignmentsByNormName[$normClean] = $la;
+                }
+            }
+        }
+
         $activeAgents = Agent::where('cso_classification', NakerVerificationService::CLASSIFICATION_VERIFIED_NAKER)
             ->where('is_naker_verified', true)
             ->where(function ($q) use ($smgSiteId) {
@@ -140,23 +220,71 @@ class SamplingTargetEngineService
                   ->where('name', 'not like', '%BO.01%')
                   ->where('name', 'not like', '%AS.01%');
             })
-            ->orderBy('channel', 'asc')
-            ->orderBy('name', 'asc')
+            ->orderByDesc('id')
             ->get();
 
         if ($activeAgents->isEmpty()) {
-            $activeAgents = Agent::orderBy('channel', 'asc')->orderBy('name', 'asc')->get();
+            $activeAgents = Agent::orderByDesc('id')->get();
         }
+
+        // Deduplicate by resolved employee/NIK/Name & overlay latest active EmployeeAssignment plotting
+        $dedupedAgents = collect();
+        $seenKeys = [];
+        foreach ($activeAgents as $ag) {
+            $ea = null;
+            if ($latestAssignmentsByEmp->isNotEmpty()) {
+                if (!empty($ag->employee_id)) {
+                    $ea = $latestAssignmentsByEmp->get((int)$ag->employee_id);
+                }
+                if (!$ea && !empty($ag->nik)) {
+                    $ea = $latestAssignmentsBySip[strtolower(trim((string)$ag->nik))] ?? null;
+                }
+                if (!$ea && !empty($ag->name)) {
+                    $agNorm = preg_replace('/[^a-z0-9]/', '', strtolower(NakerVerificationService::cleanCsoName((string)$ag->name)));
+                    $ea = $latestAssignmentsByNormName[$agNorm] ?? null;
+                }
+
+                if ($ea) {
+                    $ag->employee_id = (int)$ea->employee_id;
+                    if ($ea->service?->name) {
+                        $ag->channel = $ea->service->name;
+                    }
+                    $resolvedEaSub = trim((string)($ea->sub_service ?: ($ea->employee?->sub_service ?? '')));
+                    $ag->sub_channel = $resolvedEaSub !== '' ? $resolvedEaSub : null;
+                    if ($ea->employee?->name) {
+                        $ag->name = $ea->employee->name;
+                    }
+                    if ($ea->employee?->sip_id) {
+                        $ag->nik = $ea->employee->sip_id;
+                    }
+                } else {
+                    // Master NAKER aktif tersedia tetapi CSO tidak ada di plotting aktif terbaru
+                    continue;
+                }
+            }
+
+            $key = !empty($ag->employee_id)
+                ? 'EMP:' . $ag->employee_id
+                : 'NAME:' . NakerVerificationService::cleanCsoName((string)$ag->name);
+            if ($key === 'NAME:' || isset($seenKeys[$key])) {
+                continue;
+            }
+            $seenKeys[$key] = true;
+            $dedupedAgents->push($ag);
+        }
+
+        $activeAgents = $dedupedAgents->sortBy([
+            fn($a, $b) => strcmp((string)$a->channel, (string)$b->channel),
+            fn($a, $b) => strcmp((string)$a->name, (string)$b->name),
+        ])->values();
 
         $underTeam = collect();
         $externalBoOb = collect();
         $breakdown = [
-            'DIGILIVE'    => 0,
-            'INBOUND'     => 0,
-            'DM_SOSMED'   => 0,
-            'EMAIL'       => 0,
-            'BACK OFFICE' => 0,
-            'OUTBOND'     => 0,
+            'DIGILIVE' => 0,
+            'INBOUND'  => 0,
+            'EMAIL'    => 0,
+            'OUTBOND'  => 0,
         ];
 
         foreach ($activeAgents as $ag) {
@@ -166,21 +294,17 @@ class SamplingTargetEngineService
             }
             $ag->service_group = $group;
             $breakdown[$group] = ($breakdown[$group] ?? 0) + 1;
-            if (in_array($group, ['BACK OFFICE', 'OUTBOND'], true)) {
-                $externalBoOb->push($ag);
-            } else {
-                $underTeam->push($ag);
-            }
+            $underTeam->push($ag);
         }
 
         return [
-            'under_team_agents'   => $underTeam->values(),
-            'external_agents'     => $externalBoOb->values(),
-            'all_operational'     => $underTeam->concat($externalBoOb)->values(),
-            'under_team_count'    => $underTeam->count(),
-            'external_count'      => $externalBoOb->count(),
-            'total_cso_count'     => $underTeam->count() + $externalBoOb->count(),
-            'breakdown'           => $breakdown,
+            'under_team_agents' => $underTeam->values(),
+            'external_agents'   => $externalBoOb->values(),
+            'all_operational'   => $underTeam->values(),
+            'under_team_count'  => $underTeam->count(),
+            'external_count'    => 0,
+            'total_cso_count'   => $underTeam->count(),
+            'breakdown'         => $breakdown,
         ];
     }
 
@@ -791,15 +915,7 @@ class SamplingTargetEngineService
                     'KELUHAN' => 6,
                     'PERMOHONAN' => 0,
                 ],
-                'daily_service_composition' => [
-                    'INBOUND' => 3,
-                    'EMAIL' => 0,
-                    'DIGI DM' => 1,
-                    'SOSMED' => 0,
-                    'MYICON' => 10,
-                    'OUTBOND' => 0,
-                    'BACK OFFICE' => 0,
-                ],
+                'daily_service_composition' => AutoDistributionEngineService::getDefaultServiceTargetsForDate(now()),
                 'weekly_quota_targets' => self::buildDefaultWeeklyTargetsForCount(self::DEFAULT_UNDER_TEAM_PER_2W),
                 'cso_sampling_policy' => [
                     'target_per_qa' => self::DEFAULT_TARGET_PER_QA,
@@ -807,7 +923,7 @@ class SamplingTargetEngineService
                     'mandatory_per_cso' => self::DEFAULT_MANDATORY_PER_CSO,
                     'optional_max_per_cso' => self::OPTIONAL_MAX_PER_CSO,
                     'forbid_third' => true,
-                    'schema_mode' => 'DEFAULT_145_2W',
+                    'schema_mode' => 'EQUAL_2X_2027',
                     'is_custom_target' => false,
                 ],
                 'required_sub_category_targets' => self::getDefaultRequiredSubCategoryTargets(),
@@ -852,12 +968,16 @@ class SamplingTargetEngineService
 
         $hasExplicitCustomFlag = !empty($csoPolicy['is_custom_target']);
         $isLegacy280Or197 = in_array($weeklyTotal, [197, 280], true) || in_array($policyTarget, [197, 280], true);
+        $isLegacySchemaUpgrade = ($csoPolicy['schema_mode'] ?? '') !== 'EQUAL_2X_2027';
         $isDefaultUnedited = !$hasExplicitCustomFlag && (
             empty($weekly)
             || $weeklyTotal <= 0
             || $weeklyTotal === self::DEFAULT_TARGET_PER_QA
+            || $weeklyTotal === 290
+            || $weeklyTotal === 322
             || ($policyUnderTeam > 0 && $weeklyTotal === ($policyUnderTeam * 2))
             || $weeklyTotal === ($effectiveUnderTeam * 2)
+            || $isLegacySchemaUpgrade
         );
 
         if ($isLegacy280Or197 || $isDefaultUnedited) {
@@ -869,7 +989,7 @@ class SamplingTargetEngineService
                 'mandatory_per_cso' => self::DEFAULT_MANDATORY_PER_CSO,
                 'optional_max_per_cso' => self::OPTIONAL_MAX_PER_CSO,
                 'forbid_third' => true,
-                'schema_mode' => 'DEFAULT_145_2W',
+                'schema_mode' => 'EQUAL_2X_2027',
                 'is_custom_target' => false,
             ]);
 
@@ -881,7 +1001,7 @@ class SamplingTargetEngineService
                 || ($weekly['w4'] ?? null) !== $newWeekly['w4']
                 || ($csoPolicy['target_per_qa'] ?? null) !== $newPolicy['target_per_qa']
                 || ($csoPolicy['under_team_per_2w'] ?? null) !== $newPolicy['under_team_per_2w']
-                || ($csoPolicy['schema_mode'] ?? null) !== 'DEFAULT_145_2W'
+                || ($csoPolicy['schema_mode'] ?? null) !== 'EQUAL_2X_2027'
             )) {
                 $period->update([
                     'weekly_quota_targets' => $newWeekly,
@@ -1002,7 +1122,7 @@ class SamplingTargetEngineService
         foreach ($operationalAgents as $op) {
             $svcGroup = (string)($op->service_group ?? 'INBOUND');
             $operationalMetaById[(int)$op->id] = [
-                'is_under_team' => !in_array($svcGroup, ['BACK OFFICE', 'OUTBOND'], true),
+                'is_under_team' => true,
                 'service_group' => $svcGroup,
             ];
         }
@@ -1384,35 +1504,31 @@ class SamplingTargetEngineService
             'cso_sampling_policy' => [
                 'target_per_qa' => $targetPerEvaluator,
                 'under_team_per_2w' => $underTeamCsoCount,
-                'external_target_per_qa' => max(0, ($rosterSummary['external_count'] ?? 16) * 2),
+                'external_target_per_qa' => 0,
                 'full_target_per_qa' => $csoCount * 2,
                 'mandatory_per_cso' => $mandatoryPerCso,
                 'optional_max_per_cso' => self::OPTIONAL_MAX_PER_CSO,
                 'forbid_third' => true,
-                'schema_mode' => 'DEFAULT_145_2W',
+                'schema_mode' => 'EQUAL_2X_2027',
                 'is_custom_target' => $resolvedPolicy['is_custom'],
             ],
             'scheme_145_2w_breakdown' => [
-                'schema_mode' => 'DEFAULT_145_2W',
+                'schema_mode' => 'EQUAL_2X_2027',
                 'total_all_cso' => $csoCount,
                 'qapps_under_team_per_2w' => $underTeamCsoCount,
                 'monthly_under_team_target' => $underTeamCsoCount * 2,
                 'working_days_per_half' => self::WORKING_DAYS_PER_HALF,
-                'daily_base_bucket' => 13,
-                'daily_dm_sosmed_bucket' => 1,
+                'daily_base_bucket' => 14,
+                'daily_dm_sosmed_bucket' => 2,
                 'daily_total_bucket' => 14,
                 'active_half' => $underTeamProgress['active_half'] ?? '2w_awal',
                 'in_apps_services' => [
-                    'MYICON'    => ['cso' => $rosterSummary['breakdown']['DIGILIVE'] ?? 104, 'daily' => 10, 'rule' => '10/hari nama berbeda (1x/2-Week)'],
-                    'INBOUND'   => ['cso' => $rosterSummary['breakdown']['INBOUND'] ?? 28, 'daily' => 3, 'rule' => '3/hari nama berbeda (1x/2-Week)'],
-                    'DIGI DM'   => ['cso' => $rosterSummary['breakdown']['DM_SOSMED'] ?? 11, 'daily' => 1, 'rule' => '2 Week Awal (Tgl 1–15) Full DM, 1/hari nama berbeda'],
-                    'SOSMED'    => ['cso' => $rosterSummary['breakdown']['DM_SOSMED'] ?? 11, 'daily' => 1, 'rule' => '2 Week Akhir (Tgl 16–Akhir) Full Sosmed, 1/hari nama berbeda'],
-                    'EMAIL'     => ['cso' => $rosterSummary['breakdown']['EMAIL'] ?? 4, 'daily' => 'Kondisional', 'rule' => 'Masuk Under-Team, max 1/hari (dibagi hari, tuntas <= tgl 15 & akhir bulan)'],
+                    'DIGILIVE'  => ['cso' => $rosterSummary['breakdown']['DIGILIVE'] ?? 0, 'daily' => 10, 'rule' => 'Digilive All (iChat: I-Chat, Layanan DM, Comment Instagram, Google Play) sesuai penguncian SPV S.1/S.2'],
+                    'INBOUND'   => ['cso' => $rosterSummary['breakdown']['INBOUND'] ?? 0, 'daily' => 3, 'rule' => 'iCRM Inbound Call (1x/Tgl 1-15 + 1x/Tgl 16-31)'],
+                    'EMAIL'     => ['cso' => $rosterSummary['breakdown']['EMAIL'] ?? 0, 'daily' => 1, 'rule' => 'iCRM Email Inbound & Outbound (1x/Tgl 1-15 + 1x/Tgl 16-31)'],
+                    'OUTBOND'   => ['cso' => $rosterSummary['breakdown']['OUTBOND'] ?? 0, 'daily' => 1, 'rule' => 'iCRM Outbound Call (Disamaratakan 2x/bulan: 1x/2-Week)'],
                 ],
-                'external_conditional_services' => [
-                    'BACK OFFICE' => ['cso' => $rosterSummary['breakdown']['BACK OFFICE'] ?? 8, 'rule' => 'Luar Under-Team 145, kondisional max 1/hari jika diupload'],
-                    'OUTBOND'     => ['cso' => $rosterSummary['breakdown']['OUTBOND'] ?? 9, 'rule' => 'Luar Under-Team 145, kondisional max 1/hari jika diupload'],
-                ],
+                'external_conditional_services' => [],
                 'daily_themes' => ['KELUHAN' => 6, 'INFORMASI' => 6, 'GANGGUAN' => 2, 'PERMOHONAN' => 0],
             ],
             'under_team_progress' => $underTeamProgress['per_qa_summary'] ?? [],
@@ -1427,5 +1543,178 @@ class SamplingTargetEngineService
                 'D' => count($clusterData['clusters']['D'] ?? []),
             ],
         ];
+    }
+
+    /**
+     * Ambil daftar CSO Digilive All + status penguncian SPV S.1 (Tgl 1-15) & S.2 (Tgl 16-Akhir) untuk periode tertentu.
+     */
+    public static function getDigiliveLocksForPeriod(string $periodCode): array
+    {
+        $period = self::ensurePeriodTargetsSynced($periodCode);
+        $qaTargetIds = SamplingTarget::where('sampling_period_id', $period->id)
+            ->where('type', 'QA')
+            ->pluck('id')
+            ->all();
+
+        $roster = self::getUnderTeamRoster();
+        $digiliveAgents = ($roster['all_operational'] ?? collect())
+            ->filter(fn($ag) => self::isDigiliveGroup($ag->service_group ?? null, $ag->channel ?? null))
+            ->values();
+
+        $agentIds = $digiliveAgents->pluck('id')->map(fn($id) => (int)$id)->all();
+        $rowsByAgent = collect();
+        if (!empty($qaTargetIds) && !empty($agentIds)) {
+            $rowsByAgent = SamplingTargetCso::whereIn('sampling_target_id', $qaTargetIds)
+                ->whereIn('agent_id', $agentIds)
+                ->get()
+                ->groupBy('agent_id');
+        }
+
+        $items = [];
+        $summaryS1 = ['ALL' => 0, 'I-Chat' => 0, 'Layanan DM' => 0, 'Comment Instagram' => 0, 'Google Play' => 0];
+        $summaryS2 = ['ALL' => 0, 'I-Chat' => 0, 'Layanan DM' => 0, 'Comment Instagram' => 0, 'Google Play' => 0];
+
+        foreach ($digiliveAgents as $ag) {
+            $agRows = $rowsByAgent->get((int)$ag->id, collect());
+            $s1Service = $agRows->pluck('s1_locked_service')->filter()->first();
+            $s2Service = $agRows->pluck('s2_locked_service')->filter()->first();
+            $s1Meta = $agRows->first(fn($r) => !empty($r->s1_locked_service)) ?: $agRows->first();
+            $s2Meta = $agRows->first(fn($r) => !empty($r->s2_locked_service)) ?: $agRows->first();
+
+            $s1Key = $s1Service ?: 'ALL';
+            $s2Key = $s2Service ?: 'ALL';
+            $summaryS1[$s1Key] = ($summaryS1[$s1Key] ?? 0) + 1;
+            $summaryS2[$s2Key] = ($summaryS2[$s2Key] ?? 0) + 1;
+
+            $t1Quota = (int)$agRows->sum(fn($r) => max(1, (int)($r->target_1_quota ?? 1)));
+            $t1Slot = (int)$agRows->sum(fn($r) => (int)($r->target_1_slot ?? 0));
+            $t1Actual = (int)$agRows->sum(fn($r) => (int)($r->target_1_actual ?? 0));
+            $t2Quota = (int)$agRows->sum(fn($r) => max(1, (int)($r->target_2_quota ?? 1)));
+            $t2Slot = (int)$agRows->sum(fn($r) => (int)($r->target_2_slot ?? 0));
+            $t2Actual = (int)$agRows->sum(fn($r) => (int)($r->target_2_actual ?? 0));
+
+            $items[] = [
+                'agent_id'              => (int)$ag->id,
+                'employee_id'           => $ag->employee_id ? (int)$ag->employee_id : null,
+                'agent_name'            => $ag->name,
+                'nik'                   => $ag->nik,
+                'channel'               => $ag->channel ?: 'Digilive',
+                'sub_channel'           => $ag->sub_channel ?: '-',
+                'service_group'         => $ag->service_group ?: 'DIGILIVE',
+                's1_locked_service'     => $s1Service ?: null,
+                's1_service_locked_by'  => $s1Meta?->s1_service_locked_by,
+                's1_service_locked_at'  => $s1Meta?->s1_service_locked_at?->toIso8601String(),
+                's2_locked_service'     => $s2Service ?: null,
+                's2_service_locked_by'  => $s2Meta?->s2_service_locked_by,
+                's2_service_locked_at'  => $s2Meta?->s2_service_locked_at?->toIso8601String(),
+                'target_1_quota'        => $t1Quota,
+                'target_1_slot'         => $t1Slot,
+                'target_1_actual'       => $t1Actual,
+                'target_2_quota'        => $t2Quota,
+                'target_2_slot'         => $t2Slot,
+                'target_2_actual'       => $t2Actual,
+            ];
+        }
+
+        return [
+            'period'          => $periodCode,
+            'total_digilive'  => count($items),
+            'options'         => self::ICHAT_LOCK_OPTIONS,
+            'summary_s1'      => $summaryS1,
+            'summary_s2'      => $summaryS2,
+            'data'            => $items,
+        ];
+    }
+
+    /**
+     * Simpan penguncian layanan iChat SPV (S.1 & S.2) untuk satu atau banyak CSO Digilive secara konsisten.
+     */
+    public static function saveDigiliveLocks(string $periodCode, array $items, string $lockedBy = 'Supervisor QA'): int
+    {
+        $period = self::ensurePeriodTargetsSynced($periodCode);
+        $qaTargetIds = SamplingTarget::where('sampling_period_id', $period->id)
+            ->where('type', 'QA')
+            ->pluck('id')
+            ->all();
+
+        if (empty($qaTargetIds) || empty($items)) {
+            return 0;
+        }
+
+        $now = now();
+        $updatedAgents = 0;
+
+        DB::transaction(function () use ($qaTargetIds, $items, $lockedBy, $now, &$updatedAgents) {
+            foreach ($items as $item) {
+                $agentId = (int)($item['agent_id'] ?? 0);
+                if ($agentId <= 0) {
+                    continue;
+                }
+
+                $updates = [];
+                if (array_key_exists('s1_locked_service', $item)) {
+                    $normS1 = self::normalizeDigiliveLockService($item['s1_locked_service']);
+                    $updates['s1_locked_service'] = $normS1;
+                    $updates['s1_service_locked_by'] = $normS1 !== null ? $lockedBy : null;
+                    $updates['s1_service_locked_at'] = $normS1 !== null ? $now : null;
+                }
+                if (array_key_exists('s2_locked_service', $item)) {
+                    $normS2 = self::normalizeDigiliveLockService($item['s2_locked_service']);
+                    $updates['s2_locked_service'] = $normS2;
+                    $updates['s2_service_locked_by'] = $normS2 !== null ? $lockedBy : null;
+                    $updates['s2_service_locked_at'] = $normS2 !== null ? $now : null;
+                }
+
+                if (empty($updates)) {
+                    continue;
+                }
+
+                $affected = SamplingTargetCso::whereIn('sampling_target_id', $qaTargetIds)
+                    ->where('agent_id', $agentId)
+                    ->update($updates);
+                if ($affected > 0) {
+                    $updatedAgents++;
+                }
+            }
+        });
+
+        return $updatedAgents;
+    }
+
+    /**
+     * Ambil peta kunci S.1 / S.2 per agent_id untuk Engine Auto Distribution:
+     * Returns [ agent_id => ['s1' => ?string, 's2' => ?string] ].
+     */
+    public static function getDigiliveServiceLockMap(int $samplingPeriodId): array
+    {
+        $qaTargetIds = SamplingTarget::where('sampling_period_id', $samplingPeriodId)
+            ->where('type', 'QA')
+            ->pluck('id')
+            ->all();
+        if (empty($qaTargetIds)) {
+            return [];
+        }
+
+        $rows = SamplingTargetCso::whereIn('sampling_target_id', $qaTargetIds)
+            ->where(function ($q) {
+                $q->whereNotNull('s1_locked_service')
+                  ->orWhereNotNull('s2_locked_service');
+            })
+            ->get(['agent_id', 's1_locked_service', 's2_locked_service']);
+
+        $map = [];
+        foreach ($rows as $r) {
+            $agId = (int)$r->agent_id;
+            if (!isset($map[$agId])) {
+                $map[$agId] = ['s1' => null, 's2' => null];
+            }
+            if (!empty($r->s1_locked_service) && $map[$agId]['s1'] === null) {
+                $map[$agId]['s1'] = self::normalizeDigiliveLockService($r->s1_locked_service);
+            }
+            if (!empty($r->s2_locked_service) && $map[$agId]['s2'] === null) {
+                $map[$agId]['s2'] = self::normalizeDigiliveLockService($r->s2_locked_service);
+            }
+        }
+        return $map;
     }
 }

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\Concerns\AuthorizesRoles;
 use App\Models\Employee;
 use App\Models\EmployeeAssignment;
 use App\Models\Service;
@@ -11,6 +12,7 @@ use Illuminate\Http\Request;
 
 class EmployeeController extends Controller
 {
+    use AuthorizesRoles;
     /**
      * Get Daftar Master Tenaga Kerja (NAKER) dengan Relasi Penugasan
      */
@@ -495,6 +497,9 @@ class EmployeeController extends Controller
      */
     public function store(Request $request)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $request->validate([
             'name' => 'required|string|max:255',
             'sip_id' => 'nullable|string|max:100',
@@ -512,8 +517,15 @@ class EmployeeController extends Controller
 
         try {
             $cleanName = strtoupper(trim((string)$request->input('name')));
-            $rawSip = $request->input('sip_id');
-            $cleanSip = $rawSip ? strtoupper(trim((string)$rawSip)) : ('SIP-' . strtoupper(substr(md5($cleanName . microtime()), 0, 8)));
+            $normName = \App\Services\NakerImportService::normalizePersonName($cleanName);
+            $existingByName = Employee::whereRaw('LOWER(TRIM(name)) = ?', [strtolower($cleanName)])
+                ->orWhereRaw("LOWER(REPLACE(REPLACE(REPLACE(name, ' ', ''), '.', ''), '-', '')) = ?", [$normName])
+                ->first();
+
+            $rawSip = trim((string)($request->input('sip_id') ?? ''));
+            $cleanSip = $rawSip !== ''
+                ? strtolower($rawSip)
+                : \App\Services\NakerImportService::generateUniqueSip($cleanName, $existingByName?->id);
 
             $rawGender = strtoupper(trim((string)$request->input('gender', 'PRIA')));
             $gender = ($rawGender === 'P' || $rawGender === 'WANITA' || $rawGender === 'PEREMPUAN') ? 'WANITA' : 'PRIA';
@@ -564,11 +576,12 @@ class EmployeeController extends Controller
                 $trainerId = $trnEmp?->id;
             }
 
-            // 5. Create or Update Employee
+            // 5. Create or Update Employee (match by name first to prevent duplicate people with shifted SIPs)
             $employee = Employee::updateOrCreate(
-                ['sip_id' => $cleanSip],
+                $existingByName ? ['id' => $existingByName->id] : ['sip_id' => $cleanSip],
                 [
                     'name' => $cleanName,
+                    'sip_id' => $cleanSip,
                     'gender' => $gender,
                     'status' => 'active',
                     'sub_service' => $subService,
@@ -644,8 +657,11 @@ class EmployeeController extends Controller
     /**
      * Hapus Data Tenaga Kerja (NAKER) Satuan
      */
-    public function destroy($id)
+    public function destroy(Request $request, $id)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $employee = Employee::findOrFail($id);
         $empName = $employee->name;
         $empSip = $employee->sip_id;

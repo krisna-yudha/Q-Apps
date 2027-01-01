@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { api, API_BASE_URL } from '../services/api';
-import { getStoredUser } from '../utils/cookie';
+import { getStoredUser, getStoredToken } from '../utils/cookie';
 
 const SyncContext = createContext(null);
 
@@ -76,12 +76,9 @@ export const SyncProvider = ({ children }) => {
 
   const fetchNotifications = useCallback(async (params = {}) => {
     try {
-      const currentUser = getStoredUser();
-      const queryParams = { ...params };
-      if (currentUser?.id) {
-        queryParams.user_id = currentUser.id;
-      }
-      const res = await api.getNotifications(queryParams);
+      const token = getStoredToken();
+      if (!token) return;
+      const res = await api.getNotifications({ ...params });
       if (res?.success) {
         setNotifications(res.notifications || []);
         const newUnread = res.unread_count || 0;
@@ -109,9 +106,9 @@ export const SyncProvider = ({ children }) => {
   // Polling fallback mechanism if SSE is disconnected
   const runPollingCheck = useCallback(async () => {
     try {
-      const currentUser = getStoredUser();
-      const queryParams = currentUser?.id ? { user_id: currentUser.id } : {};
-      const res = await api.getSyncStatus(queryParams);
+      const token = getStoredToken();
+      if (!token) return;
+      const res = await api.getSyncStatus({});
       if (res?.success && res.data_version) {
         setLastSyncTime(new Date());
 

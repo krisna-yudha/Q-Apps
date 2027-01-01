@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\Concerns\AuthorizesRoles;
 use App\Models\Notification;
 use App\Models\PolicyDiscussion;
 use Illuminate\Http\Request;
@@ -10,6 +11,7 @@ use Illuminate\Support\Facades\Storage;
 
 class PolicyDiscussionController extends Controller
 {
+    use AuthorizesRoles;
     // Standard Sumber Informasi categories requested by user
     public const SUMBER_INFORMASI_OPTIONS = [
         'Info QOS',
@@ -89,6 +91,9 @@ class PolicyDiscussionController extends Controller
 
     public function store(Request $request)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $validated = $request->validate([
             'title' => 'required|string|max:255',
             'discussion_date' => 'nullable|date',
@@ -167,8 +172,11 @@ class PolicyDiscussionController extends Controller
         ], 404);
     }
 
-    public function toggleStatus($id)
+    public function toggleStatus(Request $request, $id)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $doc = PolicyDiscussion::findOrFail($id);
         $doc->status = $doc->status === 'active' ? 'expired' : 'active';
         $doc->save();
@@ -187,8 +195,11 @@ class PolicyDiscussionController extends Controller
         ]);
     }
 
-    public function destroy($id)
+    public function destroy(Request $request, $id)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $doc = PolicyDiscussion::findOrFail($id);
         $title = $doc->title;
         $doc->delete();

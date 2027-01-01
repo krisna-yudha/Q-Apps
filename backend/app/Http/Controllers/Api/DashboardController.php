@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\Concerns\AuthorizesRoles;
 use App\Models\Agent;
 use App\Models\EvaluatorSampling;
 use App\Models\MonthlyTrend;
@@ -10,6 +11,7 @@ use Illuminate\Http\Request;
 
 class DashboardController extends Controller
 {
+    use AuthorizesRoles;
     /**
      * Helper terpadu untuk pencocokan saluran (7 channel resmi QSF) dengan alias & relasi service
      */
@@ -52,7 +54,7 @@ class DashboardController extends Controller
      */
     public static function applyPeriodFilter($query, string $period, string $txCol = 'a.transaction_at', string $msCol = 'a.measurement_at')
     {
-        return $query->where(\Illuminate\Support\Facades\DB::raw("LEFT(COALESCE($msCol, $txCol), 7)"), '=', $period);
+        return $query->where(\Illuminate\Support\Facades\DB::raw("SUBSTR(COALESCE($msCol, $txCol), 1, 7)"), '=', $period);
     }
 
     // View 3: Dashboard Pencapaian Global CA & FCR
@@ -152,7 +154,7 @@ class DashboardController extends Controller
             ->leftJoin('services as s', 's.id', '=', 'a.service_id')
             ->where('a.source', '!=', 'CRM_RAW')
             ->whereNotNull('a.score_ca')
-            ->where(\Illuminate\Support\Facades\DB::raw("LEFT(COALESCE(a.measurement_at, a.transaction_at), 4)"), '=', $selectedYear);
+            ->where(\Illuminate\Support\Facades\DB::raw("SUBSTR(COALESCE(a.measurement_at, a.transaction_at), 1, 4)"), '=', $selectedYear);
 
         if (!empty($tlAgentIds) || !empty($tlAgentNames)) {
             $trendQuery->where(function ($q) use ($tlAgentIds, $tlAgentNames) {
@@ -164,12 +166,12 @@ class DashboardController extends Controller
         self::applyChannelFilter($trendQuery, $channel);
 
         $allMonthsInDb = $trendQuery->selectRaw("
-                LEFT(COALESCE(a.measurement_at, a.transaction_at), 7) as ym,
+                SUBSTR(COALESCE(a.measurement_at, a.transaction_at), 1, 7) as ym,
                 COUNT(a.id) as count,
                 ROUND(AVG(a.score_ca), 2) as avg_ca,
                 ROUND(SUM(CASE WHEN UPPER(a.fcr) = 'YA' THEN 100 ELSE 0 END) / NULLIF(SUM(CASE WHEN UPPER(a.fcr) IN ('YA', 'TIDAK') THEN 1 ELSE 0 END), 0), 2) as avg_fcr
             ")
-            ->groupBy(\Illuminate\Support\Facades\DB::raw("LEFT(COALESCE(a.measurement_at, a.transaction_at), 7)"))
+            ->groupBy(\Illuminate\Support\Facades\DB::raw("SUBSTR(COALESCE(a.measurement_at, a.transaction_at), 1, 7)"))
             ->get()
             ->keyBy('ym');
 
@@ -456,7 +458,7 @@ class DashboardController extends Controller
         // Find latest available period with PROCESSED QSF data in database (strictly excluding CRM_RAW)
         $latestPeriodRow = \Illuminate\Support\Facades\DB::table('ca_assessments as a')
             ->selectRaw("
-                LEFT(COALESCE(a.measurement_at, a.transaction_at), 7) as ym,
+                SUBSTR(COALESCE(a.measurement_at, a.transaction_at), 1, 7) as ym,
                 COUNT(a.id) as total_samples
             ")
             ->whereNotNull(\Illuminate\Support\Facades\DB::raw("COALESCE(a.measurement_at, a.transaction_at)"))
@@ -809,17 +811,24 @@ class DashboardController extends Controller
             ->map(fn($trn) => ['value' => (string)$trn->id, 'label' => $trn->name])
             ->toArray();
 
-        // Dynamic Personnel Status based on requesting User / Role:
-        $reqUser = $request->user() ?: $request->user('sanctum');
-        $userRole = $request->query('user_role', $reqUser?->role ?: ($request->query('role', 'supervisor')));
-        $userName = $request->query('user_name', $reqUser?->name ?: '');
+        // Dynamic Personnel Status based strictly on Authenticated User / Role (Prevent role spoofing):
+        $reqUser = $this->resolveAuthenticatedUser($request);
+        $authRole = $this->normalizedRole($reqUser);
+        $isSupervisorAuth = $this->isSupervisorRole($reqUser);
+        $userRole = $isSupervisorAuth
+            ? strtolower(trim((string)$request->query('user_role', $authRole ?: 'supervisor')))
+            : ($authRole ?: 'agent');
+        $userName = $isSupervisorAuth
+            ? trim((string)$request->query('user_name', $reqUser?->name ?: ''))
+            : ($reqUser?->name ?: '');
         $tlIdParam = $request->query('team_leader_id', $teamLeaderId);
         $trnIdParam = $request->query('trainer_id', $trainerId);
 
-        $isSupervisorRole = in_array($userRole, ['supervisor', 'admin', 'superadmin']);
-        $isQARole = in_array($userRole, ['quality_assurance', 'qa']);
-        $isTLRole = in_array($userRole, ['team_leader', 'tl']) || (!empty($tlIdParam) && $tlIdParam !== 'all' && !$isSupervisorRole);
+        $isSupervisorRole = in_array($userRole, ['supervisor', 'admin', 'superadmin'], true) && $isSupervisorAuth;
+        $isQARole = in_array($userRole, ['quality_assurance', 'qa'], true) && ($isSupervisorAuth || $this->isQaRole($reqUser));
+        $isTLRole = in_array($userRole, ['team_leader', 'tl'], true) || (!empty($tlIdParam) && $tlIdParam !== 'all' && !$isSupervisorRole);
         $isTrainerRole = ($userRole === 'trainer') || (!empty($trnIdParam) && $trnIdParam !== 'all' && !$isSupervisorRole && !$isTLRole);
+        $isBlindToQa = $this->isBlindToQaRole($reqUser) || (!$isSupervisorRole && !$isQARole);
 
         $personnelCategory = 'QA_EVALUATOR';
         $personnelTitle = 'Status Personel Evaluator QA (Live Shift)';
@@ -1014,7 +1023,7 @@ class DashboardController extends Controller
             })->values()->toArray();
         }
 
-        $evaluatorsStatus = $personnelStatus;
+        $evaluatorsStatus = $isBlindToQa ? [] : $personnelStatus;
 
         // Lowest Performing Parameters for this period
         $lowestParamsQuery = \Illuminate\Support\Facades\DB::table('ca_assessment_scores as x')
@@ -1096,7 +1105,7 @@ class DashboardController extends Controller
 
         // Detect latest period with data
         $latestPeriodRow = \Illuminate\Support\Facades\DB::table('ca_assessments as a')
-            ->selectRaw("LEFT(COALESCE(a.measurement_at, a.transaction_at), 7) as ym")
+            ->selectRaw("SUBSTR(COALESCE(a.measurement_at, a.transaction_at), 1, 7) as ym")
             ->where('a.source', '!=', 'CRM_RAW')
             ->whereNotNull('a.score_ca')
             ->orderByDesc('ym')
@@ -1164,8 +1173,11 @@ class DashboardController extends Controller
     /**
      * Reconcile & Synchronize all Evaluation Counts across Agents & Monthly Trends
      */
-    public function syncAllEvaluationCounts()
+    public function syncAllEvaluationCounts(Request $request)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         try {
             \App\Services\QsfImportService::syncAllAgentsFromNaker();
 

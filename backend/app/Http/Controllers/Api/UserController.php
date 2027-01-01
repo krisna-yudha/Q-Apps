@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\Concerns\AuthorizesRoles;
 use App\Models\Employee;
 use App\Models\EvaluatorSampling;
 use App\Models\TeamLeader;
@@ -15,12 +16,17 @@ use Illuminate\Support\Str;
 
 class UserController extends Controller
 {
+    use AuthorizesRoles;
+
     /**
      * Get Daftar Seluruh Pengguna Akun Sistem dengan Ringkasan Metrik
      * GET /api/users
      */
     public function index(Request $request)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $search = $request->query('search');
         $role = $request->query('role');
         $status = $request->query('status');
@@ -88,6 +94,9 @@ class UserController extends Controller
      */
     public function nakerCandidates(Request $request)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $search = $request->query('search');
         $classification = $request->query('classification'); // 'all', 'QA', 'TL', 'Trainer', 'CSO'
         $hasAccount = $request->query('has_account'); // 'all', 'yes', 'no'
@@ -239,6 +248,9 @@ class UserController extends Controller
      */
     public function syncFromNaker(Request $request)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $selectedEmployeeIds = $request->input('employee_ids', []); // Array of selected employee IDs
         $includeCso = filter_var($request->input('include_cso', false), FILTER_VALIDATE_BOOLEAN);
 
@@ -375,6 +387,9 @@ class UserController extends Controller
      */
     public function store(Request $request)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $validated = $request->validate([
             'name' => 'required|string|max:255',
             'username' => 'required|string|max:255|unique:users,username',
@@ -414,6 +429,9 @@ class UserController extends Controller
      */
     public function update(Request $request, $id)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $user = User::findOrFail($id);
 
         $validated = $request->validate([
@@ -456,8 +474,14 @@ class UserController extends Controller
      */
     public function resetPassword(Request $request, $id)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
+        $request->validate([
+            'password' => 'nullable|string|min:6|max:128',
+        ]);
         $user = User::findOrFail($id);
-        $newPass = $request->input('password') ?: 'password';
+        $newPass = $request->input('password') ?: \Illuminate\Support\Str::random(10);
 
         $user->update([
             'password' => Hash::make($newPass),
@@ -474,8 +498,11 @@ class UserController extends Controller
      * Toggle Status Aktif / Nonaktif
      * POST /api/users/{id}/toggle-status
      */
-    public function toggleStatus($id)
+    public function toggleStatus(Request $request, $id)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
         $user = User::findOrFail($id);
         $newStatus = $user->status === 'active' ? 'inactive' : 'active';
         $user->update(['status' => $newStatus]);
@@ -491,8 +518,18 @@ class UserController extends Controller
      * Hapus Akun
      * DELETE /api/users/{id}
      */
-    public function destroy($id)
+    public function destroy(Request $request, $id)
     {
+        if ($err = $this->requireSupervisor($request)) {
+            return $err;
+        }
+        $authUser = $this->resolveAuthenticatedUser($request);
+        if ($authUser && (int)$authUser->id === (int)$id) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Tidak diperbolehkan menghapus akun Anda sendiri yang sedang login.',
+            ], 422);
+        }
         $user = User::findOrFail($id);
         $name = $user->name;
         $user->delete();

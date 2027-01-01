@@ -130,7 +130,6 @@ export const RealMonitoring = () => {
   const loadStats = async () => {
     try {
       const params = {};
-      if (user?.id) params.current_user_id = user.id;
       const res = await api.getRealMonitoringStats(params);
       if (res?.success && res.stats) {
         setStats(res.stats);
@@ -147,7 +146,6 @@ export const RealMonitoring = () => {
         page,
         per_page: 20,
       };
-      if (user?.id) params.current_user_id = user.id;
 
       if (filterDateScope === 'today') {
         params.date = new Date().toISOString().slice(0, 10);

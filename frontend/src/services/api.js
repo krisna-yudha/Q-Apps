@@ -715,6 +715,25 @@ export const api = {
     return res.data;
   },
 
+  async getDigiliveLocks(period = getCurrentPeriod()) {
+    try {
+      const res = await apiClient.get('/sampling/targets/digilive-locks', { params: { period } });
+      return res.data;
+    } catch (e) {
+      return { success: false, data: [], options: ['ALL', 'I-Chat', 'Layanan DM', 'Comment Instagram', 'Google Play'] };
+    }
+  },
+
+  async saveDigiliveLock(data = {}) {
+    const res = await apiClient.post('/sampling/targets/digilive-locks', data);
+    return res.data;
+  },
+
+  async bulkSaveDigiliveLocks(data = {}) {
+    const res = await apiClient.post('/sampling/targets/digilive-locks/bulk', data);
+    return res.data;
+  },
+
   // Segment 2-C: Auto Distribution Ticket & QA Bucket
   async distributeSamplingTickets(period = getCurrentPeriod()) {
     const res = await apiClient.post(`/sampling/periods/${period}/distribute`, {}, { timeout: 60000 });

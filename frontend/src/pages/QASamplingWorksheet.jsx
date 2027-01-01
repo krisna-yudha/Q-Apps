@@ -407,15 +407,22 @@ export const QASamplingWorksheet = () => {
     15
   );
 
-  // Helper identifikasi metadata asal tarikan & tipe pelanggan tiket
+  // Helper identifikasi metadata asal tarikan & tipe pelanggan tiket (Formula 2027: iChat Digilive All vs iCRM Non-Digilive)
   const getTicketSourceMetadata = (item) => {
-    if (!item) return { source: 'ICRM', bakuType: 'ICRM', bakuLabel: 'iCRM', bakuId: null, ichatId: null, omniId: null, icrmId: null, isPelanggan: false, idpel: null, isDigilive: false };
+    if (!item) return { source: 'ICRM', bakuType: 'ICRM', bakuLabel: 'iCRM', bakuId: null, ichatId: null, ichatSubService: null, icrmId: null, isPelanggan: false, idpel: null, isDigilive: false };
 
     const hashtag = String(item.hashtag || '');
     let ichatId = item.ichat_ticket_id || item.ichat_id || null;
-    let omniId = item.omni_ticket_id || item.omni_id || null;
     let icrmId = item.icrm_ticket_id || item.icrm_id || null;
     if (!item.icrm_ticket_id && icrmId && !isValidIcrm(icrmId)) icrmId = null;
+
+    let ichatSubService = item.ichat_sub_service || null;
+    if (!ichatSubService) {
+      const mVia = hashtag.match(/#ICHAT_VIA:([^\n#]+)/);
+      if (mVia && mVia[1]) {
+        ichatSubService = mVia[1].trim();
+      }
+    }
 
     let idpel = item.customer_idpel || item.id_pelanggan || null;
     if (idpel && (String(idpel).trim() === '' || String(idpel).trim() === '-' || String(idpel).trim() === '0' || String(idpel).toUpperCase().includes('NON'))) {
@@ -426,10 +433,6 @@ export const QASamplingWorksheet = () => {
     if (!ichatId) {
       const m = hashtag.match(/#ICHAT:([A-Za-z0-9_\-]+)/);
       if (m) ichatId = m[1];
-    }
-    if (!omniId) {
-      const m = hashtag.match(/#OMNI:([A-Za-z0-9_\-]+)/);
-      if (m) omniId = m[1];
     }
     if (!icrmId) {
       const m = hashtag.match(/#ICRM:([A-Za-z0-9_\-]+)/);
@@ -473,37 +476,20 @@ export const QASamplingWorksheet = () => {
     if (!ichatId && item.source_ca && String(item.source_ca).startsWith('ICHAT_')) {
       ichatId = String(item.source_ca).replace(/^ICHAT_/, '');
     }
-    if (!omniId && item.source_ca && item.source_ca !== item.ticket_id && !String(item.source_ca).startsWith('ICHAT_') && !isValidIcrm(item.source_ca)) {
-      omniId = item.source_ca;
-    }
 
     const channelName = String(item.channel || item.platform_name || '').toUpperCase();
     const isSocmed = channelName.includes('SOCMED') || channelName.includes('SOSMED');
-    const isDigilive = !isSocmed && (item.is_digilive ?? (channelName.includes('DIGILIVE') || channelName.includes('CHAT') || !!ichatId));
+    const isDigilive = Boolean(ichatId) || channelName.includes('DIGILIVE') || channelName.includes('CHAT') || isSocmed;
 
-    let bakuType = item.baku_type;
-    let bakuId = item.baku_id;
-    let bakuLabel = item.baku_label;
+    let bakuType = item.baku_type === 'OMNI' ? null : item.baku_type;
+    let bakuId = item.baku_type === 'OMNI' ? null : item.baku_id;
+    let bakuLabel = item.baku_type === 'OMNI' ? null : item.baku_label;
 
     if (!bakuType) {
-      if (isDigilive) {
-        if (ichatId) {
-          bakuType = 'ICHAT';
-          bakuId = ichatId;
-          bakuLabel = 'iChat';
-        } else if (omniId) {
-          bakuType = 'OMNI';
-          bakuId = omniId;
-          bakuLabel = 'Omni';
-        } else {
-          bakuType = 'ICRM';
-          bakuId = item.ticket_id || icrmId;
-          bakuLabel = 'iCRM';
-        }
-      } else if (isSocmed && (omniId || item.tarikan_source === 'OMNI' || hashtag.includes('#OMNI'))) {
-        bakuType = 'OMNI';
-        bakuId = omniId || item.ticket_id;
-        bakuLabel = 'Omni';
+      if (isDigilive && ichatId) {
+        bakuType = 'ICHAT';
+        bakuId = ichatId;
+        bakuLabel = 'iChat';
       } else {
         bakuType = 'ICRM';
         bakuId = icrmId || item.ticket_id;
@@ -512,30 +498,18 @@ export const QASamplingWorksheet = () => {
     }
     if (!bakuId) bakuId = item.ticket_id;
 
-    // Aturan Eksklusif (Mutual Exclusivity):
-    // Jika tiket adalah iChat, maka JANGAN ada Omni.
-    // Jika tiket adalah Omni, maka JANGAN ada iChat.
-    // Jika tiket adalah Socmed, iChat HARUS null (iChat eksklusif MyIcon+ Live Chat).
-    // Jika tiket adalah kanal non-Digilive / non-Omni (iCRM), maka tidak ada iChat maupun Omni.
-    if (bakuType === 'ICHAT') {
-      omniId = null;
-    } else if (bakuType === 'OMNI') {
+    if (bakuType !== 'ICHAT') {
       ichatId = null;
-    } else {
-      ichatId = null;
-      omniId = null;
-    }
-    if (isSocmed) {
-      ichatId = null;
+      ichatSubService = null;
     }
 
     if (icrmId === bakuId) {
       icrmId = null;
     }
 
-    let source = bakuType || (ichatId ? 'ICHAT' : (omniId ? 'OMNI' : 'ICRM'));
+    const source = bakuType || (ichatId ? 'ICHAT' : 'ICRM');
 
-    return { source, bakuType, bakuLabel, bakuId, ichatId, omniId, icrmId, isPelanggan, idpel, isDigilive };
+    return { source, bakuType, bakuLabel, bakuId, ichatId, ichatSubService, icrmId, isPelanggan, idpel, isDigilive };
   };
 
   // -------------------------------------------------------------------------
@@ -554,10 +528,10 @@ export const QASamplingWorksheet = () => {
           'No': idx + 1,
           'ID Tiket (Baku)': meta.bakuId || t.ticket_id || '-',
           'Tipe Baku': meta.bakuLabel || '-',
+          'Sub-Layanan iChat': meta.ichatSubService || '-',
           'Ref iChat': meta.ichatId || '-',
-          'Ref Omni': meta.omniId || '-',
           'Ref iCRM': meta.icrmId || '-',
-          'Asal Tarikan': meta.source === 'ICHAT' ? 'iChat (MyIcon+)' : meta.source === 'OMNI' ? 'Omni' : 'iCRM',
+          'Asal Tarikan': meta.source === 'ICHAT' ? 'iChat (Digilive All)' : 'iCRM (Non-Digilive)',
           'Tipe Pelanggan': meta.isPelanggan ? 'Pelanggan' : 'Non-Pelanggan',
           'ID Pelanggan (IDPEL)': meta.idpel || '-',
           'Kanal': t.channel || '-',
@@ -676,10 +650,10 @@ export const QASamplingWorksheet = () => {
           'No': idx + 1,
           'ID Tiket (Baku)': meta.bakuId || t.ticket_id || '-',
           'Tipe Baku': meta.bakuLabel || '-',
+          'Sub-Layanan iChat': meta.ichatSubService || '-',
           'Ref iChat': meta.ichatId || '-',
-          'Ref Omni': meta.omniId || '-',
           'Ref iCRM': meta.icrmId || '-',
-          'Asal Tarikan': meta.source === 'ICHAT' ? 'iChat (MyIcon+)' : meta.source === 'OMNI' ? 'Omni' : 'iCRM',
+          'Asal Tarikan': meta.source === 'ICHAT' ? 'iChat (Digilive All)' : 'iCRM (Non-Digilive)',
           'Tipe Pelanggan': meta.isPelanggan ? 'Pelanggan' : 'Non-Pelanggan',
           'ID Pelanggan (IDPEL)': meta.idpel || '-',
           'IDCA': t.idca || '-',
@@ -4553,13 +4527,8 @@ export const QASamplingWorksheet = () => {
                                   </div>
                                   <div className="flex items-center gap-1 flex-wrap">
                                     {tMeta.bakuType === 'ICHAT' && (
-                                      <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-300" title="Kanal Baku: iChat MyIcon+">
-                                        #iChat
-                                      </span>
-                                    )}
-                                    {tMeta.bakuType === 'OMNI' && (
-                                      <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-purple-50 text-purple-700 border border-purple-300" title={`Kanal Baku: Omni ${tMeta.isDigilive ? 'Digilive' : 'Socmed'}`}>
-                                        #Omni
+                                      <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-300" title={`Kanal Baku: iChat${tMeta.ichatSubService ? ` (${tMeta.ichatSubService})` : ''}`}>
+                                        #iChat{tMeta.ichatSubService ? ` • ${tMeta.ichatSubService}` : ''}
                                       </span>
                                     )}
                                     {tMeta.bakuType === 'ICRM' && (
@@ -4700,13 +4669,8 @@ export const QASamplingWorksheet = () => {
                           return (
                             <div className="flex items-center gap-1 flex-wrap">
                               {tMeta.bakuType === 'ICHAT' && (
-                                <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-300" title="Kanal Baku: iChat MyIcon+">
-                                  #iChat
-                                </span>
-                              )}
-                              {tMeta.bakuType === 'OMNI' && (
-                                <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-purple-50 text-purple-700 border border-purple-300" title={`Kanal Baku: Omni ${tMeta.isDigilive ? 'Digilive' : 'Socmed'}`}>
-                                  #Omni
+                                <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-300" title={`Kanal Baku: iChat${tMeta.ichatSubService ? ` (${tMeta.ichatSubService})` : ''}`}>
+                                  #iChat{tMeta.ichatSubService ? ` • ${tMeta.ichatSubService}` : ''}
                                 </span>
                               )}
                               {tMeta.bakuType === 'ICRM' && (
@@ -5395,13 +5359,8 @@ export const QASamplingWorksheet = () => {
                                 return (
                                   <>
                                     {tMeta.bakuType === 'ICHAT' && (
-                                      <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-300" title="Kanal Baku: iChat MyIcon+">
-                                        #iChat
-                                      </span>
-                                    )}
-                                    {tMeta.bakuType === 'OMNI' && (
-                                      <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-purple-50 text-purple-700 border border-purple-300" title={`Kanal Baku: Omni ${tMeta.isDigilive ? 'Digilive' : 'Socmed'}`}>
-                                        #Omni
+                                      <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-300" title={`Kanal Baku: iChat${tMeta.ichatSubService ? ` (${tMeta.ichatSubService})` : ''}`}>
+                                        #iChat{tMeta.ichatSubService ? ` • ${tMeta.ichatSubService}` : ''}
                                       </span>
                                     )}
                                     {tMeta.bakuType === 'ICRM' && (
@@ -5570,37 +5529,27 @@ export const QASamplingWorksheet = () => {
                           <span>Daftar</span>
                         </button>
 
-                        {/* Asal Tarikan & Identitas Tiket Baku (iChat / Omni / iCRM) */}
+                        {/* Asal Tarikan & Identitas Tiket Baku (iChat Digilive All vs iCRM Non-Digilive) */}
                         {(() => {
                           const selMeta = getTicketSourceMetadata(selectedTicket);
-                          const isSocmed = String(selectedTicket.channel || selectedTicket.platform_name || '').toUpperCase().includes('SOCMED') || String(selectedTicket.channel || selectedTicket.platform_name || '').toUpperCase().includes('SOSMED');
 
                           const primaryBaku = selMeta.bakuType === 'ICHAT'
-                            ? { type: 'ICHAT', label: 'iChat (Baku MyIcon+)', id: selMeta.ichatId || selectedTicket.ticket_id, bg: 'bg-emerald-50', border: 'border-emerald-300', tagBg: 'bg-emerald-100 text-emerald-800 border-emerald-200', text: 'text-emerald-950', copyKey: 'ichat' }
-                            : selMeta.bakuType === 'OMNI'
-                              ? { type: 'OMNI', label: isSocmed ? 'Omni (Baku Socmed)' : 'Omni (Baku Digilive)', id: selMeta.omniId || selectedTicket.ticket_id, bg: 'bg-purple-50', border: 'border-purple-300', tagBg: 'bg-purple-100 text-purple-800 border-purple-200', text: 'text-purple-950', copyKey: 'omni' }
-                              : { type: 'ICRM', label: 'iCRM (Baku)', id: selMeta.icrmId || selectedTicket.ticket_id, bg: 'bg-white', border: 'border-slate-300', tagBg: 'bg-blue-50 text-blue-700 border-blue-200', text: 'text-slate-900', copyKey: 'icrm' };
+                            ? { type: 'ICHAT', label: selMeta.ichatSubService ? `iChat (${selMeta.ichatSubService})` : 'iChat (Digilive)', id: selMeta.ichatId || selectedTicket.ticket_id, bg: 'bg-emerald-50', border: 'border-emerald-300', tagBg: 'bg-emerald-100 text-emerald-800 border-emerald-200', text: 'text-emerald-950', copyKey: 'ichat' }
+                            : { type: 'ICRM', label: 'iCRM (Non-Digilive)', id: selMeta.icrmId || selectedTicket.ticket_id, bg: 'bg-white', border: 'border-slate-300', tagBg: 'bg-blue-50 text-blue-700 border-blue-200', text: 'text-slate-900', copyKey: 'icrm' };
 
                           const refIcrm = selMeta.icrmId || (selectedTicket.raw_ticket_id && selectedTicket.raw_ticket_id !== primaryBaku.id ? selectedTicket.raw_ticket_id : null);
-                          const showRefIcrm = (primaryBaku.type === 'ICHAT' || primaryBaku.type === 'OMNI') && refIcrm && refIcrm !== primaryBaku.id;
+                          const showRefIcrm = primaryBaku.type === 'ICHAT' && refIcrm && refIcrm !== primaryBaku.id;
 
                           const isIchatTicket = selMeta.bakuType === 'ICHAT' || selMeta.source === 'ICHAT';
-                          const isOmniTicket = selMeta.bakuType === 'OMNI' || selMeta.source === 'OMNI';
                           const dateLabel = isIchatTicket
                             ? 'TGL ICHAT (SELESAI TRANSAKSI):'
-                            : isOmniTicket
-                              ? 'TGL OMNI:'
-                              : 'TGL TRANSAKSI:';
+                            : 'TGL TRANSAKSI:';
                           const dateTitle = isIchatTicket
-                            ? 'Tanggal & Waktu Selesai Transaksi iChat MyIcon+'
-                            : isOmniTicket
-                              ? 'Tanggal & Waktu Interaksi Chat Omni'
-                              : 'Tanggal & Waktu Transaksi iCRM';
+                            ? 'Tanggal & Waktu Selesai Transaksi iChat'
+                            : 'Tanggal & Waktu Transaksi iCRM';
                           const copyTitle = isIchatTicket
                             ? 'Salin Tanggal Selesai Transaksi iChat'
-                            : isOmniTicket
-                              ? 'Salin Tanggal & Waktu Omni'
-                              : 'Salin Tanggal & Waktu Transaksi';
+                            : 'Salin Tanggal & Waktu Transaksi';
 
                           return (
                             <>
@@ -6044,7 +5993,7 @@ export const QASamplingWorksheet = () => {
                     </div>
 
                     <div className="divide-y divide-slate-100 text-xs">
-                      {/* Row 1: Identitas Tiket & Asal Tarikan (iCRM, iChat, Omni, Tipe Pelanggan) */}
+                      {/* Row 1: Identitas Tiket & Asal Tarikan (iChat Digilive All vs iCRM Non-Digilive) */}
                       {(() => {
                         const selMeta = getTicketSourceMetadata(selectedTicket);
                         return (
@@ -6053,18 +6002,14 @@ export const QASamplingWorksheet = () => {
                               <div className="p-3 sm:px-4 flex items-center justify-between bg-white hover:bg-slate-50/50">
                                 <span className="text-slate-500 font-medium text-[11px]">
                                   {selMeta.bakuType === 'ICHAT'
-                                    ? 'Tiket Baku iChat (MyIcon+)'
-                                    : selMeta.bakuType === 'OMNI'
-                                      ? (String(selectedTicket.channel || '').toUpperCase().includes('SOCMED') ? 'Tiket Baku Omni (Socmed)' : 'Tiket Baku Omni (Digilive)')
-                                      : 'Tiket Baku iCRM'}
+                                    ? `Tiket Baku iChat${selMeta.ichatSubService ? ` (${selMeta.ichatSubService})` : ''}`
+                                    : 'Tiket Baku iCRM (Non-Digilive)'}
                                 </span>
                                 <div className="flex items-center gap-1.5">
                                   <span className={`font-mono font-black text-xs border px-2 py-0.5 rounded shadow-2xs ${
                                     selMeta.bakuType === 'ICHAT'
                                       ? 'bg-emerald-50 text-emerald-900 border-emerald-300'
-                                      : selMeta.bakuType === 'OMNI'
-                                        ? 'bg-purple-50 text-purple-900 border-purple-300'
-                                        : 'bg-blue-50 text-blue-900 border-blue-300'
+                                      : 'bg-blue-50 text-blue-900 border-blue-300'
                                   }`}>
                                     #{selMeta.bakuId || selectedTicket.ticket_id}
                                   </span>
@@ -6081,12 +6026,12 @@ export const QASamplingWorksheet = () => {
 
                               <div className="p-3 sm:px-4 flex items-center justify-between bg-white hover:bg-slate-50/50">
                                 <span className="text-slate-500 font-medium text-[11px]">
-                                  {selMeta.bakuType === 'ICHAT' || selMeta.bakuType === 'OMNI' || selMeta.isDigilive || String(selectedTicket.channel || '').toUpperCase().includes('SOCMED') || String(selectedTicket.channel || '').toUpperCase().includes('DIGILIVE') || selMeta.icrmId
+                                  {selMeta.bakuType === 'ICHAT' || selMeta.isDigilive || selMeta.icrmId
                                     ? 'Ref Tiket iCRM'
                                     : 'Kanal Layanan'}
                                 </span>
                                 <div className="flex items-center gap-1.5">
-                                  {selMeta.bakuType === 'ICHAT' || selMeta.bakuType === 'OMNI' || selMeta.isDigilive || String(selectedTicket.channel || '').toUpperCase().includes('SOCMED') || String(selectedTicket.channel || '').toUpperCase().includes('DIGILIVE') || selMeta.icrmId ? (
+                                  {selMeta.bakuType === 'ICHAT' || selMeta.isDigilive || selMeta.icrmId ? (
                                     selMeta.icrmId && selMeta.icrmId !== (selMeta.bakuId || selectedTicket.ticket_id) ? (
                                       <>
                                         <span className="font-mono font-bold text-xs text-blue-900 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded shadow-2xs">
@@ -6156,17 +6101,12 @@ export const QASamplingWorksheet = () => {
                       {(() => {
                         const selMeta = getTicketSourceMetadata(selectedTicket);
                         const isIchatTicket = selMeta.bakuType === 'ICHAT' || selMeta.source === 'ICHAT';
-                        const isOmniTicket = selMeta.bakuType === 'OMNI' || selMeta.source === 'OMNI';
                         const rowDateLabel = isIchatTicket
-                          ? 'Tanggal Selesai Transaksi (iChat MyIcon+)'
-                          : isOmniTicket
-                            ? 'Tanggal Interaksi (Omni)'
-                            : 'Tanggal Transaksi (iCRM)';
+                          ? 'Tanggal Selesai Transaksi (iChat)'
+                          : 'Tanggal Transaksi (iCRM)';
                         const copyDateTitle = isIchatTicket
                           ? 'Salin Tanggal Selesai Transaksi (iChat)'
-                          : isOmniTicket
-                            ? 'Salin Tanggal Omni'
-                            : 'Salin Tanggal Transaksi';
+                          : 'Salin Tanggal Transaksi';
 
                         return (
                           <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-100">

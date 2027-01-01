@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\Concerns\AuthorizesRoles;
 use App\Models\Notification;
 use App\Models\User;
 use App\Services\NotificationService;
@@ -11,20 +12,14 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class NotificationController extends Controller
 {
+    use AuthorizesRoles;
+
     /**
-     * Resolve Authenticated User Helper
+     * Resolve Authenticated User Helper (Strictly from Sanctum/Auth token)
      */
     protected function resolveUser(Request $request): ?User
     {
-        $user = $request->user();
-        if (!$user && $token = $request->bearerToken()) {
-            $tokenModel = \Laravel\Sanctum\PersonalAccessToken::findToken($token);
-            $user = $tokenModel?->tokenable;
-        }
-        if (!$user && $request->has('user_id')) {
-            $user = User::find($request->query('user_id') ?: $request->input('user_id'));
-        }
-        return $user;
+        return $this->resolveAuthenticatedUser($request);
     }
 
     /**

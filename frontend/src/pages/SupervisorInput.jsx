@@ -967,29 +967,21 @@ export const SupervisorInput = () => {
 
                 // ── Deteksi Cerdas Plotingan / Master NAKER (Auto Sheet Selector & SIP Cross-Reference) ──
                 if (isNakerCandidate || wb.SheetNames.length > 1) {
+                    const generateStandardSipFromName = (fullName) => {
+                        const cleaned = String(fullName || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').trim();
+                        const words = cleaned.split(/\s+/).filter(Boolean);
+                        if (words.length === 0) return '';
+                        if (words.length === 1) return words[0];
+                        return `${words[0]}.${words[words.length - 1]}`;
+                    };
+
                     let bestSheetName = null;
                     let bestSheetScore = -999;
-                    const secondarySipLookup = {};
 
                     for (const sName of wb.SheetNames) {
                         const ws = wb.Sheets[sName];
                         if (!ws) continue;
                         const sLower = sName.toLowerCase();
-
-                        // Ekstrak SIP mapping dari sheet sekunder (seperti sheet 'DATA CA') jika ada
-                        if (sLower.includes('data ca') || sLower.includes('ca') || sLower.includes('rekap')) {
-                            try {
-                                const caRows = XLSX.utils.sheet_to_json(ws, { defval: '', raw: false });
-                                for (const r of caRows) {
-                                    const cName = String(r['NAMA'] || r['Nama'] || r['Agent'] || '').trim();
-                                    const cSip = String(r['SIP'] || r['ID SIP'] || r['ID_SIP'] || r['IDSIP'] || '').trim();
-                                    if (cName && cSip && cName.toLowerCase() !== 'nama') {
-                                        const norm = cName.toLowerCase().replace(/[^a-z0-9]/g, '');
-                                        secondarySipLookup[norm] = cSip.toLowerCase();
-                                    }
-                                }
-                            } catch (eCa) {}
-                        }
 
                         // Beri skor kecocokan lembar Plotingan NAKER
                         let score = 0;
@@ -1034,12 +1026,8 @@ export const SupervisorInput = () => {
                                 }
                             }
 
-                            // Jika ID SIP tidak ada di kolom, perkaya dari sheet sekunder (misal DATA CA)
-                            const hasSip = Boolean(item['ID SIP'] || item['ID_SIP'] || item['SIP']);
-                            const norm = lowerName.replace(/[^a-z0-9]/g, '');
-                            if (!hasSip && secondarySipLookup[norm]) {
-                                item['ID SIP'] = secondarySipLookup[norm];
-                            }
+                            // Selalu hasilkan ID SIP dari nama depan + kata terakhir NAKER (bukan dari kolom tarikan plottingan)
+                            item['ID SIP'] = generateStandardSipFromName(name);
 
                             cleanRows.push(item);
                         }
@@ -4432,10 +4420,18 @@ export const SupervisorInput = () => {
                                         type="text"
                                         value={newNakerForm.sip_id}
                                         onChange={(e) => setNewNakerForm({ ...newNakerForm, sip_id: e.target.value })}
-                                        placeholder="Contoh: ACHMAD.ANWAR (Otomatis jika kosong)"
+                                        placeholder="Contoh: achmad.anwar (Otomatis jika kosong)"
                                         className="w-full p-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-900 focus:bg-white focus:ring-1 focus:ring-blue-600 focus:outline-none placeholder:font-normal placeholder:text-[11px]"
                                     />
-                                    <p className="text-[10px] text-slate-400">Dibuat otomatis dari nama jika dikosongkan</p>
+                                    <p className="text-[10px] text-slate-500">
+                                        {(() => {
+                                            const words = String(newNakerForm.name || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').trim().split(/\s+/).filter(Boolean);
+                                            const autoSip = words.length === 0 ? '' : (words.length === 1 ? words[0] : `${words[0]}.${words[words.length - 1]}`);
+                                            return !newNakerForm.sip_id && autoSip
+                                                ? <>Otomatis dari nama: <strong className="font-mono text-purple-700">{autoSip}</strong></>
+                                                : 'Otomatis: kata_pertama.kata_terakhir jika dikosongkan';
+                                        })()}
+                                    </p>
                                 </div>
 
                                 <div className="space-y-1">
