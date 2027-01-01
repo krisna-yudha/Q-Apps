@@ -136,6 +136,8 @@ class SecurityHardeningTest extends TestCase
             $t->integer('tickets_distributed_count')->default(0), $t->integer('tickets_completed_count')->default(0), $t->timestamps(),
         ]);
         Schema::create('monthly_trends', fn (Blueprint $t) => [$t->id(), $t->integer('year'), $t->integer('month_num'), $t->decimal('ca_score', 5, 2)->nullable(), $t->decimal('fcr_score', 5, 2)->nullable(), $t->integer('total_calls')->default(0), $t->timestamps()]);
+        Schema::create('external_spreadsheet_sources', fn (Blueprint $t) => [$t->id(), $t->string('tab_key', 50)->unique(), $t->string('title', 120), $t->string('workbook_title', 180)->nullable(), $t->text('spreadsheet_url')->nullable(), $t->string('spreadsheet_id', 160)->nullable(), $t->string('gid', 40)->nullable(), $t->string('sheet_name', 120)->nullable(), $t->unsignedSmallInteger('header_row')->default(0), $t->string('auth_mode', 40)->default('public_link'), $t->text('api_key_encrypted')->nullable(), $t->longText('service_account_json_encrypted')->nullable(), $t->unsignedSmallInteger('auto_sync_minutes')->default(5), $t->unsignedSmallInteger('aht_threshold_minutes')->default(10), $t->boolean('is_active')->default(true), $t->timestamp('last_synced_at')->nullable(), $t->string('last_sync_status', 30)->nullable(), $t->text('last_error')->nullable(), $t->unsignedInteger('row_count')->default(0), $t->json('cached_headers')->nullable(), $t->longText('cached_rows')->nullable(), $t->json('cached_summary')->nullable(), $t->unsignedBigInteger('updated_by')->nullable(), $t->string('updated_by_name', 150)->nullable(), $t->timestamps()]);
+        Schema::create('external_spreadsheet_sheets', fn (Blueprint $t) => [$t->id(), $t->foreignId('source_id'), $t->unsignedSmallInteger('sheet_index')->default(0), $t->string('gid', 40)->nullable(), $t->string('shortcut_url', 500)->nullable(), $t->string('sheet_name', 150), $t->string('sheet_slug', 160), $t->string('sheet_category', 40)->default('GENERAL'), $t->boolean('is_visible')->default(true), $t->boolean('is_qa_restricted')->default(false), $t->unsignedSmallInteger('header_row')->default(0), $t->unsignedInteger('row_count')->default(0), $t->unsignedSmallInteger('col_count')->default(0), $t->json('cached_headers')->nullable(), $t->longText('cached_rows')->nullable(), $t->longText('processed_payload')->nullable(), $t->timestamp('last_synced_at')->nullable(), $t->timestamps()]);
         Schema::create('real_monitorings', fn (Blueprint $t) => [$t->id(), $t->date('monitoring_date')->nullable(), $t->time('monitoring_time')->nullable(), $t->string('no_icrm')->nullable(), $t->string('no_transaksi')->nullable(), $t->string('no_omni')->nullable(), $t->string('no_ichat')->nullable(), $t->string('nama_agent')->nullable(), $t->string('layanan')->nullable(), $t->foreignId('qa_user_id')->nullable(), $t->string('qa_name')->nullable(), $t->boolean('is_eliminated')->default(false), $t->text('notes')->nullable(), $t->timestamps()]);
     }
 
@@ -171,6 +173,8 @@ class SecurityHardeningTest extends TestCase
         $this->getJson('/api/real-monitoring')->assertStatus(401);
         $this->getJson('/api/users')->assertStatus(401);
         $this->getJson('/api/backup-settings')->assertStatus(401);
+        $this->getJson('/api/over-aht-anev/settings')->assertStatus(401);
+        $this->getJson('/api/over-aht-anev/data')->assertStatus(401);
     }
 
     public function test_rbac_blocks_tl_trainer_agent_from_spv_and_qa_endpoints_and_enforces_blind_audit(): void
@@ -294,5 +298,32 @@ class SecurityHardeningTest extends TestCase
         $this->actingAs($qaB, 'sanctum')
             ->getJson("/api/real-monitoring/{$rmB->id}")
             ->assertStatus(200);
+    }
+
+    public function test_over_aht_anev_routes_exist_and_enforce_supervisor_only_settings_access(): void
+    {
+        $spv = User::create(['name' => 'SPV AHT', 'username' => 'spv_aht', 'email' => 'spv_aht@digiqa.id', 'role' => 'supervisor', 'status' => 'active']);
+        $tl = User::create(['name' => 'TL AHT', 'username' => 'tl_aht', 'email' => 'tl_aht@digiqa.id', 'role' => 'team_leader', 'status' => 'active']);
+
+        // TL gets 200 on read-only data (can_manage_settings = false) and 403 on settings config
+        $this->actingAs($tl, 'sanctum')
+            ->getJson('/api/over-aht-anev/data')
+            ->assertStatus(200)
+            ->assertJsonPath('data.can_manage_settings', false);
+
+        $this->actingAs($tl, 'sanctum')
+            ->getJson('/api/over-aht-anev/settings')
+            ->assertStatus(403);
+
+        // Supervisor gets 200 on GET /over-aht-anev/settings (previously 405) & /over-aht-anev/data
+        $this->actingAs($spv, 'sanctum')
+            ->getJson('/api/over-aht-anev/settings')
+            ->assertStatus(200)
+            ->assertJsonPath('success', true);
+
+        $this->actingAs($spv, 'sanctum')
+            ->getJson('/api/over-aht-anev/data')
+            ->assertStatus(200)
+            ->assertJsonPath('data.can_manage_settings', true);
     }
 }

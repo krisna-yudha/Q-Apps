@@ -195,6 +195,12 @@ Route::post('/backup-settings/oauth/auth-url', [BackupSettingController::class, 
 Route::post('/backup-settings/oauth/exchange-code', [BackupSettingController::class, 'exchangeOAuthCode']);
 Route::post('/backup-settings/verify-auth', [BackupSettingController::class, 'verifyAuth']);
 
-    Route::post('/over-aht-anev/sync', [\App\Http\Controllers\Api\OverAhtAnevController::class, 'syncNow']);
-    Route::delete('/over-aht-anev/settings/{tabKey?}', [\App\Http\Controllers\Api\OverAhtAnevController::class, 'disconnect']);
+    // Over AHT & Anev Layanan (1-Link Multi-Sheet Google Spreadsheet + Strict SPV Config RBAC)
+    Route::get('/over-aht-anev/data', [OverAhtAnevController::class, 'data']);
+    Route::get('/over-aht-anev/settings', [OverAhtAnevController::class, 'settings']);
+    Route::post('/over-aht-anev/settings', [OverAhtAnevController::class, 'saveSettings']);
+    Route::post('/over-aht-anev/detect-sheets', [OverAhtAnevController::class, 'detectSheets']);
+    Route::post('/over-aht-anev/test-connection', [OverAhtAnevController::class, 'detectSheets']);
+    Route::post('/over-aht-anev/sync', [OverAhtAnevController::class, 'syncNow']);
+    Route::delete('/over-aht-anev/settings/{tabKey?}', [OverAhtAnevController::class, 'disconnect']);
 });
