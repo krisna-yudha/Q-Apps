@@ -1124,7 +1124,7 @@ class AutoDistributionEngineService
         $catSum = array_sum($categoryTargets);
         $svcSum = array_sum($serviceTargets);
 
-        $isDefaultUnderTeamMode = $isUsingDefaultServiceSchema || (($options['use_under_team_2w'] ?? true) && $activeMode === 'layanan');
+        $isDefaultUnderTeamMode = $isUsingDefaultServiceSchema || (bool)($options['use_under_team_2w'] ?? true);
 
         // Penentuan total kuota dasar harian per QA (Default = 14: 10 MYICON + 3 INBOUND + 1 DM/Sosmed; + kondisional Email/BO/OB)
         if ($activeMode === 'layanan') {
@@ -2387,9 +2387,16 @@ class AutoDistributionEngineService
         $condCountForQa = fn(string $q): int => ((int)($serviceTargets['EMAIL'] ?? 0) === 0 ? (int)($serviceCountPerQa[$q]['EMAIL'] ?? 0) : 0)
             + ((int)($serviceTargets['OUTBOND'] ?? 0) === 0 ? (int)($serviceCountPerQa[$q]['OUTBOND'] ?? 0) : 0);
 
+        $digiliveGroupSvcs = ['I-CHAT', 'LAYANAN DM', 'COMMENT INSTAGRAM', 'GOOGLE PLAY'];
+        $digiliveTargetSum = array_sum(array_map(fn($s) => (int)($serviceTargets[$s] ?? 0), $digiliveGroupSvcs));
+        $flexBackfillSvcs = array_values(array_unique(array_merge(
+            $activeServiceList,
+            ['I-CHAT', 'LAYANAN DM', 'INBOUND', 'COMMENT INSTAGRAM', 'GOOGLE PLAY']
+        )));
+
         for ($safetyPass = 1; $safetyPass <= 3; $safetyPass++) {
             $allowCross = $allowCrossClusterDefault || ($safetyPass >= 2);
-            $allowDailyFlex = false;
+            $allowDailyFlex = ($safetyPass >= 2);
             $allowOpt2x = false; // Strict 0x Only: jika CSO belum 1x habis, harian < 14 diperbolehkan tanpa mengulang CSO
             $maxToday = 1; // Ketat: max 1 tiket per CSO per QA per hari
             $anyAssigned = false;
@@ -2398,12 +2405,25 @@ class AutoDistributionEngineService
                 $baseAllocatedToday = ($allocatedPerQa[$qaName]['TOTAL'] ?? 0) - $condCountForQa($qaName);
                 while ($baseAllocatedToday < $dailyTotalPerQa) {
                     $deficitCats = array_values(array_filter($activeAllowedCategories, fn($c) => ($allocatedPerQa[$qaName][$c] ?? 0) < ($categoryTargets[$c] ?? 0)));
-                    $catsToTry = ($activeMode === 'layanan')
+                    $catsToTry = ($activeMode === 'layanan' || $safetyPass >= 2)
                         ? (!empty($deficitCats) ? array_values(array_unique(array_merge($deficitCats, $allCategoriesFallback))) : $allCategoriesFallback)
-                        : (!empty($deficitCats) ? $deficitCats : []);
+                        : (!empty($deficitCats) ? $deficitCats : $allCategoriesFallback);
                     if (empty($catsToTry)) break;
 
-                    $eligibleSvcs = array_values(array_filter($activeServiceList, fn($s) => $canAssignServiceForQa($qaName, $s, $allowDailyFlex)));
+                    if ($safetyPass === 1) {
+                        $eligibleSvcs = array_values(array_filter($activeServiceList, fn($s) => $canAssignServiceForQa($qaName, $s, false)));
+                    } elseif ($safetyPass === 2) {
+                        // Pass 2: Tutup kekurangan sub-layanan (mis. Google Play / Comment IG kosong) dari kelompok Digilive dulu
+                        $digAllocated = array_sum(array_map(fn($s) => (int)($serviceCountPerQa[$qaName][$s] ?? 0), $digiliveGroupSvcs));
+                        if ($digiliveTargetSum > 0 && $digAllocated < $digiliveTargetSum) {
+                            $eligibleSvcs = $digiliveGroupSvcs;
+                        } else {
+                            $eligibleSvcs = array_values(array_filter($activeServiceList, fn($s) => !in_array($s, $digiliveGroupSvcs, true)));
+                        }
+                    } else {
+                        // Pass 3: Jika kanal lain (mis. Inbound) kosong/kurang di pool H-1 tgl tsb, top-up ke kuota harian QA dari CSO Under-Team 0x tersisa
+                        $eligibleSvcs = $flexBackfillSvcs;
+                    }
                     if (empty($eligibleSvcs)) break;
 
                     usort($eligibleSvcs, function ($s1, $s2) use ($serviceCountPerQa, $serviceTargets, $qaName) {
@@ -2414,6 +2434,12 @@ class AutoDistributionEngineService
                     });
 
                     $picked = $findBestCandidate($qaName, $catsToTry, $eligibleSvcs, $selectedSubCategories, $strictSubCategory && $safetyPass === 1, $allowOpt2x, $allowCross, $maxToday, $allowDailyFlex, $baseUnderTeamOnly);
+                    if (!$picked && $safetyPass === 2 && !empty($flexBackfillSvcs)) {
+                        $altSvcs = array_values(array_diff($flexBackfillSvcs, $eligibleSvcs));
+                        if (!empty($altSvcs)) {
+                            $picked = $findBestCandidate($qaName, $catsToTry, $altSvcs, $selectedSubCategories, false, $allowOpt2x, $allowCross, $maxToday, true, $baseUnderTeamOnly);
+                        }
+                    }
                     if (!$picked) break;
 
                     [$cand, $cat, $lay, $idx] = $picked;

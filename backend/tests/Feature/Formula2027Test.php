@@ -436,4 +436,73 @@ class Formula2027Test extends TestCase
         $this->assertDatabaseHas('sampling_assignments', ['ticket_id' => 'ENAEJ102', 'channel' => 'Email']);
         $this->assertDatabaseHas('sampling_assignments', ['ticket_id' => 'ENAEJ103', 'channel' => 'Outbound Call']);
     }
+
+    public function test_daily_target_14_backfills_missing_subservices_without_repeating_cso(): void
+    {
+        $smg = Site::create(['code' => 'SMG', 'name' => 'SEMARANG', 'status' => true]);
+        $inbound = Service::create(['code' => 'INBOUND', 'name' => 'Inbound', 'status' => true]);
+        $digilive = Service::create(['code' => 'DIGILIVE', 'name' => 'Digilive', 'status' => true]);
+
+        User::create(['name' => 'QA BACKFILL 14', 'username' => 'qa_bf14', 'email' => 'qa_bf14@digiqa.id', 'role' => 'quality_assurance', 'status' => 'active']);
+
+        $catInfo = Category::create(['service_id' => $digilive->id, 'code' => 'INF', 'name' => 'INFORMASI', 'status' => true]);
+        $catKel = Category::create(['service_id' => $digilive->id, 'code' => 'KLH', 'name' => 'KELUHAN', 'status' => true]);
+        $catGgn = Category::create(['service_id' => $digilive->id, 'code' => 'GGN', 'name' => 'GANGGUAN', 'status' => true]);
+        Category::create(['service_id' => $inbound->id, 'code' => 'INF_INB', 'name' => 'INFORMASI', 'status' => true]);
+
+        // Seed 14 distinct Digilive CSOs with only I-Chat & Layanan DM tickets (Comment IG = 0, Google Play = 0, Inbound = 0)
+        $csoSuffixes = ['ALFA', 'BETA', 'CITRA', 'DIANA', 'ERIKA', 'FANI', 'GITA', 'HANA', 'INDAH', 'JIHAN', 'KARINA', 'LESTARI', 'MAYA', 'NILA'];
+        foreach ($csoSuffixes as $idx => $suffix) {
+            $i = $idx + 1;
+            $empName = "DIGILIVE {$suffix}";
+            $sip = 'digilive.' . strtolower($suffix);
+            $emp = Employee::create(['name' => $empName, 'sip_id' => $sip, 'site_id' => $smg->id, 'status' => true]);
+            EmployeeAssignment::create([
+                'employee_id' => $emp->id,
+                'service_id' => $digilive->id,
+                'sub_service' => 'CSO DIGILIVE CHAT - MY ICON+',
+                'site_id' => $smg->id,
+                'status' => true,
+            ]);
+            NakerVerificationService::syncAllAgentsFromNaker();
+            $ag = Agent::where('nik', $sip)->firstOrFail();
+
+            $isDm = ($i <= 2);
+            $catId = ($i <= 6) ? $catInfo->id : (($i <= 8) ? $catGgn->id : $catKel->id);
+            CaAssessment::create([
+                'idca' => "CA-BF-{$i}",
+                'ticket_id' => (string)(910000 + $i),
+                'ichat_ticket_id' => (string)(910000 + $i),
+                'agent_id' => $ag->id,
+                'agent_name' => $ag->name,
+                'employee_id' => $emp->id,
+                'site_id' => $smg->id,
+                'service_id' => $digilive->id,
+                'category_id' => $catId,
+                'source' => 'CRM_RAW',
+                'source_layanan' => $isDm ? 'Layanan DM' : 'I-Chat',
+                'hashtag' => '#ICHAT:' . (910000 + $i) . ' #ICHAT_VIA:' . ($isDm ? 'LAYANAN_DM' : 'I_CHAT'),
+                'source_file' => 'report-conversation-2027-01-01.xlsx',
+                'cso_classification' => 'VERIFIED_NAKER',
+                'is_naker_verified' => true,
+                'summary' => "Tiket transaksi {$empName}",
+                'transaction_at' => '2027-01-01 10:00:00',
+            ]);
+        }
+
+        // Standard UI 14 preset: I-CHAT 7, LAYANAN DM 2, COMMENT INSTAGRAM 1, GOOGLE PLAY 1, INBOUND 3
+        // Previously stopped at 9 (7 + 2). Must now backfill full 14/14 across distinct CSOs.
+        $res = AutoDistributionEngineService::runDailyDistribution(
+            '2027-01',
+            '2027-01-02',
+            ['QA BACKFILL 14'],
+            false,
+            ['INFORMASI' => 6, 'GANGGUAN' => 2, 'KELUHAN' => 6, 'PERMOHONAN' => 0],
+            ['I-CHAT' => 7, 'LAYANAN DM' => 2, 'COMMENT INSTAGRAM' => 1, 'GOOGLE PLAY' => 1, 'INBOUND' => 3, 'EMAIL' => 0, 'OUTBOND' => 0],
+            'layanan'
+        );
+
+        $this->assertSame(14, $res['total_inserted']);
+        $this->assertSame(14, \App\Models\SamplingAssignment::where('evaluator_name', 'QA BACKFILL 14')->distinct('agent_id')->count('agent_id'));
+    }
 }
