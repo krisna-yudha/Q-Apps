@@ -118,6 +118,8 @@ class Formula2027Test extends TestCase
         Schema::create('sampling_assignments', fn (Blueprint $t) => [$t->id(), $t->foreignId('sampling_period_id'), $t->string('ticket_id')->nullable(), $t->string('icrm_ticket_id')->nullable(), $t->string('ichat_ticket_id')->nullable(), $t->string('omni_ticket_id')->nullable(), $t->foreignId('assessment_id')->nullable(), $t->foreignId('agent_id')->nullable(), $t->foreignId('qa_user_id')->nullable(), $t->foreignId('service_id')->nullable(), $t->foreignId('site_id')->nullable(), $t->string('channel')->nullable(), $t->string('category_name')->nullable(), $t->string('sub_category_name')->nullable(), $t->string('customer_name')->nullable(), $t->string('customer_type')->nullable(), $t->string('customer_idpel')->nullable(), $t->string('customer_phone')->nullable(), $t->string('cso_classification')->nullable(), $t->boolean('is_naker_verified')->default(false), $t->string('evaluator_name')->nullable(), $t->string('assignment_type')->nullable(), $t->string('sample_type')->nullable(), $t->string('status')->default('ASSIGNED'), $t->decimal('score_ca', 5, 2)->nullable(), $t->string('fcr')->nullable(), $t->text('notes')->nullable(), $t->text('skip_reason')->nullable(), $t->string('reassigned_from')->nullable(), $t->boolean('is_extra_quota')->default(false), $t->boolean('is_bad_rating')->default(false), $t->integer('csat_rating')->nullable(), $t->text('bad_rating_reason')->nullable(), $t->foreignId('quota_request_id')->nullable(), $t->timestamp('assigned_at')->nullable(), $t->timestamp('valid_until')->nullable(), $t->timestamp('started_at')->nullable(), $t->timestamp('completed_at')->nullable(), $t->timestamp('hold_at')->nullable(), $t->timestamp('abandoned_at')->nullable(), $t->timestamps()]);
         Schema::create('notifications', fn (Blueprint $t) => [$t->id(), $t->foreignId('user_id')->nullable(), $t->string('title'), $t->text('message')->nullable(), $t->string('type')->nullable(), $t->string('action_url')->nullable(), $t->string('target_role')->nullable(), $t->foreignId('target_user_id')->nullable(), $t->text('data')->nullable(), $t->boolean('is_read')->default(false), $t->timestamps()]);
         Schema::create('bad_rating_tickets', fn (Blueprint $t) => [$t->id(), $t->string('ticket_id', 100), $t->string('no_transaksi', 100)->nullable(), $t->string('source_channel', 50), $t->string('customer_name', 150)->nullable(), $t->string('customer_phone', 50)->nullable(), $t->string('agent_name', 150)->nullable(), $t->tinyInteger('csat_rating')->nullable(), $t->text('bad_rating_reason')->nullable(), $t->datetime('transaction_date')->nullable(), $t->foreignId('sampling_assignment_id')->nullable(), $t->boolean('is_matched_sampling')->default(false), $t->string('matched_qa_name', 150)->nullable(), $t->string('file_name', 255)->nullable(), $t->string('period_month', 20)->nullable(), $t->timestamps()]);
+        Schema::create('sampling_reassignment_logs', fn (Blueprint $t) => [$t->id(), $t->foreignId('assignment_id')->nullable(), $t->string('from_evaluator')->nullable(), $t->string('to_evaluator')->nullable(), $t->string('previous_evaluator')->nullable(), $t->string('new_evaluator')->nullable(), $t->text('reason')->nullable(), $t->string('reassigned_by')->nullable(), $t->timestamps()]);
+        Schema::create('sampling_quota_requests', fn (Blueprint $t) => [$t->id(), $t->foreignId('sampling_period_id'), $t->string('evaluator_name'), $t->integer('requested_count')->default(10), $t->text('reason')->nullable(), $t->string('status')->default('PENDING'), $t->timestamps()]);
         Schema::create('real_monitorings', fn (Blueprint $t) => [$t->id(), $t->date('monitoring_date')->nullable(), $t->time('monitoring_time')->nullable(), $t->string('no_icrm')->nullable(), $t->string('no_transaksi')->nullable(), $t->string('no_omni')->nullable(), $t->string('no_ichat')->nullable(), $t->string('nama_agent')->nullable(), $t->string('layanan')->nullable(), $t->foreignId('qa_user_id')->nullable(), $t->string('qa_name')->nullable(), $t->boolean('is_eliminated')->default(false), $t->text('notes')->nullable(), $t->timestamps()]);
         Schema::create('monthly_trends', fn (Blueprint $t) => [$t->id(), $t->string('month_name'), $t->integer('month_num'), $t->integer('year')->default(2027), $t->decimal('ca_score', 5, 2)->default(0), $t->decimal('fcr_score', 5, 2)->default(0), $t->decimal('target_ca', 5, 2)->default(85), $t->decimal('target_fcr', 5, 2)->default(100), $t->integer('total_calls')->default(0), $t->timestamps()]);
     }
@@ -504,5 +506,100 @@ class Formula2027Test extends TestCase
 
         $this->assertSame(14, $res['total_inserted']);
         $this->assertSame(14, \App\Models\SamplingAssignment::where('evaluator_name', 'QA BACKFILL 14')->distinct('agent_id')->count('agent_id'));
+    }
+
+    public function test_recall_quota_requests_and_expire_stale_work_with_evaluator_filter(): void
+    {
+        $smg = Site::create(['code' => 'SMG', 'name' => 'SEMARANG', 'status' => true]);
+        $inbound = Service::create(['code' => 'INBOUND', 'name' => 'Inbound', 'status' => true]);
+        $spv = User::create(['name' => 'SPV AUDIT', 'username' => 'spv_audit', 'email' => 'spv@digiqa.id', 'role' => 'supervisor', 'status' => 'active']);
+        $qa = User::create(['name' => 'HANI DWI SURYO', 'username' => 'hani.suryo', 'email' => 'hani@digiqa.id', 'role' => 'quality_assurance', 'status' => 'active']);
+
+        $period = SamplingTargetEngineService::getOrCreatePeriod('2027-01');
+        $rawOpen = CaAssessment::create([
+            'idca' => 'CA-RAW-OPEN',
+            'ticket_id' => 'ENAEJ901',
+            'agent_name' => 'INBOUND CSO ALFA',
+            'site_id' => $smg->id,
+            'service_id' => $inbound->id,
+            'source' => 'CRM_RAW',
+            'source_layanan' => 'Inbound',
+            'transaction_at' => '2027-01-01 10:00:00',
+        ]);
+        $rawDone = CaAssessment::create([
+            'idca' => 'CA-RAW-DONE',
+            'ticket_id' => 'ENAEJ902',
+            'agent_name' => 'INBOUND CSO BETA',
+            'site_id' => $smg->id,
+            'service_id' => $inbound->id,
+            'source' => 'CRM_RAW',
+            'source_layanan' => 'Inbound',
+            'transaction_at' => '2027-01-01 10:05:00',
+        ]);
+
+        \App\Models\SamplingAssignment::create([
+            'sampling_period_id' => $period->id,
+            'assessment_id' => $rawOpen->id,
+            'ticket_id' => 'ENAEJ901',
+            'evaluator_name' => $qa->name,
+            'service_id' => $inbound->id,
+            'site_id' => $smg->id,
+            'channel' => 'Inbound',
+            'status' => 'ASSIGNED',
+            'assigned_at' => now(),
+        ]);
+        \App\Models\SamplingAssignment::create([
+            'sampling_period_id' => $period->id,
+            'assessment_id' => $rawDone->id,
+            'ticket_id' => 'ENAEJ902',
+            'evaluator_name' => $qa->name,
+            'service_id' => $inbound->id,
+            'site_id' => $smg->id,
+            'channel' => 'Inbound',
+            'status' => 'COMPLETED',
+            'assigned_at' => now(),
+            'completed_at' => now(),
+        ]);
+        \App\Models\SamplingQuotaRequest::create([
+            'sampling_period_id' => $period->id,
+            'evaluator_name' => $qa->name,
+            'requested_count' => 5,
+            'reason' => 'Test kuota',
+            'status' => 'PENDING',
+        ]);
+
+        $ctrl = app(\App\Http\Controllers\Api\SamplingDistributionController::class);
+
+        $qReq = Request::create('/api/sampling/quota-requests', 'GET', ['period' => '2027-01', 'evaluator' => $qa->name]);
+        $qReq->setUserResolver(static fn () => $spv);
+        $qRes = $ctrl->quotaRequests($qReq);
+        $this->assertSame(200, $qRes->getStatusCode());
+        $this->assertCount(1, json_decode($qRes->getContent(), true)['data']);
+
+        $expReq = Request::create('/api/sampling/simulate/expire-stale', 'POST', [
+            'period' => '2027-01',
+            'evaluator' => $qa->name,
+            'force_simulate' => true,
+            'days_ago' => 9,
+        ]);
+        $expReq->setUserResolver(static fn () => $spv);
+        $expRes = $ctrl->simulateExpireStale($expReq);
+        $this->assertSame(200, $expRes->getStatusCode());
+
+        $recReq = Request::create('/api/sampling/bucket/recall', 'POST', [
+            'period' => '2027-01',
+            'mode' => 'wipe_imported_data',
+            'evaluator' => $qa->name,
+            'channel' => 'all',
+            'release_uncompleted_lock' => false,
+        ]);
+        $recReq->setUserResolver(static fn () => $spv);
+        $recRes = $ctrl->recallTickets($recReq);
+        $this->assertSame(200, $recRes->getStatusCode());
+        $body = json_decode($recRes->getContent(), true);
+        $this->assertTrue($body['success']);
+        $this->assertDatabaseMissing('ca_assessments', ['id' => $rawOpen->id]);
+        $this->assertDatabaseHas('ca_assessments', ['id' => $rawDone->id]);
+        $this->assertDatabaseHas('sampling_assignments', ['ticket_id' => 'ENAEJ902', 'status' => 'COMPLETED']);
     }
 }

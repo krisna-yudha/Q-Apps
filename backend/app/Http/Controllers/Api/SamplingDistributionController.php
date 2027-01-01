@@ -1282,6 +1282,8 @@ class SamplingDistributionController extends Controller
         if ($err = $this->requireQaOrSupervisor($request)) {
             return $err;
         }
+        $authUser = $this->resolveAuthenticatedUser($request);
+        $isBlindToQa = $this->isBlindToQaRole($authUser);
         $periodCode = $request->query('period', now()->format('Y-m'));
         $evaluator = $request->query('evaluator');
         $period = SamplingTargetEngineService::getOrCreatePeriod($periodCode);
@@ -1829,6 +1831,8 @@ class SamplingDistributionController extends Controller
         if ($err = $this->requireSupervisor($request)) {
             return $err;
         }
+        $authUser = $this->resolveAuthenticatedUser($request);
+        $isBlindToQa = $this->isBlindToQaRole($authUser);
         $periodCode = $request->input('period', now()->format('Y-m'));
         $mode = $request->input('mode', 'assigned_only'); // 'assigned_only', 'all_sampling', 'wipe_imported_data'
         $evaluator = $request->input('evaluator');
@@ -2046,19 +2050,20 @@ class SamplingDistributionController extends Controller
                 $protectedAsmIds = array_unique(array_filter(array_merge($completedAsmIds, $scoredAsmIds)));
 
                 // Wipe HANYA raw CRM assessments yang BELUM pernah dinilai QA
-                $assessments = \App\Models\CaAssessment::where('source', 'CRM_RAW')
-                    ->whereNotIn('id', $protectedAsmIds)
+                $matchingAsmIds = \App\Models\CaAssessment::where('source', 'CRM_RAW')
                     ->where(function ($q) use ($periodCode) {
                         $q->where('transaction_at', 'like', $periodCode . '%')
                           ->orWhere('measurement_at', 'like', $periodCode . '%')
                           ->orWhere('imported_at', 'like', $periodCode . '%')
                           ->orWhere('created_at', 'like', $periodCode . '%')
                           ->orWhere('source_file', 'like', "%{$periodCode}%");
-                    })->get();
+                    })
+                    ->pluck('id')
+                    ->all();
 
-                $asmIds = $assessments->pluck('id')->toArray();
-                if (!empty($asmIds)) {
-                    \App\Models\CaAssessment::whereIn('id', $asmIds)->delete();
+                $asmIds = array_values(array_diff($matchingAsmIds, $protectedAsmIds));
+                foreach (array_chunk($asmIds, 500) as $idChunk) {
+                    \App\Models\CaAssessment::whereIn('id', $idChunk)->delete();
                 }
 
                 // Update SipImport & ImportBatch for this period to rolled_back
@@ -3271,6 +3276,8 @@ class SamplingDistributionController extends Controller
         if ($err = $this->requireSupervisor($request)) {
             return $err;
         }
+        $authUser = $this->resolveAuthenticatedUser($request);
+        $isBlindToQa = $this->isBlindToQaRole($authUser);
         $periodCode = $request->input('period', now()->format('Y-m'));
         $period = SamplingPeriod::where('period_code', $periodCode)->first();
         if (!$period) {
