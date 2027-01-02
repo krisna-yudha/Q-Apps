@@ -150,10 +150,12 @@ class Formula2027Test extends TestCase
 
         NakerVerificationService::syncAllAgentsFromNaker();
 
-        // 1. Target Matrix: 3 active operational CSOs (Digilive + Inbound + Outbound Call), ZERO Back Office, equal 2x/CSO
+        // 1. Target Matrix: 3 active operational CSOs (Digilive + Inbound + Outbound Call), ZERO Back Office
+        // Minimum monthly target per evaluator is floored at 300 (when 2x Under-Team CSO < 300)
         $summary = SamplingTargetEngineService::getSiteSummary('2027-01');
         $this->assertSame(3, $summary['under_team_cso_count']);
-        $this->assertSame(6, $summary['target_per_evaluator']);
+        $this->assertSame(6, $summary['mandatory_per_qa']);
+        $this->assertSame(300, $summary['target_per_evaluator']);
 
         $digAgent = Agent::where('name', 'LIKE', '%DIGILIVE CSO SATU%')->firstOrFail();
 
@@ -720,5 +722,168 @@ class Formula2027Test extends TestCase
         $grantReq2->setUserResolver(static fn () => $spv);
         $grantRes2 = $ctrl->grantExtraQuota($grantReq2);
         $this->assertSame(422, $grantRes2->getStatusCode());
+    }
+
+    public function test_minimum_monthly_target_floor_is_300_and_scales_above_300_for_more_than_150_csos(): void
+    {
+        // Case 1: 145 CSO Under-Team (2 * 145 = 290 < 300) -> floored to 300
+        $w145 = SamplingTargetEngineService::buildDefaultWeeklyTargetsForCount(145);
+        $this->assertSame(300, $w145['total']);
+        $this->assertSame(300, $w145['w1'] + $w145['w2'] + $w145['w3'] + $w145['w4']);
+
+        // Case 2: 152 CSO Under-Team (2 * 152 = 304 > 300) -> scales to 304
+        $w152 = SamplingTargetEngineService::buildDefaultWeeklyTargetsForCount(152);
+        $this->assertSame(304, $w152['total']);
+        $this->assertSame(304, $w152['w1'] + $w152['w2'] + $w152['w3'] + $w152['w4']);
+
+        // Case 3: Legacy 370 / 290 period auto-upgrades cleanly via resolveEffectiveTargetPolicy
+        $period145 = \App\Models\SamplingPeriod::create([
+            'year' => 2027,
+            'month' => 2,
+            'period_code' => '2027-02',
+            'name' => 'Februari 2027',
+            'weekly_quota_targets' => ['w1' => 73, 'w2' => 72, 'w3' => 73, 'w4' => 72, 'w5' => 0, 'total' => 290],
+            'cso_sampling_policy' => ['target_per_qa' => 370, 'under_team_per_2w' => 145, 'schema_mode' => 'LEGACY', 'is_custom_target' => false],
+        ]);
+
+        $res145 = SamplingTargetEngineService::resolveEffectiveTargetPolicy($period145, 145, true);
+        $this->assertSame(300, $res145['target_total']);
+
+        $res152 = SamplingTargetEngineService::resolveEffectiveTargetPolicy($period145->fresh(), 152, true);
+        $this->assertSame(304, $res152['target_total']);
+
+        // Bucket stats return single_monthly_target >= 300
+        $spv = User::create(['name' => 'SPV MIN 300', 'username' => 'spv_300', 'email' => 'spv300@digiqa.id', 'role' => 'supervisor', 'status' => 'active']);
+        $qa = User::create(['name' => 'QA MIN 300', 'username' => 'qa_300', 'email' => 'qa300@digiqa.id', 'role' => 'quality_assurance', 'status' => 'active']);
+        $ctrl = app(\App\Http\Controllers\Api\SamplingDistributionController::class);
+        $req = Request::create('/api/sampling/bucket', 'GET', ['period' => '2027-02', 'evaluator' => $qa->name]);
+        $req->setUserResolver(static fn () => $spv);
+        $json = json_decode($ctrl->bucketTickets($req)->getContent(), true);
+        $this->assertGreaterThanOrEqual(300, (int)$json['stats']['target_quota']);
+        $this->assertGreaterThanOrEqual(300, (int)$json['stats']['single_monthly_target']);
+    }
+
+    public function test_sub_category_reference_matrix_aggregates_7_channels_completed_qsf_and_bucket_without_double_count(): void
+    {
+        $smg = Site::create(['code' => 'SMG', 'name' => 'SEMARANG', 'status' => true]);
+        $inb = Service::create(['code' => 'INBOUND', 'name' => 'Inbound', 'status' => true]);
+        $dig = Service::create(['code' => 'DIGILIVE', 'name' => 'Digilive', 'status' => true]);
+        $emlIn = Service::create(['code' => 'EMAIL_INBOUND', 'name' => 'Email', 'status' => true]);
+        $emlOut = Service::create(['code' => 'EMAIL_OUTBOUND', 'name' => 'Email Outbound', 'status' => true]);
+        $obCall = Service::create(['code' => 'OUTBOUND_CALL', 'name' => 'Outbound Call', 'status' => true]);
+        $bo = Service::create(['code' => 'BACK_OFFICE', 'name' => 'Back Office', 'status' => true]);
+
+        $spv = User::create(['name' => 'SPV REF', 'username' => 'spv_ref', 'email' => 'spvref@digiqa.id', 'role' => 'supervisor', 'status' => 'active']);
+        $qa1 = User::create(['name' => 'AULIA AYU FERNANDA', 'username' => 'aulia.fernanda', 'email' => 'aulia@digiqa.id', 'role' => 'quality_assurance', 'status' => 'active']);
+        $qa2 = User::create(['name' => 'SIGIT HIMAWAN', 'username' => 'sigit.himawan', 'email' => 'sigit@digiqa.id', 'role' => 'quality_assurance', 'status' => 'active']);
+        $tl = User::create(['name' => 'TL BLIND', 'username' => 'tl_blind', 'email' => 'tlblind@digiqa.id', 'role' => 'team_leader', 'status' => 'active']);
+
+        $period = SamplingTargetEngineService::getOrCreatePeriod('2027-01');
+        $catKel = Category::create(['service_id' => $dig->id, 'code' => 'KLH', 'name' => 'KELUHAN', 'status' => true]);
+        $catInf = Category::create(['service_id' => $inb->id, 'code' => 'INF', 'name' => 'INFORMASI', 'status' => true]);
+        $catGgn = Category::create(['service_id' => $bo->id, 'code' => 'GGN', 'name' => 'GANGGUAN', 'status' => true]);
+        $subIsolir = \App\Models\SubCategory::create(['category_id' => $catKel->id, 'code' => 'ISO', 'name' => 'ISOLIR', 'status' => true]);
+        $subBilling = \App\Models\SubCategory::create(['category_id' => $catInf->id, 'code' => 'BIL', 'name' => 'BILLING', 'status' => true]);
+        $subLos = \App\Models\SubCategory::create(['category_id' => $catGgn->id, 'code' => 'LOS', 'name' => 'LINK LOSS', 'status' => true]);
+
+        // 1. COMPLETED Q-Apps assignment (Digilive I-Chat -> DIGILIVE, linked to CaAssessment so MUST NOT double count)
+        $caLinked = CaAssessment::create([
+            'idca' => 'CA-MAT-1', 'ticket_id' => '901001', 'ichat_ticket_id' => '901001',
+            'site_id' => $smg->id, 'service_id' => $dig->id, 'category_id' => $catKel->id, 'sub_category_id' => $subIsolir->id,
+            'qa_name' => $qa1->name, 'source' => 'QSF', 'source_layanan' => 'I-Chat', 'hashtag' => '#ICHAT:901001 #ICHAT_VIA:I_CHAT',
+            'score_ca' => 95, 'measurement_at' => '2027-01-02 10:00:00',
+        ]);
+        \App\Models\SamplingAssignment::create([
+            'sampling_period_id' => $period->id, 'assessment_id' => $caLinked->id, 'ticket_id' => '901001', 'ichat_ticket_id' => '901001',
+            'evaluator_name' => $qa1->name, 'service_id' => $dig->id, 'site_id' => $smg->id, 'channel' => 'Digilive',
+            'category_name' => 'KELUHAN', 'sub_category_name' => 'ISOLIR', 'notes' => 'Layanan: I-CHAT',
+            'status' => 'COMPLETED', 'score_ca' => 95, 'assigned_at' => '2027-01-02 09:00:00', 'completed_at' => '2027-01-02 10:00:00',
+        ]);
+
+        // 2. COMPLETED Q-Apps assignment (Digilive Layanan DM -> SOSMED)
+        $caDm = CaAssessment::create([
+            'idca' => 'CA-MAT-2', 'ticket_id' => '901002', 'ichat_ticket_id' => '901002',
+            'site_id' => $smg->id, 'service_id' => $dig->id, 'category_id' => $catKel->id, 'sub_category_id' => $subIsolir->id,
+            'qa_name' => $qa1->name, 'source' => 'QSF', 'source_layanan' => 'Layanan DM', 'hashtag' => '#ICHAT:901002 #ICHAT_VIA:LAYANAN_DM',
+            'score_ca' => 100, 'measurement_at' => '2027-01-02 10:30:00',
+        ]);
+        \App\Models\SamplingAssignment::create([
+            'sampling_period_id' => $period->id, 'assessment_id' => $caDm->id, 'ticket_id' => '901002', 'ichat_ticket_id' => '901002',
+            'evaluator_name' => $qa1->name, 'service_id' => $dig->id, 'site_id' => $smg->id, 'channel' => 'Digilive',
+            'category_name' => 'KELUHAN', 'sub_category_name' => 'ISOLIR', 'notes' => 'Layanan: LAYANAN DM',
+            'status' => 'COMPLETED', 'score_ca' => 100, 'assigned_at' => '2027-01-02 09:10:00', 'completed_at' => '2027-01-02 10:30:00',
+        ]);
+
+        // 3. ASSIGNED-only ticket for QA2 (Inbound Inform. Billing) -> ONLY in 'bucket', NOT in 'completed'
+        \App\Models\SamplingAssignment::create([
+            'sampling_period_id' => $period->id, 'ticket_id' => 'ENAEJ777', 'icrm_ticket_id' => 'ENAEJ777',
+            'evaluator_name' => $qa2->name, 'service_id' => $inb->id, 'site_id' => $smg->id, 'channel' => 'Inbound',
+            'category_name' => 'INFORMASI', 'sub_category_name' => 'BILLING', 'notes' => 'Layanan: INBOUND',
+            'status' => 'ASSIGNED', 'assigned_at' => '2027-01-02 09:20:00',
+        ]);
+
+        // 4. External QSF Matang outside Q-Apps (BACK OFFICE, EMAIL, OUTBOUND, EMAIL_OB)
+        CaAssessment::create([
+            'idca' => 'CA-QSF-BO', 'ticket_id' => 'RPHBO01', 'site_id' => $smg->id, 'service_id' => $bo->id,
+            'category_id' => $catGgn->id, 'sub_category_id' => $subLos->id, 'qa_name' => $qa2->name,
+            'source' => 'QSF', 'source_layanan' => 'Back Office', 'score_ca' => 92, 'measurement_at' => '2027-01-02 11:00:00',
+        ]);
+        CaAssessment::create([
+            'idca' => 'CA-QSF-EOB', 'ticket_id' => 'RPHEOB01', 'site_id' => $smg->id, 'service_id' => $emlOut->id,
+            'category_id' => $catInf->id, 'sub_category_id' => $subBilling->id, 'qa_name' => $qa2->name,
+            'source' => 'QSF', 'source_layanan' => 'Email Outbound', 'score_ca' => 94, 'measurement_at' => '2027-01-02 11:15:00',
+        ]);
+        CaAssessment::create([
+            'idca' => 'CA-QSF-EML', 'ticket_id' => 'RPHEML01', 'site_id' => $smg->id, 'service_id' => $emlIn->id,
+            'category_id' => $catInf->id, 'sub_category_id' => $subBilling->id, 'qa_name' => $qa1->name,
+            'source' => 'QSF', 'source_layanan' => 'Email', 'score_ca' => 96, 'measurement_at' => '2027-01-02 11:20:00',
+        ]);
+        CaAssessment::create([
+            'idca' => 'CA-QSF-OB', 'ticket_id' => 'RPHOBC01', 'site_id' => $smg->id, 'service_id' => $obCall->id,
+            'category_id' => $catKel->id, 'sub_category_id' => $subIsolir->id, 'qa_name' => $qa1->name,
+            'source' => 'QSF', 'source_layanan' => 'Outbound Call', 'score_ca' => 91, 'measurement_at' => '2027-01-02 11:30:00',
+        ]);
+
+        $ctrl = app(\App\Http\Controllers\Api\SamplingDistributionController::class);
+
+        // Blind Audit RBAC: Team Leader MUST be blocked (403)
+        $tlReq = Request::create('/api/sampling/monitoring/sub-category-report', 'GET', ['period' => '2027-01']);
+        $tlReq->setUserResolver(static fn () => $tl);
+        $this->assertSame(403, $ctrl->getSubCategoryReport($tlReq)->getStatusCode());
+
+        // Supervisor fetches report
+        $spvReq = Request::create('/api/sampling/monitoring/sub-category-report', 'GET', ['period' => '2027-01']);
+        $spvReq->setUserResolver(static fn () => $spv);
+        $res = $ctrl->getSubCategoryReport($spvReq);
+        $this->assertSame(200, $res->getStatusCode());
+        $data = json_decode($res->getContent(), true);
+
+        $this->assertTrue($data['success']);
+        $ref = $data['reference_matrix'];
+        $this->assertSame('KATEGORI TIKET SAMPLING QUALITY ASSURANCE', $ref['title']);
+        $this->assertSame(['DIGILIVE', 'EMAIL', 'BACK_OFFICE', 'INBOUND', 'SOSMED', 'OUTBOUND', 'EMAIL_OB'], array_column($ref['channels'], 'key'));
+
+        // Completed scope (all QA): 6 unique completed/QSF items (NO double count on 901001/901002!)
+        $compAll = $ref['completed']['all'];
+        $this->assertSame(6, $compAll['total_sampling']);
+        $this->assertSame(1, $compAll['rows']['KELUHAN_ISOLIR']['DIGILIVE']);
+        $this->assertSame(1, $compAll['rows']['KELUHAN_ISOLIR']['SOSMED']);
+        $this->assertSame(1, $compAll['rows']['KELUHAN_ISOLIR']['OUTBOUND']);
+        $this->assertSame(3, $compAll['rows']['KELUHAN_ISOLIR']['JUMLAH']);
+        $this->assertSame(1, $compAll['rows']['INFORMASI_BILLING']['EMAIL']);
+        $this->assertSame(1, $compAll['rows']['INFORMASI_BILLING']['EMAIL_OB']);
+        $this->assertSame(0, $compAll['rows']['INFORMASI_BILLING']['INBOUND']);
+        $this->assertSame(1, $compAll['rows']['GANGGUAN_LINK_LOSS']['BACK_OFFICE']);
+
+        // Bucket scope (all QA): includes ENAEJ777 ASSIGNED Inbound => total 7
+        $buckAll = $ref['bucket']['all'];
+        $this->assertSame(7, $buckAll['total_sampling']);
+        $this->assertSame(1, $buckAll['rows']['INFORMASI_BILLING']['INBOUND']);
+        $this->assertSame(3, $buckAll['rows']['INFORMASI_BILLING']['JUMLAH']);
+
+        // Per-QA filter check: AULIA has 4 completed (I-Chat, DM, Email, Outbound); SIGIT has 2 completed (BO, Email OB) & 3 in bucket
+        $this->assertSame(4, $ref['completed']['by_qa']['AULIA AYU FERNANDA']['total_sampling']);
+        $this->assertSame(2, $ref['completed']['by_qa']['SIGIT HIMAWAN']['total_sampling']);
+        $this->assertSame(3, $ref['bucket']['by_qa']['SIGIT HIMAWAN']['total_sampling']);
     }
 }

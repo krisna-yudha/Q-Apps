@@ -1637,8 +1637,11 @@ class AutoDistributionEngineService
 
                 $eaHalfKey = $ea->assigned_at ? SamplingTargetEngineService::getHalfPeriodKey($ea->assigned_at) : '2w_awal';
                 if ($eaHalfKey === $halfPeriodKey) {
+                    $wasFirstInHalfForQa = ($csoKeyMax($halfAgentCountPerQa[$qa], $csoKeys) === 0);
                     $csoKeyInc($halfAgentCountPerQa[$qa], $csoKeys);
-                    $csoKeyInc($csoHalfOverallCount, $csoKeys);
+                    if ($wasFirstInHalfForQa) {
+                        $csoKeyInc($csoHalfOverallCount, $csoKeys);
+                    }
                     if ($ea->assigned_at) {
                         $halfServiceDaysPerQa[$qa][$eaSvc][$ea->assigned_at->format('Y-m-d')] = true;
                     }
@@ -2136,8 +2139,13 @@ class AutoDistributionEngineService
                         $qaHalfCount = $csoKeyMax($halfAgentCountPerQa[$qaName] ?? [], $csoKeys);
                         if ($qaHalfCount >= 1) continue;
 
+                        // Site-Wide Half-Period Cap (Opsi B: Maks 7 QA per CSO di Target 1 & 7 QA di Target 2 -> 0/7)
+                        $siteHalfCap = SamplingTargetEngineService::MAX_SITE_SLOTS_PER_CSO_PER_HALF;
+                        $csoSiteHalfNow = $csoKeyMax($csoHalfOverallCount, $csoKeys);
+                        if ($csoSiteHalfNow >= $siteHalfCap) continue;
+
                         $csoDone = $csoKeyMax($csoOverallCount, $csoKeys);
-                        if ($csoDone >= (count($qaNames) * $svcMaxCso)) continue;
+                        if ($csoDone >= ($siteHalfCap * $svcMaxCso)) continue;
 
                         $inActiveCluster = ($qaActiveCluster === null) || (($agentClusterMap[$agId] ?? null) === $qaActiveCluster);
                         if (!$allowCrossCluster && !$inActiveCluster) continue;
@@ -2234,16 +2242,22 @@ class AutoDistributionEngineService
             }
             $csoKeyInc($qaAgentsAssignedToday[$qaName], $csoKeys);
 
-            $csoKeyInc($csoOverallCount, $csoKeys);
-            $csoKeyInc($csoHalfOverallCount, $csoKeys);
+            $wasFirstOverallForQa = ($csoKeyMax($agentCountPerQa[$qaName] ?? [], $csoKeys) === 0);
             if (!isset($agentCountPerQa[$qaName])) {
                 $agentCountPerQa[$qaName] = [];
             }
             $csoKeyInc($agentCountPerQa[$qaName], $csoKeys);
+            if ($wasFirstOverallForQa) {
+                $csoKeyInc($csoOverallCount, $csoKeys);
+            }
             if (!isset($halfAgentCountPerQa[$qaName])) {
                 $halfAgentCountPerQa[$qaName] = [];
             }
+            $wasFirstInHalfForQaCommit = ($csoKeyMax($halfAgentCountPerQa[$qaName], $csoKeys) === 0);
             $csoKeyInc($halfAgentCountPerQa[$qaName], $csoKeys);
+            if ($wasFirstInHalfForQaCommit) {
+                $csoKeyInc($csoHalfOverallCount, $csoKeys);
+            }
             $halfServiceDaysPerQa[$qaName][$foundLayanan][$targetDateString] = true;
 
             $qaCsoTotalNow = $csoKeyMax($agentCountPerQa[$qaName], $csoKeys);
@@ -3002,6 +3016,8 @@ class AutoDistributionEngineService
         $qaAgentsAssignedToday = [];
         $qaCsoHalfCounts = [];
         $qaCsoMonthlyCounts = [];
+        $allQaHalfExtra = [];
+        $siteCsoHalfCounts = [];
 
         $resolveExtraCsoKeys = function ($obj, ?int $agId = null) use ($agentsById): array {
             $ag = $agId ? $agentsById->get($agId) : ($obj->agent ?? null);
@@ -3041,6 +3057,21 @@ class AutoDistributionEngineService
                         }
                     }
                 }
+                if ($isSameHalf && $eaCanonQa !== '') {
+                    $firstSiteExtra = true;
+                    foreach ($eaKeys as $k) {
+                        if (($allQaHalfExtra[$eaCanonQa][$k] ?? 0) >= 1) {
+                            $firstSiteExtra = false;
+                            break;
+                        }
+                    }
+                    foreach ($eaKeys as $k) {
+                        $allQaHalfExtra[$eaCanonQa][$k] = 1;
+                        if ($firstSiteExtra) {
+                            $siteCsoHalfCounts[$k] = ($siteCsoHalfCounts[$k] ?? 0) + 1;
+                        }
+                    }
+                }
                 if ($isSameQa) {
                     foreach ($eaKeys as $k) {
                         $qaCsoMonthlyCounts[$k] = ($qaCsoMonthlyCounts[$k] ?? 0) + 1;
@@ -3052,16 +3083,21 @@ class AutoDistributionEngineService
             }
         }
 
-        // Merge persistent sticky locks for this evaluator in active Target 1 / Target 2
+        // Merge persistent sticky locks across ALL QAs + current evaluator in active Target 1 / Target 2
         $stickyMapExtra = SamplingTargetEngineService::getStickyLockedMap($period);
         foreach (($stickyMapExtra['per_qa'] ?? []) as $sQa => $halves) {
             $canonLockedQa = SamplingTargetEngineService::resolveCanonicalQaName((string)$sQa, $qaCanonicalLookup);
-            if (strcasecmp($canonLockedQa, $canonicalEvaluator) !== 0) continue;
+            $isTargetQa = strcasecmp($canonLockedQa, $canonicalEvaluator) === 0;
             foreach (($halves[$halfPeriodKey] ?? []) as $ck => $isL) {
-                if ($isL && ($qaCsoHalfCounts[$ck] ?? 0) < 1) {
+                if (!$isL) continue;
+                if (($allQaHalfExtra[$canonLockedQa][$ck] ?? 0) < 1) {
+                    $allQaHalfExtra[$canonLockedQa][$ck] = 1;
+                    $siteCsoHalfCounts[$ck] = ($siteCsoHalfCounts[$ck] ?? 0) + 1;
+                }
+                if ($isTargetQa && ($qaCsoHalfCounts[$ck] ?? 0) < 1) {
                     $qaCsoHalfCounts[$ck] = 1;
                 }
-                if ($isL && ($qaCsoMonthlyCounts[$ck] ?? 0) < 1) {
+                if ($isTargetQa && ($qaCsoMonthlyCounts[$ck] ?? 0) < 1) {
                     $qaCsoMonthlyCounts[$ck] = 1;
                 }
             }
@@ -3266,6 +3302,8 @@ class AutoDistributionEngineService
             &$qaAgentsAssignedToday,
             &$qaCsoHalfCounts,
             &$qaCsoMonthlyCounts,
+            &$siteCsoHalfCounts,
+            &$allQaHalfExtra,
             &$currentEvaluatorChannels,
             &$recordsToInsert,
             &$granted,
@@ -3316,12 +3354,19 @@ class AutoDistributionEngineService
             $maxQaTodayForCso = 0;
             $maxHalfQaForCso = 0;
             $maxMonthlyQaForCso = 0;
+            $maxSiteHalfForCso = 0;
             foreach ($candCsoKeys as $ck) {
                 if (($qaAgentsAssignedToday[$ck] ?? 0) > $maxQaTodayForCso) $maxQaTodayForCso = $qaAgentsAssignedToday[$ck];
                 if (($qaCsoHalfCounts[$ck] ?? 0) > $maxHalfQaForCso) $maxHalfQaForCso = $qaCsoHalfCounts[$ck];
                 if (($qaCsoMonthlyCounts[$ck] ?? 0) > $maxMonthlyQaForCso) $maxMonthlyQaForCso = $qaCsoMonthlyCounts[$ck];
+                if (($siteCsoHalfCounts[$ck] ?? 0) > $maxSiteHalfForCso) $maxSiteHalfForCso = $siteCsoHalfCounts[$ck];
             }
-            if ($maxQaTodayForCso >= 1 || $maxHalfQaForCso >= 1 || $maxMonthlyQaForCso >= self::MAX_PER_AGENT_PER_QA_MONTHLY) {
+            if (
+                $maxQaTodayForCso >= 1
+                || $maxHalfQaForCso >= 1
+                || $maxMonthlyQaForCso >= self::MAX_PER_AGENT_PER_QA_MONTHLY
+                || $maxSiteHalfForCso >= SamplingTargetEngineService::MAX_SITE_SLOTS_PER_CSO_PER_HALF
+            ) {
                 return false;
             }
 
@@ -3371,11 +3416,16 @@ class AutoDistributionEngineService
             $assignedTicketIds[$canonicalTid] = true;
             $assignedTicketIds[$rawTid] = true;
             $assignedAssessmentIds[$asm->id] = true;
+            $wasNewSiteSlot = ($maxHalfQaForCso === 0);
             foreach ($candCsoKeys as $ck) {
                 $agentsAssignedToday[$ck] = ($agentsAssignedToday[$ck] ?? 0) + 1;
                 $qaAgentsAssignedToday[$ck] = ($qaAgentsAssignedToday[$ck] ?? 0) + 1;
                 $qaCsoHalfCounts[$ck] = ($qaCsoHalfCounts[$ck] ?? 0) + 1;
                 $qaCsoMonthlyCounts[$ck] = ($qaCsoMonthlyCounts[$ck] ?? 0) + 1;
+                $allQaHalfExtra[$canonicalEvaluator][$ck] = 1;
+                if ($wasNewSiteSlot) {
+                    $siteCsoHalfCounts[$ck] = ($siteCsoHalfCounts[$ck] ?? 0) + 1;
+                }
             }
             $currentEvaluatorChannels[$canonicalChannel] = ($currentEvaluatorChannels[$canonicalChannel] ?? 0) + 1;
             $granted++;
@@ -3724,7 +3774,15 @@ class AutoDistributionEngineService
 
             $lockedIchatForAgent = $digiliveLockMap[(int)$agent->id][$activeLockSlot] ?? null;
 
+            $siteHalfCapBatch = SamplingTargetEngineService::MAX_SITE_SLOTS_PER_CSO_PER_HALF;
+            if ($batchCsoMax($csoHalfOverallCount, $csoKeys) >= $siteHalfCapBatch) {
+                continue;
+            }
+
             foreach ($qasNeedingThisCso as $qa) {
+                if ($batchCsoMax($csoHalfOverallCount, $csoKeys) >= $siteHalfCapBatch) {
+                    break;
+                }
                 $cand = $agentAsms->first(function ($a) use ($usedAssessmentIds, $usedTicketIds, $lockedIchatForAgent) {
                     $bInfo = self::resolveBakuTicketInfo($a);
                     $tid = $bInfo['canonical_id'];

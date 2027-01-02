@@ -1095,7 +1095,7 @@ class NakerImportService
                             ],
                             [
                                 'type' => 'Trainer',
-                                'quota' => 370,
+                                'quota' => 300,
                                 'actual' => 0,
                                 'avg_score' => 90.00,
                                 'status' => 'Aktif',
@@ -1141,7 +1141,7 @@ class NakerImportService
                             ],
                             [
                                 'type' => 'QA',
-                                'quota' => 370,
+                                'quota' => 300,
                                 'actual' => 0,
                                 'avg_score' => 90.00,
                                 'status' => 'Aktif',
@@ -1175,7 +1175,7 @@ class NakerImportService
                             ],
                             [
                                 'type' => 'Trainer',
-                                'quota' => 370,
+                                'quota' => 300,
                                 'actual' => 0,
                                 'avg_score' => 90.00,
                                 'status' => 'Aktif',

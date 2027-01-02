@@ -11,6 +11,7 @@ use App\Models\SamplingAssignment;
 use App\Models\SamplingPeriod;
 use App\Models\Trainer;
 use App\Models\User;
+use App\Services\Sampling\SamplingTargetEngineService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -20,7 +21,7 @@ class EvaluatorSamplingController extends Controller
 
     /**
      * Modul 4: Pencapaian Tim QA & Trainer (Sampling Progress)
-     * Isolasi data matang evaluasi sampling QA (370 sesi per Evaluator / Trainer)
+     * Isolasi data matang evaluasi sampling QA (minimal 300 sesi per Evaluator / Trainer, atau 2x Under-Team CSO jika > 300)
      */
     public function index(Request $request)
     {
@@ -132,12 +133,27 @@ class EvaluatorSamplingController extends Controller
             EvaluatorSampling::where('period_month', $period)->where('type', 'QA')->whereNotIn('evaluator_name', $rawQaNames->toArray())->delete();
         }
 
+        // Determine monthly quota per evaluator (minimum 300 sesi/QA, or 2x Under-Team CSO if > 300)
+        $minMonthlyQuota = SamplingTargetEngineService::MIN_MONTHLY_TARGET_PER_QA;
+        $periodModel = SamplingPeriod::where('period_code', $period)->first();
+        if ($periodModel) {
+            $roster = SamplingTargetEngineService::getUnderTeamRoster();
+            $resolvedPolicy = SamplingTargetEngineService::resolveEffectiveTargetPolicy(
+                $periodModel,
+                (int)($roster['under_team_count'] ?? 0),
+                false
+            );
+            $periodTargetPerQa = max($minMonthlyQuota, (int)($resolvedPolicy['target_total'] ?? $minMonthlyQuota));
+        } else {
+            $periodTargetPerQa = $minMonthlyQuota;
+        }
+
         $qaResultList = [];
-        $totalQaQuota = $rawQaNames->count() * 370;
+        $totalQaQuota = $rawQaNames->count() * $periodTargetPerQa;
         $totalQaActual = 0;
 
         foreach ($rawQaNames as $canonicalName) {
-            $quota = 370;
+            $quota = $periodTargetPerQa;
             
             // Try to find matching employee from Master NAKER
             $cleanCanonical = strtolower(str_replace([' ', '.'], '', $canonicalName));
@@ -196,7 +212,7 @@ class EvaluatorSamplingController extends Controller
             $actual = $caRow ? (int)$caRow->actual_samples : 0;
             $avgScore = ($caRow && $caRow->average_score !== null) ? (float)$caRow->average_score : 0.00;
 
-            $status = ($actual >= $quota) ? 'Achieved' : (($actual >= 300) ? 'On Track' : (($actual > 0) ? 'Need Boost' : 'Belum Mulai'));
+            $status = ($actual >= $quota) ? 'Achieved' : (($actual >= (int)round($quota * 0.8)) ? 'On Track' : (($actual > 0) ? 'Need Boost' : 'Belum Mulai'));
             $totalQaActual += $actual;
 
             // Sync to table
@@ -234,7 +250,7 @@ class EvaluatorSamplingController extends Controller
             ];
         }
 
-        // 3. Process Trainer Coaching Cohort Metrics (370 Sesi per Trainer)
+        // 3. Process Trainer Coaching Cohort Metrics (Minimal 300 Sesi per Trainer)
         $trainers = Trainer::where('is_active', true)
             ->where('name', '!=', 'TRN Umum')
             ->where('name', 'not like', '%Siti%')
@@ -249,11 +265,11 @@ class EvaluatorSamplingController extends Controller
         }
 
         $trainerResultList = [];
-        $totalTrainerQuota = $trainers->count() * 370;
+        $totalTrainerQuota = $trainers->count() * $periodTargetPerQa;
         $totalTrainerEvals = 0;
 
         foreach ($trainers as $trn) {
-            $trnQuota = 370;
+            $trnQuota = $periodTargetPerQa;
             $aliases = [
                 $trn->name,
                 str_replace(' ', '.', $trn->name),
@@ -305,7 +321,7 @@ class EvaluatorSamplingController extends Controller
                 ? ($caAvg !== null ? round($caAvg, 2) : ($trainerAgents->avg('ca_score') ? round((float)$trainerAgents->avg('ca_score'), 2) : 0.0))
                 : ($trainerAgents->avg('ca_score') ? round((float)$trainerAgents->avg('ca_score'), 2) : 0.0);
 
-            $status = ($actual >= $trnQuota) ? 'Achieved' : (($actual >= 300) ? 'On Track' : (($actual > 0) ? 'Active Coaching' : 'No Activity'));
+            $status = ($actual >= $trnQuota) ? 'Achieved' : (($actual >= (int)round($trnQuota * 0.8)) ? 'On Track' : (($actual > 0) ? 'Active Coaching' : 'No Activity'));
             $totalTrainerEvals += $actual;
 
             $evalRec = EvaluatorSampling::updateOrCreate(

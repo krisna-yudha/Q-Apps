@@ -181,7 +181,7 @@ export const QATrainerSampling = () => {
     .map(e => ({
       name: e.displayName || (e.name ? e.name.split(' - ')[0] : 'Evaluator'),
       fullName: e.displayName || e.name,
-      target: e.quota || 370,
+      target: Math.max(300, Number(e.quota || 300)),
       actual: e.actual || 0,
       avgScore: e.avgScore || 0,
       rate: e.quota > 0 ? ((e.actual / e.quota) * 100) : 0
@@ -196,7 +196,8 @@ export const QATrainerSampling = () => {
 
   const hasData = data?.hasData && (data?.evaluators?.length > 0);
   const evaluatorCount = data?.summary?.evaluatorCount ?? data?.evaluators?.length ?? 0;
-  const totalQuota = data?.summary?.totalQuota ?? (evaluatorCount * 370);
+  const singleQuotaPerQa = chartData.length > 0 ? Math.max(300, Number(chartData[0].target || 300)) : 300;
+  const totalQuota = data?.summary?.totalQuota ?? (evaluatorCount * singleQuotaPerQa);
   const totalActual = data?.summary?.totalActual ?? 0;
 
   const defaultMonthOptions = [
@@ -227,7 +228,7 @@ export const QATrainerSampling = () => {
             Pencapaian Kuota QA Evaluator (Success Board)
           </h1>
           <p className="text-xs text-slate-500 font-medium mt-0.5">
-            Monitoring pemenuhan kuota sampling mutu (Target 370 sesi/orang) dan realisasi kinerja tim QA Evaluator
+            Monitoring pemenuhan kuota sampling mutu (Target Min. {singleQuotaPerQa} sesi/orang) dan realisasi kinerja tim QA Evaluator
           </p>
         </div>
 
@@ -281,7 +282,7 @@ export const QATrainerSampling = () => {
             {formatNum(totalQuota)} <span className="text-xs font-medium text-slate-600">Sampel</span>
           </div>
           <p className="text-[11px] text-slate-600 mt-2 font-medium">
-            Komitmen {evaluatorCount} QA Evaluator (370 Sesi / Orang)
+            Komitmen {evaluatorCount} QA Evaluator ({singleQuotaPerQa} Sesi / Orang • Min. 300)
           </p>
         </div>
 
@@ -331,7 +332,7 @@ export const QATrainerSampling = () => {
           <div>
             <div className="flex items-center gap-2">
               <h2 className="text-sm sm:text-base font-bold text-slate-900">
-                HASIL SAMPLING BULANAN (TARGET 370 VS REALISASI)
+                HASIL SAMPLING BULANAN (TARGET {singleQuotaPerQa} VS REALISASI)
               </h2>
               {chartData.length > 0 && (
                 <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
@@ -340,7 +341,7 @@ export const QATrainerSampling = () => {
               )}
             </div>
             <p className="text-xs text-slate-600 mt-0.5">
-              Perbandingan kuota target bulanan 370 sesi dengan jumlah sampel evaluasi aktual per QA Evaluator
+              Perbandingan kuota target bulanan {singleQuotaPerQa} sesi (Min. 300) dengan jumlah sampel evaluasi aktual per QA Evaluator
             </p>
           </div>
 
@@ -349,7 +350,7 @@ export const QATrainerSampling = () => {
             <div className="flex items-center gap-3 text-xs font-semibold">
               <div className="flex items-center gap-1.5">
                 <span className="w-3 h-3 rounded bg-[#0F2744] inline-block"></span>
-                <span className="text-slate-800 text-[11px]">Target (370)</span>
+                <span className="text-slate-800 text-[11px]">Target ({singleQuotaPerQa})</span>
               </div>
               <div className="flex items-center gap-1.5">
                 <span className="w-3 h-3 rounded bg-[#D97706] inline-block"></span>
@@ -528,7 +529,7 @@ export const QATrainerSampling = () => {
         <div className="p-3.5 sm:p-4 border-b border-slate-100 flex items-center justify-between">
           <h3 className="font-bold text-xs sm:text-sm text-slate-900 flex items-center gap-2">
             <Users className="w-4 h-4 text-blue-700" />
-            <span>Tabel Rincian Pencapaian Personel QA Evaluator (Target 370 Sesi/Orang)</span>
+            <span>Tabel Rincian Pencapaian Personel QA Evaluator (Target {singleQuotaPerQa} Sesi/Orang • Min. 300)</span>
           </h3>
           <span className="text-[11px] sm:text-xs text-slate-600 font-semibold bg-slate-100 px-2 py-0.5 rounded-lg border border-slate-200">
             Periode {selectedMonth}

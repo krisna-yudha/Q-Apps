@@ -310,7 +310,8 @@ export const QASamplingWorksheet = () => {
   // Tickets & Stats (For Worksheet)
   const [tickets, setTickets] = useState([]);
   const [stats, setStats] = useState({
-    target_quota: 370,
+    target_quota: 300,
+    single_monthly_target: 300,
     total_bucket: 0,
     completed: 0,
     in_progress: 0,
@@ -3216,7 +3217,7 @@ export const QASamplingWorksheet = () => {
                     Target mingguan ideal: <strong>~{(() => {
                       const avgQuota = auditData.evaluators?.length > 0
                         ? Math.round(auditData.evaluators.reduce((acc, q) => acc + (Number(q.target_quota) || 0), 0) / auditData.evaluators.length)
-                        : (stats?.target_quota || 370);
+                        : Math.max(300, Number(stats?.single_monthly_target || stats?.target_quota || 300));
                       return `${(avgQuota / 4).toFixed(1)} tiket / minggu per QA Evaluator (Pace ${avgQuota} Kuota / Bulan)`;
                     })()}</strong>.
                   </p>
@@ -5027,25 +5028,36 @@ export const QASamplingWorksheet = () => {
 
           {/* 2. KPI TARGET & WORK PROGRESS CARDS (BULANAN, HARIAN & PENUMPUKAN TIKET) */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4">
-            {/* Target Kuota Bulanan */}
-            <div className="corp-card p-4 flex flex-col justify-between border-t-2 border-t-blue-600 bg-white shadow-2xs hover:shadow-xs transition">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Target Bulanan</span>
-                <span className="w-2 h-2 rounded-full bg-blue-600"></span>
-              </div>
-              <div className="mt-2.5">
-                <div className="text-2xl font-black text-slate-900 tracking-tight leading-none font-mono">
-                  {selectedQaEvaluator === 'all'
-                    ? ((monitoringData.evaluators?.length || 0) > 0 ? ((monitoringData.evaluators.length) * 370).toLocaleString('id-ID') : '0')
-                    : '370'}
+            {/* Target Kuota Bulanan (Minimal 300 Sesi/QA) */}
+            {(() => {
+              const singleQaTarget = Math.max(300, Number(stats.single_monthly_target || (selectedQaEvaluator === 'all' ? 300 : stats.target_quota) || 300));
+              const evalCount = monitoringData.evaluators?.length || stats.active_qa_count || 0;
+              const siteTotalTarget = selectedQaEvaluator === 'all'
+                ? (Number(stats.target_quota || 0) >= evalCount * 300 && Number(stats.target_quota || 0) > 0
+                    ? Number(stats.target_quota)
+                    : evalCount * singleQaTarget)
+                : singleQaTarget;
+              return (
+                <div className="corp-card p-4 flex flex-col justify-between border-t-2 border-t-blue-600 bg-white shadow-2xs hover:shadow-xs transition">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Target Bulanan</span>
+                    <span className="w-2 h-2 rounded-full bg-blue-600"></span>
+                  </div>
+                  <div className="mt-2.5">
+                    <div className="text-2xl font-black text-slate-900 tracking-tight leading-none font-mono">
+                      {selectedQaEvaluator === 'all'
+                        ? (evalCount > 0 ? siteTotalTarget.toLocaleString('id-ID') : '0')
+                        : singleQaTarget.toLocaleString('id-ID')}
+                    </div>
+                    <div className="text-[11px] text-slate-500 font-medium mt-1">
+                      {selectedQaEvaluator === 'all'
+                        ? `Total Site (${evalCount} QA × ${singleQaTarget})`
+                        : `${singleQaTarget} Sesi / Kuota QA (Min. 300)`}
+                    </div>
+                  </div>
                 </div>
-                <div className="text-[11px] text-slate-500 font-medium mt-1">
-                  {selectedQaEvaluator === 'all'
-                    ? `Total Site (${monitoringData.evaluators?.length || 0} QA × 370)`
-                    : '370 Sesi / Kuota QA'}
-                </div>
-              </div>
-            </div>
+              );
+            })()}
 
             {/* Kuota Harian (Target Harian Sesuai Setting SPV) */}
             <div className="corp-card p-4 flex flex-col justify-between border-t-2 border-t-indigo-500 bg-indigo-50/20 shadow-2xs hover:shadow-xs transition">

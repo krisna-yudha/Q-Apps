@@ -598,8 +598,13 @@ export const AutoDistribution = () => {
   const [lastDistSummary, setLastDistSummary] = useState(null);
   const totalSelectedSubCount = Object.values(selectedSubCategories || {}).reduce((sum, arr) => sum + (Array.isArray(arr) ? arr.length : 0), 0);
   const [qaExceptionsInDist, setQaExceptionsInDist] = useState([]);
-  const [subCategoryReport, setSubCategoryReport] = useState({ summary: {}, required_sub_category_targets: [], qa_matrix: [] });
+  const [subCategoryReport, setSubCategoryReport] = useState({ summary: {}, required_sub_category_targets: [], qa_matrix: [], reference_matrix: null });
   const [loadingSubCatReport, setLoadingSubCatReport] = useState(false);
+  const [refMatrixScope, setRefMatrixScope] = useState('completed'); // 'completed' (Completed + QSF Matang) | 'bucket' (Semua Bucket Aktif)
+  const [refMatrixQaFilter, setRefMatrixQaFilter] = useState('all'); // 'all' | '<QA_NAME>'
+  const [refMatrixCatSearch, setRefMatrixCatSearch] = useState('');
+  const [refMatrixOnlyNonZero, setRefMatrixOnlyNonZero] = useState(false);
+  const [showWajibConfigSection, setShowWajibConfigSection] = useState(false);
   const [savingSubCatRules, setSavingSubCatRules] = useState(false);
   const [requiredSubCategoryTargets, setRequiredSubCategoryTargets] = useState([]);
   const [newReqSubLabel, setNewReqSubLabel] = useState('');
@@ -1195,6 +1200,7 @@ export const AutoDistribution = () => {
           summary: res.summary || {},
           required_sub_category_targets: res.required_sub_category_targets || [],
           qa_matrix: res.qa_matrix || [],
+          reference_matrix: res.reference_matrix || null,
         });
         if (Array.isArray(res.required_sub_category_targets)) {
           setRequiredSubCategoryTargets(res.required_sub_category_targets);
@@ -1300,8 +1306,59 @@ export const AutoDistribution = () => {
   };
 
   const handleExportSubCategoryReportExcel = () => {
+    const refMat = subCategoryReport.reference_matrix;
+    const wb = XLSX.utils.book_new();
+
+    if (refMat && Array.isArray(refMat.categories)) {
+      const scopeData = refMat[refMatrixScope] || refMat.completed || {};
+      const activeView = refMatrixQaFilter === 'all'
+        ? (scopeData.all || { total_sampling: 0, column_totals: {}, rows: {} })
+        : (scopeData.by_qa?.[refMatrixQaFilter] || { total_sampling: 0, column_totals: {}, rows: {} });
+      const qaDisplayLabel = refMatrixQaFilter === 'all' ? 'SEMUA QUALITY ASSURANCE' : refMatrixQaFilter;
+      const scopeDisplayLabel = refMatrixScope === 'completed' ? 'Completed + QSF (Matang)' : 'Semua Bucket (Assigned + Completed)';
+
+      const aoa = [
+        ['KATEGORI TIKET SAMPLING QUALITY ASSURANCE', '', '', '', '', '', '', '', ''],
+        ['QUALITY ASSURANCE', qaDisplayLabel, '', '', `Periode: ${selectedMonth}`, scopeDisplayLabel, 'TOTAL SAMPLING', activeView.total_sampling || 0, ''],
+        ['KATEGORI', 'DIGILIVE', 'EMAIL', 'BACK OFFICE', 'INBOUND', 'SOSMED', 'OUTBOUND', 'EMAIL OB', 'JUMLAH'],
+      ];
+
+      refMat.categories.forEach((cat) => {
+        const r = activeView.rows?.[cat.key] || {};
+        const vDig = Number(r.DIGILIVE || 0);
+        const vEml = Number(r.EMAIL || 0);
+        const vBo  = Number(r.BACK_OFFICE || 0);
+        const vInb = Number(r.INBOUND || 0);
+        const vSos = Number(r.SOSMED || 0);
+        const vOb  = Number(r.OUTBOUND || 0);
+        const vEob = Number(r.EMAIL_OB || 0);
+        const vJml = Number(r.JUMLAH ?? (vDig + vEml + vBo + vInb + vSos + vOb + vEob));
+        if (refMatrixOnlyNonZero && vJml === 0) return;
+        aoa.push([cat.label, vDig, vEml, vBo, vInb, vSos, vOb, vEob, vJml]);
+      });
+
+      const ct = activeView.column_totals || {};
+      aoa.push([
+        'TOTAL KESELURUHAN',
+        Number(ct.DIGILIVE || 0),
+        Number(ct.EMAIL || 0),
+        Number(ct.BACK_OFFICE || 0),
+        Number(ct.INBOUND || 0),
+        Number(ct.SOSMED || 0),
+        Number(ct.OUTBOUND || 0),
+        Number(ct.EMAIL_OB || 0),
+        Number(activeView.total_sampling || 0),
+      ]);
+
+      const wsRef = XLSX.utils.aoa_to_sheet(aoa);
+      wsRef['!cols'] = [
+        { wch: 44 }, { wch: 11 }, { wch: 11 }, { wch: 14 }, { wch: 11 }, { wch: 11 }, { wch: 12 }, { wch: 11 }, { wch: 12 },
+      ];
+      XLSX.utils.book_append_sheet(wb, wsRef, 'Kategori_Tiket_QA');
+    }
+
     const reqList = subCategoryReport.required_sub_category_targets || [];
-    const rows = (subCategoryReport.qa_matrix || []).map((q, idx) => {
+    const qaRows = (subCategoryReport.qa_matrix || []).map((q, idx) => {
       const row = {
         No: idx + 1,
         'QA Evaluator': q.evaluator_name,
@@ -1320,11 +1377,10 @@ export const AutoDistribution = () => {
       });
       return row;
     });
-    const ws = XLSX.utils.json_to_sheet(rows);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'SubCategory_Achieve');
-    XLSX.writeFile(wb, `Report_SubKategori_QA_${selectedMonth}.xlsx`);
-    showToast('✓ Report Matriks Sub-Kategori QA berhasil diekspor ke Excel!');
+    const wsAchieve = XLSX.utils.json_to_sheet(qaRows);
+    XLSX.utils.book_append_sheet(wb, wsAchieve, 'Acuan_Wajib_QA');
+    XLSX.writeFile(wb, `Kategori_Tiket_Sampling_QA_${selectedMonth}.xlsx`);
+    showToast('✓ Report Matriks Kategori Tiket QA berhasil diekspor ke Excel!');
   };
 
   // Download Template Bad Rating Excel (Matched to DATA BADRATTING template)
@@ -6267,12 +6323,12 @@ export const AutoDistribution = () => {
                 <span className="text-base font-bold text-slate-900 font-mono">
                   {selectedBucketQa === 'all'
                     ? (bucketData?.stats?.target_quota || 0).toLocaleString('id-ID')
-                    : '370'}
+                    : Math.max(300, Number(bucketData?.stats?.single_monthly_target || bucketData?.stats?.target_quota || 300)).toLocaleString('id-ID')}
                 </span>
                 <span className="text-[10px] text-slate-400 block">
                   {selectedBucketQa === 'all'
                     ? `Total Site (${(monitoringData?.evaluators?.length || qaRosterData?.evaluators?.length || 0)} QA)`
-                    : 'Sesi / QA'}
+                    : 'Sesi / QA (Min. 300)'}
                 </span>
               </div>
               <div className="px-2 py-1 bg-indigo-50/30">
@@ -7251,6 +7307,9 @@ export const AutoDistribution = () => {
                   <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-200/80 text-slate-700">
                     {totalCsoCount} CSO
                   </span>
+                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-800 border border-blue-200">
+                    {csoQaFilter === 'all' ? 'Target 0/7 per Periode (0/14 Bulan)' : 'Target 0/1 per QA / Periode'}
+                  </span>
                   <div className="inline-flex rounded-lg bg-white border border-slate-300 p-0.5 text-[10.5px] font-bold">
                     {[
                       { id: 'under_team', label: `CSO Operasional 2x (${csoSummary?.under_team_count ?? totalCsoCount})` },
@@ -7479,10 +7538,10 @@ export const AutoDistribution = () => {
                     </tr>
                   ) : (
                     paginatedCsoMatrix.map((cso, idx) => {
-                      const t1Quota = cso.target_1_quota ?? 1;
+                      const t1Quota = cso.target_1_quota ?? (csoQaFilter === 'all' ? 7 : 1);
                       const t1Slot = cso.target_1_slot ?? 0;
                       const t1Actual = cso.target_1_actual ?? 0;
-                      const t2Quota = cso.target_2_quota ?? 1;
+                      const t2Quota = cso.target_2_quota ?? (csoQaFilter === 'all' ? 7 : 1);
                       const t2Slot = cso.target_2_slot ?? 0;
                       const t2Actual = cso.target_2_actual ?? 0;
                       const targetSessions = cso.target_sessions ?? cso.target_sampling ?? (t1Quota + t2Quota);
@@ -7973,240 +8032,465 @@ export const AutoDistribution = () => {
 
           {reportSubTab === 'matrix' ? (
             <div className="space-y-4">
-              {/* Summary KPI Cards */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-xs">
-                  <span className="text-[10px] font-bold uppercase text-slate-400 block">Total QA Aktif</span>
-                  <span className="text-xl font-black text-slate-900 font-mono">{subCategoryReport.summary?.total_qa || 0}</span>
-                  <span className="text-[10px] text-slate-500 block">Periode {selectedMonth}</span>
-                </div>
-                <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3.5 shadow-xs">
-                  <span className="text-[10px] font-bold uppercase text-emerald-700 block">QA Full Achieve</span>
-                  <span className="text-xl font-black text-emerald-800 font-mono">{subCategoryReport.summary?.fully_achieved_qa || 0}</span>
-                  <span className="text-[10px] text-emerald-700 block">Semua sub-kategori terpenuhi</span>
-                </div>
-                <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-3.5 shadow-xs">
-                  <span className="text-[10px] font-bold uppercase text-amber-800 block">QA Belum Achieve</span>
-                  <span className="text-xl font-black text-amber-900 font-mono">{subCategoryReport.summary?.unachieved_qa_count || 0}</span>
-                  <span className="text-[10px] text-amber-800 block">Perlu pengecualian / custom kategori</span>
-                </div>
-                <div className="bg-indigo-50/70 border border-indigo-200 rounded-xl p-3.5 shadow-xs">
-                  <span className="text-[10px] font-bold uppercase text-indigo-800 block">Sub-Kategori Wajib</span>
-                  <span className="text-xl font-black text-indigo-900 font-mono">{subCategoryReport.summary?.total_required_items || 0}</span>
-                  <span className="text-[10px] text-indigo-700 block">Minimal target per QA</span>
-                </div>
-              </div>
+              {/* TABEL UTAMA REFERENSI: KATEGORI TIKET SAMPLING QUALITY ASSURANCE */}
+              {(() => {
+                const refMat = subCategoryReport.reference_matrix;
+                const channelCols = refMat?.channels || [
+                  { key: 'DIGILIVE', label: 'DIGILIVE' },
+                  { key: 'EMAIL', label: 'EMAIL' },
+                  { key: 'BACK_OFFICE', label: 'BACK OFFICE' },
+                  { key: 'INBOUND', label: 'INBOUND' },
+                  { key: 'SOSMED', label: 'SOSMED' },
+                  { key: 'OUTBOUND', label: 'OUTBOUND' },
+                  { key: 'EMAIL_OB', label: 'EMAIL OB' },
+                ];
+                const evaluatorOptions = refMat?.evaluators || (subCategoryReport.qa_matrix || []).map(q => q.evaluator_name);
+                const scopeData = refMat?.[refMatrixScope] || refMat?.completed || {};
+                const activeView = refMatrixQaFilter === 'all'
+                  ? (scopeData.all || { total_sampling: 0, column_totals: {}, rows: {} })
+                  : (scopeData.by_qa?.[refMatrixQaFilter] || { total_sampling: 0, column_totals: {}, rows: {} });
+                const allCats = refMat?.categories || [];
+                const searchUpper = refMatrixCatSearch.trim().toUpperCase();
+                const filteredCats = allCats.filter((cat) => {
+                  if (searchUpper && !String(cat.label || '').toUpperCase().includes(searchUpper)) return false;
+                  if (refMatrixOnlyNonZero) {
+                    const jml = Number(activeView.rows?.[cat.key]?.JUMLAH || 0);
+                    if (jml <= 0) return false;
+                  }
+                  return true;
+                });
 
-              {/* Config Daftar Sub-Kategori Wajib */}
-              {isSupervisor && (
-                <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-3">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
-                    <div>
-                      <h4 className="text-xs font-black text-slate-900">Daftar Kategori & Sub-Kategori Wajib Sampling (Acuan Achieve QA)</h4>
-                      <p className="text-[11px] text-slate-500">Atur sub-kategori wajib dan batas minimal sampling per QA (default: 5 sampling/QA).</p>
+                return (
+                  <div className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
+                    {/* Corporate Dark Navy Sheet Title Bar */}
+                    <div className="bg-[#0F2744] text-white px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm sm:text-base font-black tracking-wide uppercase">
+                          KATEGORI TIKET SAMPLING QUALITY ASSURANCE
+                        </h3>
+                        <p className="text-[11px] text-slate-300">
+                          Matriks realisasi per sub-kategori &amp; 7 saluran layanan • Periode {selectedMonth}
+                          {refMat?.external_qsf_count > 0 ? ` • Termasuk ${refMat.external_qsf_count} tiket QSF matang luar Q-Apps` : ''}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 bg-slate-900/50 border border-white/15 rounded-lg p-1 self-start sm:self-auto">
+                        <button
+                          type="button"
+                          onClick={() => setRefMatrixScope('completed')}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${refMatrixScope === 'completed'
+                            ? 'bg-emerald-500 text-white shadow-2xs'
+                            : 'text-slate-200 hover:bg-white/10'
+                            }`}
+                        >
+                          ✓ Completed + QSF (Matang)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRefMatrixScope('bucket')}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${refMatrixScope === 'bucket'
+                            ? 'bg-indigo-500 text-white shadow-2xs'
+                            : 'text-slate-200 hover:bg-white/10'
+                            }`}
+                        >
+                          Semua Bucket (Assigned + Completed)
+                        </button>
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleSaveRequiredSubTargets(requiredSubCategoryTargets)}
-                      disabled={savingSubCatRules}
-                      className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
-                    >
-                      <Save className="w-3.5 h-3.5" />
-                      <span>{savingSubCatRules ? 'Menyimpan...' : 'Simpan Target Sub-Kategori'}</span>
-                    </button>
-                  </div>
 
-                  <div className="flex flex-wrap gap-2">
-                    {requiredSubCategoryTargets.map((rt, rIdx) => (
-                      <div key={rt.key || rIdx} className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs">
-                        <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${rt.category === 'KELUHAN' ? 'bg-purple-100 text-purple-800' : rt.category === 'GANGGUAN' ? 'bg-rose-100 text-rose-800' : 'bg-indigo-100 text-indigo-800'}`}>
-                          {rt.category}
+                    {/* Excel-Style Control Header Strip: QUALITY ASSURANCE | Filter | TOTAL SAMPLING */}
+                    <div className="p-3 bg-slate-50 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <div className="inline-flex items-stretch rounded-lg overflow-hidden border border-[#16417C] shadow-2xs">
+                          <span className="px-3 py-1.5 bg-[#16417C] text-white text-[11px] font-black uppercase tracking-wider flex items-center">
+                            QUALITY ASSURANCE
+                          </span>
+                          <select
+                            value={refMatrixQaFilter}
+                            onChange={(e) => setRefMatrixQaFilter(e.target.value)}
+                            className="px-3 py-1.5 bg-white text-xs font-bold text-slate-900 focus:outline-none min-w-[200px]"
+                          >
+                            <option value="all">SEMUA QA (TOTAL SITE)</option>
+                            {evaluatorOptions.map((qaName) => (
+                              <option key={qaName} value={qaName}>{qaName}</option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="relative">
+                          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            type="text"
+                            value={refMatrixCatSearch}
+                            onChange={(e) => setRefMatrixCatSearch(e.target.value)}
+                            placeholder="Cari KATEGORI..."
+                            className="pl-8 pr-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-[#16417C] w-52"
+                          />
+                        </div>
+
+                        <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 cursor-pointer hover:bg-slate-50">
+                          <input
+                            type="checkbox"
+                            checked={refMatrixOnlyNonZero}
+                            onChange={(e) => setRefMatrixOnlyNonZero(e.target.checked)}
+                            className="rounded accent-[#16417C]"
+                          />
+                          <span>Hanya Terisi (&gt; 0)</span>
+                        </label>
+                      </div>
+
+                      <div className="inline-flex items-stretch rounded-lg overflow-hidden border border-[#16417C] shadow-2xs self-start lg:self-auto">
+                        <span className="px-3.5 py-1.5 bg-[#16417C] text-white text-[11px] font-black uppercase tracking-wider flex items-center">
+                          TOTAL SAMPLING
                         </span>
-                        <span className="font-bold text-slate-800">{rt.label}</span>
-                        <div className="flex items-center gap-1 ml-1">
-                          <span className="text-[10px] text-slate-500">Min:</span>
+                        <span className="px-4 py-1.5 bg-white text-sm font-black font-mono text-slate-900 min-w-[70px] text-center flex items-center justify-center">
+                          {(activeView.total_sampling || 0).toLocaleString('id-ID')}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Excel-Style Matrix Table (KATEGORI x 7 Layanan + JUMLAH) */}
+                    <div className="overflow-x-auto max-h-[640px] overflow-y-auto">
+                      <table className="w-full text-left text-xs border-collapse min-w-[920px]">
+                        <thead className="sticky top-0 z-20">
+                          <tr className="bg-[#16417C] text-white text-[10.5px] uppercase font-black tracking-wider border-b border-slate-300">
+                            <th className="py-2.5 px-3 sticky left-0 bg-[#16417C] z-30 border-r border-blue-800 min-w-[290px]">
+                              KATEGORI
+                            </th>
+                            {channelCols.map((col) => (
+                              <th key={col.key} className="py-2.5 px-2.5 text-center border-r border-blue-800 min-w-[92px]">
+                                {col.label}
+                              </th>
+                            ))}
+                            <th className="py-2.5 px-3 text-center bg-[#0F2744] min-w-[88px]">
+                              JUMLAH
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200">
+                          {loadingSubCatReport && allCats.length === 0 ? (
+                            <tr>
+                              <td colSpan={9} className="py-12 text-center text-slate-500">
+                                <RefreshCw className="w-5 h-5 text-[#16417C] animate-spin mx-auto mb-1.5" />
+                                <span>Memuat matriks kategori tiket sampling QA...</span>
+                              </td>
+                            </tr>
+                          ) : filteredCats.length === 0 ? (
+                            <tr>
+                              <td colSpan={9} className="py-10 text-center text-slate-500 font-medium">
+                                Tidak ada kategori yang cocok dengan filter ({allCats.length} total kategori).
+                              </td>
+                            </tr>
+                          ) : filteredCats.map((catDef) => {
+                            const rData = activeView.rows?.[catDef.key] || {};
+                            const rowTotal = Number(rData.JUMLAH || 0);
+                            const catDotClass =
+                              catDef.category === 'PERMOHONAN' ? 'bg-emerald-500'
+                              : catDef.category === 'KELUHAN' ? 'bg-purple-500'
+                              : catDef.category === 'GANGGUAN' ? 'bg-rose-500'
+                              : 'bg-indigo-500';
+                            return (
+                              <tr key={catDef.key} className="hover:bg-blue-50/40 transition-colors">
+                                <td className="py-1.5 px-3 font-semibold text-slate-900 sticky left-0 bg-white z-10 border-r border-slate-200 whitespace-nowrap text-[11px]">
+                                  <div className="flex items-center gap-2">
+                                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${catDotClass}`}></span>
+                                    <span>{catDef.label}</span>
+                                    {!catDef.is_canonical && (
+                                      <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[9px] font-bold">Extra</span>
+                                    )}
+                                  </div>
+                                </td>
+                                {channelCols.map((col) => {
+                                  const val = Number(rData[col.key] || 0);
+                                  return (
+                                    <td
+                                      key={col.key}
+                                      className={`py-1.5 px-2.5 text-center font-mono text-[11px] border-r border-slate-100 ${val > 0
+                                        ? 'font-bold text-slate-900 bg-blue-50/30'
+                                        : 'text-slate-400'
+                                        }`}
+                                    >
+                                      {val}
+                                    </td>
+                                  );
+                                })}
+                                <td className={`py-1.5 px-3 text-center font-mono text-[11px] border-l border-rose-200 ${rowTotal > 0
+                                  ? 'bg-rose-100/90 text-rose-950 font-black'
+                                  : 'bg-rose-50/70 text-rose-900/70 font-semibold'
+                                  }`}>
+                                  {rowTotal}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                        {filteredCats.length > 0 && (
+                          <tfoot className="sticky bottom-0 z-20">
+                            <tr className="bg-slate-100 text-slate-900 font-black text-[11px] border-t-2 border-slate-300">
+                              <td className="py-2 px-3 sticky left-0 bg-slate-100 z-30 border-r border-slate-300 uppercase">
+                                TOTAL ({filteredCats.length} Kategori)
+                              </td>
+                              {channelCols.map((col) => (
+                                <td key={col.key} className="py-2 px-2.5 text-center font-mono border-r border-slate-200">
+                                  {Number(activeView.column_totals?.[col.key] || 0).toLocaleString('id-ID')}
+                                </td>
+                              ))}
+                              <td className="py-2 px-3 text-center font-mono bg-rose-200/80 text-rose-950 border-l border-rose-300">
+                                {(activeView.total_sampling || 0).toLocaleString('id-ID')}
+                              </td>
+                            </tr>
+                          </tfoot>
+                        )}
+                      </table>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* COLLAPSIBLE SECTION: PENGATURAN ACUAN WAJIB & MATRIKS NON-ACHIEVE QA */}
+              <div className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowWajibConfigSection(prev => !prev)}
+                  className="w-full p-3.5 bg-slate-50/80 hover:bg-slate-100/80 transition flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-left cursor-pointer"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-black text-slate-900">
+                      Acuan Wajib Sampling &amp; Matriks Non-Achieve QA (Untuk Prioritas Distribusi)
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 text-slate-800">
+                      {subCategoryReport.summary?.total_qa || 0} QA
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                      {subCategoryReport.summary?.fully_achieved_qa || 0} Full Achieve
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                      {subCategoryReport.summary?.unachieved_qa_count || 0} Belum Achieve
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800">
+                      {subCategoryReport.summary?.total_required_items || 0} Acuan Wajib
+                    </span>
+                  </div>
+                  <span className="inline-flex items-center gap-1 text-xs font-bold text-indigo-700 shrink-0">
+                    <span>{showWajibConfigSection ? 'Tutup Pengaturan' : 'Buka Acuan Wajib & Custom QA'}</span>
+                    {showWajibConfigSection ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                  </span>
+                </button>
+
+                {showWajibConfigSection && (
+                  <div className="p-4 border-t border-slate-200 space-y-4">
+                    {/* Config Daftar Sub-Kategori Wajib */}
+                    {isSupervisor && (
+                      <div className="bg-slate-50/60 border border-slate-200 rounded-xl p-4 space-y-3">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
+                          <div>
+                            <h4 className="text-xs font-black text-slate-900">Daftar Kategori &amp; Sub-Kategori Wajib Sampling (Acuan Achieve QA)</h4>
+                            <p className="text-[11px] text-slate-500">Atur sub-kategori wajib dan batas minimal sampling per QA (default: 5 sampling/QA).</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleSaveRequiredSubTargets(requiredSubCategoryTargets)}
+                            disabled={savingSubCatRules}
+                            className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
+                          >
+                            <Save className="w-3.5 h-3.5" />
+                            <span>{savingSubCatRules ? 'Menyimpan...' : 'Simpan Target Sub-Kategori'}</span>
+                          </button>
+                        </div>
+
+                        <div className="flex flex-wrap gap-2">
+                          {requiredSubCategoryTargets.map((rt, rIdx) => (
+                            <div key={rt.key || rIdx} className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs">
+                              <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${rt.category === 'KELUHAN' ? 'bg-purple-100 text-purple-800' : rt.category === 'GANGGUAN' ? 'bg-rose-100 text-rose-800' : 'bg-indigo-100 text-indigo-800'}`}>
+                                {rt.category}
+                              </span>
+                              <span className="font-bold text-slate-800">{rt.label}</span>
+                              <div className="flex items-center gap-1 ml-1">
+                                <span className="text-[10px] text-slate-500">Min:</span>
+                                <input
+                                  type="number"
+                                  min="1"
+                                  max="50"
+                                  value={rt.min_target || 5}
+                                  onChange={(e) => {
+                                    const val = Math.max(1, parseInt(e.target.value, 10) || 1);
+                                    setRequiredSubCategoryTargets(prev => prev.map((item, i) => i === rIdx ? { ...item, min_target: val } : item));
+                                  }}
+                                  className="w-11 p-0.5 text-center bg-white border border-slate-300 rounded font-mono font-bold text-[11px]"
+                                />
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setRequiredSubCategoryTargets(prev => prev.filter((_, i) => i !== rIdx))}
+                                className="text-slate-400 hover:text-rose-600 cursor-pointer ml-0.5"
+                                title="Hapus item"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200 text-xs">
+                          <select
+                            value={newReqSubCategory}
+                            onChange={(e) => setNewReqSubCategory(e.target.value)}
+                            className="p-1.5 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-800"
+                          >
+                            <option value="INFORMASI">INFORMASI</option>
+                            <option value="KELUHAN">KELUHAN</option>
+                            <option value="GANGGUAN">GANGGUAN</option>
+                            <option value="PERMOHONAN">PERMOHONAN</option>
+                          </select>
+                          <input
+                            type="text"
+                            placeholder="Tambah Sub-Kategori Baru (misal: Informasi Tagihan)..."
+                            value={newReqSubLabel}
+                            onChange={(e) => setNewReqSubLabel(e.target.value)}
+                            className="flex-1 min-w-[200px] p-1.5 bg-white border border-slate-300 rounded-lg text-xs"
+                          />
                           <input
                             type="number"
                             min="1"
                             max="50"
-                            value={rt.min_target || 5}
-                            onChange={(e) => {
-                              const val = Math.max(1, parseInt(e.target.value, 10) || 1);
-                              setRequiredSubCategoryTargets(prev => prev.map((item, i) => i === rIdx ? { ...item, min_target: val } : item));
-                            }}
-                            className="w-11 p-0.5 text-center bg-white border border-slate-300 rounded font-mono font-bold text-[11px]"
+                            value={newReqSubMin}
+                            onChange={(e) => setNewReqSubMin(Math.max(1, parseInt(e.target.value, 10) || 5))}
+                            className="w-16 p-1.5 text-center bg-white border border-slate-300 rounded-lg text-xs font-mono font-bold"
+                            title="Target Minimal per QA"
                           />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const lbl = newReqSubLabel.trim();
+                              if (!lbl) return;
+                              const kw = lbl.replace(/^(INFORMASI|KELUHAN|GANGGUAN|PERMOHONAN)\s*[-:]?\s*/i, '').toUpperCase().trim();
+                              const key = `${newReqSubCategory}_${kw.replace(/[^A-Z0-9]+/g, '_')}`;
+                              setRequiredSubCategoryTargets(prev => [
+                                ...prev,
+                                { key, label: lbl, category: newReqSubCategory, min_target: newReqSubMin, keywords: [kw || lbl.toUpperCase()], enabled: true }
+                              ]);
+                              setNewReqSubLabel('');
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs cursor-pointer"
+                          >
+                            + Tambah
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => setRequiredSubCategoryTargets(prev => prev.filter((_, i) => i !== rIdx))}
-                          className="text-slate-400 hover:text-rose-600 cursor-pointer ml-0.5"
-                          title="Hapus item"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
                       </div>
-                    ))}
-                  </div>
+                    )}
 
-                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 text-xs">
-                    <select
-                      value={newReqSubCategory}
-                      onChange={(e) => setNewReqSubCategory(e.target.value)}
-                      className="p-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold text-slate-800"
-                    >
-                      <option value="INFORMASI">INFORMASI</option>
-                      <option value="KELUHAN">KELUHAN</option>
-                      <option value="GANGGUAN">GANGGUAN</option>
-                      <option value="PERMOHONAN">PERMOHONAN</option>
-                    </select>
-                    <input
-                      type="text"
-                      placeholder="Tambah Sub-Kategori Baru (misal: Informasi Tagihan)..."
-                      value={newReqSubLabel}
-                      onChange={(e) => setNewReqSubLabel(e.target.value)}
-                      className="flex-1 min-w-[200px] p-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs"
-                    />
-                    <input
-                      type="number"
-                      min="1"
-                      max="50"
-                      value={newReqSubMin}
-                      onChange={(e) => setNewReqSubMin(Math.max(1, parseInt(e.target.value, 10) || 5))}
-                      className="w-16 p-1.5 text-center bg-slate-50 border border-slate-300 rounded-lg text-xs font-mono font-bold"
-                      title="Target Minimal per QA"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const lbl = newReqSubLabel.trim();
-                        if (!lbl) return;
-                        const kw = lbl.replace(/^(INFORMASI|KELUHAN|GANGGUAN|PERMOHONAN)\s*[-:]?\s*/i, '').toUpperCase().trim();
-                        const key = `${newReqSubCategory}_${kw.replace(/[^A-Z0-9]+/g, '_')}`;
-                        setRequiredSubCategoryTargets(prev => [
-                          ...prev,
-                          { key, label: lbl, category: newReqSubCategory, min_target: newReqSubMin, keywords: [kw || lbl.toUpperCase()], enabled: true }
-                        ]);
-                        setNewReqSubLabel('');
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs cursor-pointer"
-                    >
-                      + Tambah
-                    </button>
-                  </div>
-                </div>
-              )}
+                    {/* QA Sub-Category Achievement Matrix Table */}
+                    <div className="border border-slate-200 rounded-xl overflow-hidden">
+                      <div className="p-3 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between flex-wrap gap-2">
+                        <div>
+                          <h4 className="text-xs font-black text-slate-900">Matriks Pencapaian Acuan Wajib per QA Evaluator</h4>
+                          <p className="text-[11px] text-slate-500">Klik tombol <strong>Custom / Pengecualian</strong> pada QA yang belum achieve untuk mengatur prioritas distribusi khusus.</p>
+                        </div>
+                      </div>
 
-              {/* QA Sub-Category Achievement Matrix Table */}
-              <div className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
-                <div className="p-3.5 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between flex-wrap gap-2">
-                  <div>
-                    <h4 className="text-xs font-black text-slate-900">Matriks Pencapaian Kategori & Sub-Kategori per QA Evaluator</h4>
-                    <p className="text-[11px] text-slate-500">Klik tombol <strong>Custom / Pengecualian</strong> pada QA yang belum achieve untuk mengatur prioritas distribusi khusus.</p>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs border-collapse min-w-[950px]">
+                          <thead>
+                            <tr className="bg-slate-50 text-slate-600 border-b border-slate-200 text-[10px] uppercase font-bold">
+                              <th className="py-2.5 px-3 sticky left-0 bg-slate-50 z-10 border-r border-slate-200">QA Evaluator</th>
+                              <th className="py-2.5 px-2 text-center">Total<br />(Done/All)</th>
+                              <th className="py-2.5 px-2 text-center bg-indigo-50/50">Info</th>
+                              <th className="py-2.5 px-2 text-center bg-purple-50/50">Keluhan</th>
+                              <th className="py-2.5 px-2 text-center bg-rose-50/50">Gangguan</th>
+                              <th className="py-2.5 px-2 text-center bg-emerald-50/50">Permoh.</th>
+                              {(subCategoryReport.required_sub_category_targets || []).map((rt, idx) => (
+                                <th key={rt.key || idx} className="py-2.5 px-2 text-center min-w-[95px] border-l border-slate-100">
+                                  <span className="block truncate max-w-[110px] mx-auto" title={rt.label}>{rt.label}</span>
+                                  <span className="text-[9px] text-slate-400 font-normal">Min {rt.min_target || 5}</span>
+                                </th>
+                              ))}
+                              <th className="py-2.5 px-3 text-center border-l border-slate-200">Status &amp; Aksi</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {loadingSubCatReport && (subCategoryReport.qa_matrix || []).length === 0 ? (
+                              <tr>
+                                <td colSpan="15" className="py-10 text-center text-slate-500">
+                                  <RefreshCw className="w-4 h-4 text-indigo-600 animate-spin mx-auto mb-1" />
+                                  <span>Memuat matriks sub-kategori QA...</span>
+                                </td>
+                              </tr>
+                            ) : (subCategoryReport.qa_matrix || []).map((qaRow) => (
+                              <tr key={qaRow.evaluator_name} className="hover:bg-slate-50/70">
+                                <td className="py-2.5 px-3 font-bold text-slate-900 sticky left-0 bg-white z-10 border-r border-slate-200 whitespace-nowrap">
+                                  <div>{qaRow.evaluator_name}</div>
+                                  {qaRow.custom_rule?.exclude_from_default && (
+                                    <span className="inline-flex items-center gap-1 mt-0.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-bold">
+                                      ⚡ Pengecualian Aktif
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-2 text-center font-mono font-bold text-slate-800">
+                                  {qaRow.total_completed}/{qaRow.total_assigned}
+                                </td>
+                                <td className="py-2.5 px-2 text-center font-mono font-semibold text-indigo-700 bg-indigo-50/20">
+                                  {qaRow.category_counts?.INFORMASI?.total || 0}
+                                </td>
+                                <td className="py-2.5 px-2 text-center font-mono font-semibold text-purple-700 bg-purple-50/20">
+                                  {qaRow.category_counts?.KELUHAN?.total || 0}
+                                </td>
+                                <td className="py-2.5 px-2 text-center font-mono font-semibold text-rose-700 bg-rose-50/20">
+                                  {qaRow.category_counts?.GANGGUAN?.total || 0}
+                                </td>
+                                <td className="py-2.5 px-2 text-center font-mono font-semibold text-emerald-700 bg-emerald-50/20">
+                                  {qaRow.category_counts?.PERMOHONAN?.total || 0}
+                                </td>
+                                {(subCategoryReport.required_sub_category_targets || []).map((rt, idx) => {
+                                  const k = rt.key || rt.label;
+                                  const cell = qaRow.sub_categories?.[k];
+                                  const actual = cell?.actual_total || 0;
+                                  const minT = cell?.min_target || rt.min_target || 5;
+                                  const achieved = actual >= minT;
+                                  return (
+                                    <td key={k || idx} className="py-2.5 px-2 text-center border-l border-slate-100">
+                                      <span className={`inline-block px-2 py-0.5 rounded font-mono text-[10.5px] font-bold ${achieved
+                                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                        : actual > 0
+                                          ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                          : 'bg-rose-50 text-rose-700 border border-rose-200'
+                                        }`}>
+                                        {actual}/{minT}
+                                      </span>
+                                    </td>
+                                  );
+                                })}
+                                <td className="py-2.5 px-3 text-center border-l border-slate-200">
+                                  <div className="flex flex-col items-center gap-1">
+                                    <span className={`px-2 py-0.5 rounded text-[9.5px] font-bold ${qaRow.is_all_achieved
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : 'bg-rose-100 text-rose-800'
+                                      }`}>
+                                      {qaRow.is_all_achieved ? '✓ ACHIEVE' : `⚠ Kurang ${qaRow.unachieved_count} Item`}
+                                    </span>
+                                    {isSupervisor && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setCustomQaModal({
+                                          evaluator_name: qaRow.evaluator_name,
+                                          exclude_from_default: Boolean(qaRow.custom_rule?.exclude_from_default),
+                                          custom_categories: qaRow.custom_rule?.custom_categories || { INFORMASI: 5, KELUHAN: 5, GANGGUAN: 0, PERMOHONAN: 0 },
+                                          custom_sub_categories: qaRow.custom_rule?.custom_sub_categories || [],
+                                          unachieved_items: qaRow.unachieved_items || [],
+                                        })}
+                                        className="px-2 py-1 rounded-md bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[10px] font-bold cursor-pointer transition"
+                                      >
+                                        Custom / Pengecualian
+                                      </button>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
                   </div>
-                </div>
-
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs border-collapse min-w-[950px]">
-                    <thead>
-                      <tr className="bg-slate-50 text-slate-600 border-b border-slate-200 text-[10px] uppercase font-bold">
-                        <th className="py-2.5 px-3 sticky left-0 bg-slate-50 z-10 border-r border-slate-200">QA Evaluator</th>
-                        <th className="py-2.5 px-2 text-center">Total<br />(Done/All)</th>
-                        <th className="py-2.5 px-2 text-center bg-indigo-50/50">Info</th>
-                        <th className="py-2.5 px-2 text-center bg-purple-50/50">Keluhan</th>
-                        <th className="py-2.5 px-2 text-center bg-rose-50/50">Gangguan</th>
-                        <th className="py-2.5 px-2 text-center bg-emerald-50/50">Permoh.</th>
-                        {(subCategoryReport.required_sub_category_targets || []).map((rt, idx) => (
-                          <th key={rt.key || idx} className="py-2.5 px-2 text-center min-w-[95px] border-l border-slate-100">
-                            <span className="block truncate max-w-[110px] mx-auto" title={rt.label}>{rt.label}</span>
-                            <span className="text-[9px] text-slate-400 font-normal">Min {rt.min_target || 5}</span>
-                          </th>
-                        ))}
-                        <th className="py-2.5 px-3 text-center border-l border-slate-200">Status & Aksi</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {loadingSubCatReport && (subCategoryReport.qa_matrix || []).length === 0 ? (
-                        <tr>
-                          <td colSpan="15" className="py-10 text-center text-slate-500">
-                            <RefreshCw className="w-4 h-4 text-indigo-600 animate-spin mx-auto mb-1" />
-                            <span>Memuat matriks sub-kategori QA...</span>
-                          </td>
-                        </tr>
-                      ) : (subCategoryReport.qa_matrix || []).map((qaRow) => (
-                        <tr key={qaRow.evaluator_name} className="hover:bg-slate-50/70">
-                          <td className="py-2.5 px-3 font-bold text-slate-900 sticky left-0 bg-white z-10 border-r border-slate-200 whitespace-nowrap">
-                            <div>{qaRow.evaluator_name}</div>
-                            {qaRow.custom_rule?.exclude_from_default && (
-                              <span className="inline-flex items-center gap-1 mt-0.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-bold">
-                                ⚡ Pengecualian Aktif
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-2.5 px-2 text-center font-mono font-bold text-slate-800">
-                            {qaRow.total_completed}/{qaRow.total_assigned}
-                          </td>
-                          <td className="py-2.5 px-2 text-center font-mono font-semibold text-indigo-700 bg-indigo-50/20">
-                            {qaRow.category_counts?.INFORMASI?.total || 0}
-                          </td>
-                          <td className="py-2.5 px-2 text-center font-mono font-semibold text-purple-700 bg-purple-50/20">
-                            {qaRow.category_counts?.KELUHAN?.total || 0}
-                          </td>
-                          <td className="py-2.5 px-2 text-center font-mono font-semibold text-rose-700 bg-rose-50/20">
-                            {qaRow.category_counts?.GANGGUAN?.total || 0}
-                          </td>
-                          <td className="py-2.5 px-2 text-center font-mono font-semibold text-emerald-700 bg-emerald-50/20">
-                            {qaRow.category_counts?.PERMOHONAN?.total || 0}
-                          </td>
-                          {(subCategoryReport.required_sub_category_targets || []).map((rt, idx) => {
-                            const k = rt.key || rt.label;
-                            const cell = qaRow.sub_categories?.[k];
-                            const actual = cell?.actual_total || 0;
-                            const minT = cell?.min_target || rt.min_target || 5;
-                            const achieved = actual >= minT;
-                            return (
-                              <td key={k || idx} className="py-2.5 px-2 text-center border-l border-slate-100">
-                                <span className={`inline-block px-2 py-0.5 rounded font-mono text-[10.5px] font-bold ${achieved
-                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                  : actual > 0
-                                    ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                                    : 'bg-rose-50 text-rose-700 border border-rose-200'
-                                  }`}>
-                                  {actual}/{minT}
-                                </span>
-                              </td>
-                            );
-                          })}
-                          <td className="py-2.5 px-3 text-center border-l border-slate-200">
-                            <div className="flex flex-col items-center gap-1">
-                              <span className={`px-2 py-0.5 rounded text-[9.5px] font-bold ${qaRow.is_all_achieved
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-rose-100 text-rose-800'
-                                }`}>
-                                {qaRow.is_all_achieved ? '✓ ACHIEVE' : `⚠ Kurang ${qaRow.unachieved_count} Item`}
-                              </span>
-                              {isSupervisor && (
-                                <button
-                                  type="button"
-                                  onClick={() => setCustomQaModal({
-                                    evaluator_name: qaRow.evaluator_name,
-                                    exclude_from_default: Boolean(qaRow.custom_rule?.exclude_from_default),
-                                    custom_categories: qaRow.custom_rule?.custom_categories || { INFORMASI: 5, KELUHAN: 5, GANGGUAN: 0, PERMOHONAN: 0 },
-                                    custom_sub_categories: qaRow.custom_rule?.custom_sub_categories || [],
-                                    unachieved_items: qaRow.unachieved_items || [],
-                                  })}
-                                  className="px-2 py-1 rounded-md bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[10px] font-bold cursor-pointer transition"
-                                >
-                                  Custom / Pengecualian
-                                </button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                )}
               </div>
             </div>
           ) : (

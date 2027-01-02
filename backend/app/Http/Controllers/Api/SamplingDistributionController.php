@@ -834,8 +834,9 @@ class SamplingDistributionController extends Controller
         });
 
         $defaultPeriodTarget = (int)($period->weekly_quota_targets['total'] ?? ($period->cso_sampling_policy['target_per_qa'] ?? SamplingTargetEngineService::DEFAULT_TARGET_PER_QA));
-        if ($defaultPeriodTarget <= 0) $defaultPeriodTarget = SamplingTargetEngineService::DEFAULT_TARGET_PER_QA;
+        $defaultPeriodTarget = max(SamplingTargetEngineService::MIN_MONTHLY_TARGET_PER_QA, $defaultPeriodTarget);
         $targetQuota = $defaultPeriodTarget;
+        $singleMonthlyTarget = $defaultPeriodTarget;
         $dailySvc = $period->daily_service_composition ?: AutoDistributionEngineService::getDefaultServiceTargetsForDate(now());
         if (AutoDistributionEngineService::isDefaultOrLegacyServicePreset($dailySvc)) {
             $dailySvc = AutoDistributionEngineService::getDefaultServiceTargetsForDate(now());
@@ -856,7 +857,8 @@ class SamplingDistributionController extends Controller
                       ->orWhere('evaluator_name', $evalWithSpace);
                 })
                 ->first();
-            $targetQuota = $tgt ? (int)$tgt->target_total : $defaultPeriodTarget;
+            $targetQuota = max(SamplingTargetEngineService::MIN_MONTHLY_TARGET_PER_QA, $tgt ? (int)$tgt->target_total : $defaultPeriodTarget);
+            $singleMonthlyTarget = $targetQuota;
             $dailyTarget = $singleDailyTarget;
 
             $att = SamplingQaAttendance::where('work_date', $today->format('Y-m-d'))
@@ -1044,6 +1046,7 @@ class SamplingDistributionController extends Controller
             'daily_service_composition' => $dailySvc,
             'stats' => [
                 'target_quota' => $targetQuota,
+                'single_monthly_target' => $singleMonthlyTarget,
                 'daily_target' => $dailyTarget,
                 'daily_needed_total' => $dailyNeededTotal,
                 'active_qa_count' => $activeQaCountForDaily,
@@ -3022,9 +3025,9 @@ class SamplingDistributionController extends Controller
 
             $targetObj = $qaTargets->get($qaName);
             $defaultTargetPerQa = (int)($period->weekly_quota_targets['total'] ?? ($period->cso_sampling_policy['target_per_qa'] ?? SamplingTargetEngineService::DEFAULT_TARGET_PER_QA));
-            if ($defaultTargetPerQa <= 0) $defaultTargetPerQa = SamplingTargetEngineService::DEFAULT_TARGET_PER_QA;
+            $defaultTargetPerQa = max(SamplingTargetEngineService::MIN_MONTHLY_TARGET_PER_QA, $defaultTargetPerQa);
             $targetQuota = $targetObj ? (int)$targetObj->target_total : $defaultTargetPerQa;
-            if ($targetQuota <= 0) $targetQuota = $defaultTargetPerQa;
+            $targetQuota = max(SamplingTargetEngineService::MIN_MONTHLY_TARGET_PER_QA, $targetQuota);
             $weeklyTargetIdeal = round($targetQuota / 4, 1);
 
             $completed = $qaAssignments->where('status', 'COMPLETED');
@@ -4860,7 +4863,258 @@ class SamplingDistributionController extends Controller
     }
 
     /**
+     * Daftar 72 KATEGORI baku sesuai template Excel "KATEGORI TIKET SAMPLING QUALITY ASSURANCE".
+     */
+    protected static function getCanonicalTicketMatrixDefinitions(): array
+    {
+        return [
+            ['key' => 'PERMOHONAN_DEAKTIVASI', 'label' => 'PERMOHONAN DEAKTIVASI', 'category' => 'PERMOHONAN', 'sub_category' => 'DEAKTIVASI', 'aliases' => ['DEAKTIVASI']],
+            ['key' => 'PERMOHONAN_PENDAFTARAN', 'label' => 'PERMOHONAN PENDAFTARAN', 'category' => 'PERMOHONAN', 'sub_category' => 'PENDAFTARAN', 'aliases' => ['PENDAFTARAN', 'PASANG BARU', 'PERMOHONAN PENDAFTARAN']],
+            ['key' => 'KELUHAN_ISOLIR', 'label' => 'KELUHAN ISOLIR', 'category' => 'KELUHAN', 'sub_category' => 'ISOLIR', 'aliases' => ['ISOLIR', 'UNISOLIR']],
+            ['key' => 'KELUHAN_BILLING', 'label' => 'KELUHAN BILLING', 'category' => 'KELUHAN', 'sub_category' => 'BILLING', 'aliases' => ['BILLING', 'TAGIHAN']],
+            ['key' => 'KELUHAN_COVERAGE', 'label' => 'KELUHAN COVERAGE', 'category' => 'KELUHAN', 'sub_category' => 'COVERAGE', 'aliases' => ['COVERAGE']],
+            ['key' => 'KELUHAN_DEAKTIVASI', 'label' => 'KELUHAN DEAKTIVASI', 'category' => 'KELUHAN', 'sub_category' => 'DEAKTIVASI', 'aliases' => ['DEAKTIVASI']],
+            ['key' => 'KELUHAN_DOWNGRADE', 'label' => 'KELUHAN DOWNGRADE', 'category' => 'KELUHAN', 'sub_category' => 'DOWNGRADE', 'aliases' => ['DOWNGRADE']],
+            ['key' => 'KELUHAN_GANTI_NAMA_SSID', 'label' => 'KELUHAN GANTI NAMA SSID', 'category' => 'KELUHAN', 'sub_category' => 'GANTI NAMA SSID', 'aliases' => ['GANTI NAMA SSID', 'NAMA SSID']],
+            ['key' => 'KELUHAN_GANTI_PASSWORD', 'label' => 'KELUHAN GANTI PASSWORD', 'category' => 'KELUHAN', 'sub_category' => 'GANTI PASSWORD', 'aliases' => ['GANTI PASSWORD', 'PASSWORD']],
+            ['key' => 'KELUHAN_ICONCASH', 'label' => 'KELUHAN ICONCASH', 'category' => 'KELUHAN', 'sub_category' => 'ICONCASH', 'aliases' => ['ICONCASH']],
+            ['key' => 'KELUHAN_LAIN_LAIN', 'label' => 'KELUHAN LAIN - LAIN', 'category' => 'KELUHAN', 'sub_category' => 'LAIN - LAIN', 'aliases' => ['LAIN - LAIN', 'LAIN-LAIN', 'LAIN LAIN']],
+            ['key' => 'KELUHAN_MYICON_KENDALA_FITUR', 'label' => 'KELUHAN MYICON+ KENDALA FITUR', 'category' => 'KELUHAN', 'sub_category' => 'MYICON+ KENDALA FITUR', 'aliases' => ['MYICON+ KENDALA FITUR', 'KENDALA FITUR']],
+            ['key' => 'KELUHAN_MYICON_KENDALA_FUNCTION', 'label' => 'KELUHAN MYICON+ KENDALA FUNCTION', 'category' => 'KELUHAN', 'sub_category' => 'MYICON+ KENDALA FUNCTION', 'aliases' => ['MYICON+ KENDALA FUNCTION', 'KENDALA FUNCTION']],
+            ['key' => 'KELUHAN_MYICON_KENDALA_LOG_IN', 'label' => 'KELUHAN MYICON+ KENDALA LOG IN', 'category' => 'KELUHAN', 'sub_category' => 'MYICON+ KENDALA LOG IN', 'aliases' => ['MYICON+ KENDALA LOG IN', 'MYICON+ KENDALA LOGIN', 'KENDALA LOG IN', 'KENDALA LOGIN']],
+            ['key' => 'KELUHAN_MYICON_KENDALA_MENGHUBUNGKAN_AKUN', 'label' => 'KELUHAN MYICON+ KENDALA MENGHUBUNGKAN AKUN', 'category' => 'KELUHAN', 'sub_category' => 'MYICON+ KENDALA MENGHUBUNGKAN AKUN', 'aliases' => ['MYICON+ KENDALA MENGHUBUNGKAN AKUN', 'MYICON+ KENDALA MENGHUBUNGI', 'KENDALA MENGHUBUNGKAN AKUN', 'KENDALA MENGHUBUNGI']],
+            ['key' => 'KELUHAN_MYICON_KENDALA_RATING', 'label' => 'KELUHAN MYICON+ KENDALA RATING', 'category' => 'KELUHAN', 'sub_category' => 'MYICON+ KENDALA RATING', 'aliases' => ['MYICON+ KENDALA RATING', 'KENDALA RATING']],
+            ['key' => 'KELUHAN_PEMASANGAN', 'label' => 'KELUHAN PEMASANGAN', 'category' => 'KELUHAN', 'sub_category' => 'PEMASANGAN', 'aliases' => ['PEMASANGAN']],
+            ['key' => 'KELUHAN_PERMOHONAN_DOWNGRADE', 'label' => 'KELUHAN PERMOHONAN DOWNGRADE', 'category' => 'KELUHAN', 'sub_category' => 'PERMOHONAN DOWNGRADE', 'aliases' => ['PERMOHONAN DOWNGRADE']],
+            ['key' => 'KELUHAN_PERMOHONAN_PENDAFTARAN', 'label' => 'KELUHAN PERMOHONAN PENDAFTARAN', 'category' => 'KELUHAN', 'sub_category' => 'PERMOHONAN PENDAFTARAN', 'aliases' => ['PERMOHONAN PENDAFTARAN']],
+            ['key' => 'KELUHAN_PERMOHONAN_UBAH_DATA', 'label' => 'KELUHAN PERMOHONAN UBAH DATA', 'category' => 'KELUHAN', 'sub_category' => 'PERMOHONAN UBAH DATA', 'aliases' => ['PERMOHONAN UBAH DATA']],
+            ['key' => 'KELUHAN_PERMOHONAN_UPGRADE', 'label' => 'KELUHAN PERMOHONAN UPGRADE', 'category' => 'KELUHAN', 'sub_category' => 'PERMOHONAN UPGRADE', 'aliases' => ['PERMOHONAN UPGRADE']],
+            ['key' => 'KELUHAN_PETUGAS_AKTIVASI', 'label' => 'KELUHAN PETUGAS AKTIVASI', 'category' => 'KELUHAN', 'sub_category' => 'PETUGAS AKTIVASI', 'aliases' => ['PETUGAS AKTIVASI']],
+            ['key' => 'KELUHAN_PETUGAS_CONTACT_CENTER', 'label' => 'KELUHAN PETUGAS CONTACT CENTER', 'category' => 'KELUHAN', 'sub_category' => 'PETUGAS CONTACT CENTER', 'aliases' => ['PETUGAS CONTACT CENTER']],
+            ['key' => 'KELUHAN_PETUGAS_GANGGUAN', 'label' => 'KELUHAN PETUGAS GANGGUAN', 'category' => 'KELUHAN', 'sub_category' => 'PETUGAS GANGGUAN', 'aliases' => ['PETUGAS GANGGUAN']],
+            ['key' => 'KELUHAN_PLN_MOBILE', 'label' => 'KELUHAN PLN MOBILE', 'category' => 'KELUHAN', 'sub_category' => 'PLN MOBILE', 'aliases' => ['PLN MOBILE']],
+            ['key' => 'KELUHAN_REFUND', 'label' => 'KELUHAN REFUND', 'category' => 'KELUHAN', 'sub_category' => 'REFUND', 'aliases' => ['REFUND', 'PENGEMBALIAN DANA / REFUND', 'PENGEMBALIAN DANA']],
+            ['key' => 'KELUHAN_UPGRADE', 'label' => 'KELUHAN UPGRADE', 'category' => 'KELUHAN', 'sub_category' => 'UPGRADE', 'aliases' => ['UPGRADE']],
+            ['key' => 'KELUHAN_WIFI_EXTENDER', 'label' => 'KELUHAN WIFI EXTENDER', 'category' => 'KELUHAN', 'sub_category' => 'WIFI EXTENDER', 'aliases' => ['WIFI EXTENDER']],
+            ['key' => 'INFORMASI_BILLING', 'label' => 'INFORMASI BILLING', 'category' => 'INFORMASI', 'sub_category' => 'BILLING', 'aliases' => ['BILLING', 'TAGIHAN']],
+            ['key' => 'INFORMASI_DEAKTIVASI', 'label' => 'INFORMASI DEAKTIVASI', 'category' => 'INFORMASI', 'sub_category' => 'DEAKTIVASI', 'aliases' => ['DEAKTIVASI']],
+            ['key' => 'INFORMASI_LAIN_LAIN', 'label' => 'INFORMASI LAIN - LAIN', 'category' => 'INFORMASI', 'sub_category' => 'LAIN - LAIN', 'aliases' => ['LAIN - LAIN', 'LAIN-LAIN', 'LAIN LAIN']],
+            ['key' => 'INFORMASI_COVERAGE', 'label' => 'INFORMASI COVERAGE', 'category' => 'INFORMASI', 'sub_category' => 'COVERAGE', 'aliases' => ['COVERAGE']],
+            ['key' => 'INFORMASI_DOWNGRADE', 'label' => 'INFORMASI DOWNGRADE', 'category' => 'INFORMASI', 'sub_category' => 'DOWNGRADE', 'aliases' => ['DOWNGRADE']],
+            ['key' => 'INFORMASI_GANTI_NAMA_SSID', 'label' => 'INFORMASI GANTI NAMA SSID', 'category' => 'INFORMASI', 'sub_category' => 'GANTI NAMA SSID', 'aliases' => ['GANTI NAMA SSID', 'NAMA SSID']],
+            ['key' => 'INFORMASI_GANTI_PASSWORD', 'label' => 'INFORMASI GANTI PASSWORD', 'category' => 'INFORMASI', 'sub_category' => 'GANTI PASSWORD', 'aliases' => ['GANTI PASSWORD', 'PASSWORD']],
+            ['key' => 'INFORMASI_ICONPLAY', 'label' => 'INFORMASI ICONPLAY', 'category' => 'INFORMASI', 'sub_category' => 'ICONPLAY', 'aliases' => ['ICONPLAY', 'ICON PLAY']],
+            ['key' => 'INFORMASI_PEMASANGAN', 'label' => 'INFORMASI PEMASANGAN', 'category' => 'INFORMASI', 'sub_category' => 'PEMASANGAN', 'aliases' => ['PEMASANGAN']],
+            ['key' => 'INFORMASI_PRODUK', 'label' => 'INFORMASI PRODUK', 'category' => 'INFORMASI', 'sub_category' => 'PRODUK', 'aliases' => ['PRODUK']],
+            ['key' => 'INFORMASI_REFUND', 'label' => 'INFORMASI REFUND', 'category' => 'INFORMASI', 'sub_category' => 'REFUND', 'aliases' => ['REFUND', 'PENGEMBALIAN DANA / REFUND', 'PENGEMBALIAN DANA']],
+            ['key' => 'INFORMASI_TIDAK_ADA_RESPON', 'label' => 'INFORMASI TIDAK ADA RESPON', 'category' => 'INFORMASI', 'sub_category' => 'TIDAK ADA RESPON', 'aliases' => ['TIDAK ADA RESPON', 'NO RESPON', 'NO RESPONSE']],
+            ['key' => 'INFORMASI_UBAH_DATA', 'label' => 'INFORMASI UBAH DATA', 'category' => 'INFORMASI', 'sub_category' => 'UBAH DATA', 'aliases' => ['UBAH DATA']],
+            ['key' => 'INFORMASI_UPGRADE', 'label' => 'INFORMASI UPGRADE', 'category' => 'INFORMASI', 'sub_category' => 'UPGRADE', 'aliases' => ['UPGRADE']],
+            ['key' => 'GANGGUAN_CABLE_PROBLEM', 'label' => 'GANGGUAN CABLE PROBLEM', 'category' => 'GANGGUAN', 'sub_category' => 'CABLE PROBLEM', 'aliases' => ['CABLE PROBLEM']],
+            ['key' => 'GANGGUAN_GANGGUAN_CUBMU', 'label' => 'GANGGUAN GANGGUAN CUBMU', 'category' => 'GANGGUAN', 'sub_category' => 'GANGGUAN CUBMU', 'aliases' => ['GANGGUAN CUBMU', 'CUBMU']],
+            ['key' => 'GANGGUAN_GANGGUAN_ICONPLAY', 'label' => 'GANGGUAN GANGGUAN ICONPLAY', 'category' => 'GANGGUAN', 'sub_category' => 'GANGGUAN ICONPLAY', 'aliases' => ['GANGGUAN ICONPLAY', 'GANGGUAN ICON PLAY', 'ICONPLAY', 'ICON PLAY']],
+            ['key' => 'GANGGUAN_GANGGUAN_VIDIO', 'label' => 'GANGGUAN GANGGUAN VIDIO', 'category' => 'GANGGUAN', 'sub_category' => 'GANGGUAN VIDIO', 'aliases' => ['GANGGUAN VIDIO', 'VIDIO']],
+            ['key' => 'GANGGUAN_GANGGUAN_VIU', 'label' => 'GANGGUAN GANGGUAN VIU', 'category' => 'GANGGUAN', 'sub_category' => 'GANGGUAN VIU', 'aliases' => ['GANGGUAN VIU', 'VIU']],
+            ['key' => 'GANGGUAN_INTERMITTEN', 'label' => 'GANGGUAN INTERMITTEN', 'category' => 'GANGGUAN', 'sub_category' => 'INTERMITTEN', 'aliases' => ['INTERMITTEN']],
+            ['key' => 'GANGGUAN_INTERNET_DOWN_NO_INTERNET', 'label' => 'GANGGUAN INTERNET DOWN/ NO INTERNET', 'category' => 'GANGGUAN', 'sub_category' => 'INTERNET DOWN/ NO INTERNET', 'aliases' => ['INTERNET DOWN/ NO INTERNET', 'INTERNET DOWN / NO INTERNET', 'INTERNET DOWN/NO INTERNET', 'DOWN', 'NO INTERNET', 'NO ACCESS']],
+            ['key' => 'GANGGUAN_INTERNET_SLOW', 'label' => 'GANGGUAN INTERNET SLOW', 'category' => 'GANGGUAN', 'sub_category' => 'INTERNET SLOW', 'aliases' => ['INTERNET SLOW']],
+            ['key' => 'GANGGUAN_LAIN_LAIN', 'label' => 'GANGGUAN LAIN - LAIN', 'category' => 'GANGGUAN', 'sub_category' => 'LAIN - LAIN', 'aliases' => ['LAIN - LAIN', 'LAIN-LAIN', 'LAIN LAIN']],
+            ['key' => 'GANGGUAN_LINK_LOSS', 'label' => 'GANGGUAN LINK LOSS', 'category' => 'GANGGUAN', 'sub_category' => 'LINK LOSS', 'aliases' => ['LINK LOSS']],
+            ['key' => 'GANGGUAN_ONT_PROBLEM', 'label' => 'GANGGUAN ONT PROBLEM', 'category' => 'GANGGUAN', 'sub_category' => 'ONT PROBLEM', 'aliases' => ['ONT PROBLEM', 'ONT OFFLINE', 'DEVICE DOWN']],
+            ['key' => 'GANGGUAN_TIDAK_BISA_AKSES_WEB', 'label' => 'GANGGUAN TIDAK BISA AKSES WEB', 'category' => 'GANGGUAN', 'sub_category' => 'TIDAK BISA AKSES WEB', 'aliases' => ['TIDAK BISA AKSES WEB']],
+            ['key' => 'GANGGUAN_TV_PROBLEM', 'label' => 'GANGGUAN TV PROBLEM', 'category' => 'GANGGUAN', 'sub_category' => 'TV PROBLEM', 'aliases' => ['TV PROBLEM']],
+            ['key' => 'INFORMASI_REBOOT_BY_ACS', 'label' => 'INFORMASI REBOOT BY ACS', 'category' => 'INFORMASI', 'sub_category' => 'REBOOT BY ACS', 'aliases' => ['REBOOT BY ACS']],
+            ['key' => 'INFORMASI_BATAL_DEAKTIVASI', 'label' => 'INFORMASI BATAL DEAKTIVASI', 'category' => 'INFORMASI', 'sub_category' => 'BATAL DEAKTIVASI', 'aliases' => ['BATAL DEAKTIVASI']],
+            ['key' => 'KELUHAN_BATAL_DEAKTIVASI', 'label' => 'KELUHAN BATAL DEAKTIVASI', 'category' => 'KELUHAN', 'sub_category' => 'BATAL DEAKTIVASI', 'aliases' => ['BATAL DEAKTIVASI']],
+            ['key' => 'KELUHAN_REBOOT_BY_ACS', 'label' => 'KELUHAN REBOOT BY ACS', 'category' => 'KELUHAN', 'sub_category' => 'REBOOT BY ACS', 'aliases' => ['REBOOT BY ACS']],
+            ['key' => 'KELUHAN_PERMOHONAN_RELOKASI', 'label' => 'KELUHAN PERMOHONAN RELOKASI', 'category' => 'KELUHAN', 'sub_category' => 'PERMOHONAN RELOKASI', 'aliases' => ['PERMOHONAN RELOKASI', 'RELOKASI']],
+            ['key' => 'KELUHAN_SETTING_ONT', 'label' => 'KELUHAN SETTING ONT', 'category' => 'KELUHAN', 'sub_category' => 'SETTING ONT', 'aliases' => ['SETTING ONT']],
+            ['key' => 'KELUHAN_PERANGKAT_PELANGGAN', 'label' => 'KELUHAN PERANGKAT PELANGGAN', 'category' => 'KELUHAN', 'sub_category' => 'PERANGKAT PELANGGAN', 'aliases' => ['PERANGKAT PELANGGAN']],
+            ['key' => 'KELUHAN_PENGECEKAN_NORMAL', 'label' => 'KELUHAN PENGECEKAN NORMAL', 'category' => 'KELUHAN', 'sub_category' => 'PENGECEKAN NORMAL', 'aliases' => ['PENGECEKAN NORMAL']],
+            ['key' => 'KELUHAN_ICON_PLAY', 'label' => 'KELUHAN ICON PLAY', 'category' => 'KELUHAN', 'sub_category' => 'ICON PLAY', 'aliases' => ['ICON PLAY', 'ICONPLAY']],
+            ['key' => 'KELUHAN_KENDALA_PELANGGAN', 'label' => 'KELUHAN KENDALA PELANGGAN', 'category' => 'KELUHAN', 'sub_category' => 'KENDALA PELANGGAN', 'aliases' => ['KENDALA PELANGGAN']],
+            ['key' => 'KELUHAN_PEMELIHARAAN', 'label' => 'KELUHAN PEMELIHARAAN', 'category' => 'KELUHAN', 'sub_category' => 'PEMELIHARAAN', 'aliases' => ['PEMELIHARAAN']],
+            ['key' => 'KELUHAN_PEMAKAIAN_TIDAK_WAJAR', 'label' => 'KELUHAN PEMAKAIAN TIDAK WAJAR', 'category' => 'KELUHAN', 'sub_category' => 'PEMAKAIAN TIDAK WAJAR', 'aliases' => ['PEMAKAIAN TIDAK WAJAR']],
+            ['key' => 'KELUHAN_SUSPECT_RESELLING', 'label' => 'KELUHAN SUSPECT RESELLING', 'category' => 'KELUHAN', 'sub_category' => 'SUSPECT RESELLING', 'aliases' => ['SUSPECT RESELLING']],
+            ['key' => 'KELUHAN_TIDAK_BISA_AKSES_WEB', 'label' => 'KELUHAN TIDAK BISA AKSES WEB', 'category' => 'KELUHAN', 'sub_category' => 'TIDAK BISA AKSES WEB', 'aliases' => ['TIDAK BISA AKSES WEB']],
+            ['key' => 'KELUHAN_CABLE_PROBLEM', 'label' => 'KELUHAN CABLE PROBLEM', 'category' => 'KELUHAN', 'sub_category' => 'CABLE PROBLEM', 'aliases' => ['CABLE PROBLEM']],
+            ['key' => 'INFORMASI_SETTING_ONT', 'label' => 'INFORMASI SETTING ONT', 'category' => 'INFORMASI', 'sub_category' => 'SETTING ONT', 'aliases' => ['SETTING ONT']],
+            ['key' => 'INFORMASI_PERANGKAT_PELANGGAN', 'label' => 'INFORMASI PERANGKAT PELANGGAN', 'category' => 'INFORMASI', 'sub_category' => 'PERANGKAT PELANGGAN', 'aliases' => ['PERANGKAT PELANGGAN']],
+        ];
+    }
+
+    /**
+     * Petakan tiket SamplingAssignment atau CaAssessment ke salah satu dari 7 kolom kanal referensi Excel:
+     * DIGILIVE | EMAIL | BACK_OFFICE | INBOUND | SOSMED | OUTBOUND | EMAIL_OB
+     */
+    protected static function resolveReportMatrixChannelKey($record, bool $isAssignment = true): string
+    {
+        $asm = $isAssignment ? ($record->assessment ?? null) : $record;
+        $svcCode = strtoupper(trim((string)($isAssignment
+            ? ($record->service?->code ?? ($asm?->service?->code ?? ''))
+            : ($asm?->service?->code ?? ''))));
+        $svcName = strtoupper(trim((string)($isAssignment
+            ? ($record->service?->name ?? ($asm?->service?->name ?? ''))
+            : ($asm?->service?->name ?? ''))));
+        $asmSvcCode = strtoupper(trim((string)($asm?->service?->code ?? '')));
+        $rawChan = strtoupper(trim((string)($isAssignment ? ($record->channel ?? $svcName) : $svcName)));
+        $srcLay = strtoupper(trim((string)($asm?->source_layanan ?? '')));
+        $srcCa = strtoupper(trim((string)($asm?->source_ca ?? '')));
+        $notes = strtoupper(trim((string)($isAssignment ? ($record->notes ?? '') : ($asm?->summary ?? ''))));
+        $hashtag = strtoupper(trim((string)($asm?->hashtag ?? '')));
+        $plat = strtoupper(trim((string)($asm?->platform?->name ?? '')));
+        $joined = "{$rawChan} {$svcName} {$srcLay} {$srcCa} {$notes} {$hashtag} {$plat}";
+
+        // 1. EMAIL OB (Email Outbound)
+        if (
+            $svcCode === 'EMAIL_OUTBOUND'
+            || $asmSvcCode === 'EMAIL_OUTBOUND'
+            || str_contains($joined, 'EMAIL OUTBOUND')
+            || str_contains($joined, 'EMAIL OUTBOND')
+            || str_contains($joined, 'EMAIL_OUTBOUND')
+            || str_contains($joined, 'EMAIL OB')
+        ) {
+            return 'EMAIL_OB';
+        }
+
+        // 2. BACK OFFICE
+        if (
+            $svcCode === 'BACK_OFFICE'
+            || $asmSvcCode === 'BACK_OFFICE'
+            || str_contains($joined, 'BACK OFFICE')
+            || str_contains($joined, 'BACKOFFICE')
+            || str_contains($joined, 'ESKALASI BO')
+        ) {
+            return 'BACK_OFFICE';
+        }
+
+        // 3. EMAIL (Inbound Email)
+        if (
+            in_array($svcCode, ['EMAIL', 'EMAIL_INBOUND'], true)
+            || in_array($asmSvcCode, ['EMAIL', 'EMAIL_INBOUND'], true)
+            || str_contains($rawChan, 'EMAIL')
+            || str_contains($srcLay, 'EMAIL')
+            || str_contains($notes, 'LAYANAN: EMAIL')
+        ) {
+            return 'EMAIL';
+        }
+
+        // 4. OUTBOUND (Outbound Call)
+        if (
+            $svcCode === 'OUTBOUND_CALL'
+            || $asmSvcCode === 'OUTBOUND_CALL'
+            || str_contains($rawChan, 'OUTBOUND')
+            || str_contains($rawChan, 'OUTBOND')
+            || str_contains($srcLay, 'OUTBOUND')
+            || str_contains($srcLay, 'OUTBOND')
+            || str_contains($notes, 'LAYANAN: OUTBOND')
+            || str_contains($notes, 'LAYANAN: OUTBOUND')
+        ) {
+            return 'OUTBOUND';
+        }
+
+        // 5. SOSMED vs DIGILIVE
+        $ichatSub = $asm ? strtoupper(AutoDistributionEngineService::resolveIchatSubService($asm)) : '';
+        $isSosmedSignal = $svcCode === 'SOCMED'
+            || $asmSvcCode === 'SOCMED'
+            || in_array($ichatSub, ['LAYANAN DM', 'COMMENT INSTAGRAM', 'GOOGLE PLAY'], true)
+            || str_contains($joined, 'SOCMED')
+            || str_contains($joined, 'SOSMED')
+            || str_contains($joined, 'SOCIAL MEDIA')
+            || str_contains($joined, 'LAYANAN DM')
+            || str_contains($joined, 'LAYANAN_DM')
+            || str_contains($joined, 'COMMENT INSTAGRAM')
+            || str_contains($joined, 'COMMENT_INSTAGRAM')
+            || str_contains($joined, 'INSTAGRAM')
+            || str_contains($joined, 'GOOGLE PLAY')
+            || str_contains($joined, 'GOOGLE_PLAY')
+            || str_contains($joined, 'PLAY STORE')
+            || str_contains($joined, 'WHATSAPP')
+            || str_contains($joined, 'TWITTER')
+            || str_contains($joined, 'FACEBOOK');
+
+        if ($isSosmedSignal) {
+            return 'SOSMED';
+        }
+
+        if (
+            $svcCode === 'DIGILIVE'
+            || $asmSvcCode === 'DIGILIVE'
+            || str_contains($rawChan, 'DIGILIVE')
+            || str_contains($srcLay, 'I-CHAT')
+            || str_contains($srcLay, 'ICHAT')
+            || str_contains($srcLay, 'LIVE CHAT')
+            || str_contains($notes, 'LAYANAN: I-CHAT')
+            || !empty($record->ichat_ticket_id)
+        ) {
+            return 'DIGILIVE';
+        }
+
+        return 'INBOUND';
+    }
+
+    /**
+     * Cocokkan pasangan Kategori + Sub-Kategori tiket ke salah satu row KATEGORI baku (atau buat key dinamis).
+     */
+    protected static function resolveReportMatrixCategoryDef($record, bool $isAssignment, array $canonLookup): array
+    {
+        $asm = $isAssignment ? ($record->assessment ?? null) : $record;
+        $rawCat = strtoupper(trim((string)($isAssignment
+            ? ($record->category_name ?: ($asm ? AutoDistributionEngineService::resolveCategoryName($asm) : 'INFORMASI'))
+            : AutoDistributionEngineService::resolveCategoryName($asm))));
+
+        if (!in_array($rawCat, ['INFORMASI', 'KELUHAN', 'GANGGUAN', 'PERMOHONAN'], true)) {
+            if (str_contains($rawCat, 'GANGGUAN')) $rawCat = 'GANGGUAN';
+            elseif (str_contains($rawCat, 'KELUHAN')) $rawCat = 'KELUHAN';
+            elseif (str_contains($rawCat, 'PERMOHONAN')) $rawCat = 'PERMOHONAN';
+            else $rawCat = 'INFORMASI';
+        }
+
+        $rawSub = strtoupper(trim((string)($isAssignment
+            ? ($record->sub_category_name ?: ($asm ? AutoDistributionEngineService::resolveSubCategoryName($asm) : ''))
+            : AutoDistributionEngineService::resolveSubCategoryName($asm))));
+
+        $subClean = trim((string)preg_replace('/^(INFORMASI|KELUHAN|GANGGUAN|PERMOHONAN)\s*[-:]\s*/i', '', $rawSub));
+        $subClean = trim((string)preg_replace('/\s+/', ' ', $subClean));
+        if ($subClean === '' || in_array($subClean, ['-', 'N/A', 'UMUM', 'OTHER', 'LAINNYA', 'BELUM TERKLASIFIKASI (ICRM)'], true)) {
+            $subClean = 'LAIN - LAIN';
+        }
+
+        $normToken = static fn (string $s): string => preg_replace('/[\s\-\/_]+/', '', strtoupper(trim($s)));
+        $subNoSpacePrefix = trim((string)preg_replace('/^' . preg_quote($rawCat, '/') . '\s+/i', '', $subClean));
+        $subTok = $normToken($subClean);
+        $subNoPrefixTok = $normToken($subNoSpacePrefix);
+        $catSubTok = $normToken("{$rawCat} {$subClean}");
+
+        foreach ($canonLookup as $def) {
+            if ($def['category'] !== $rawCat) {
+                continue;
+            }
+            if ($catSubTok === $normToken($def['label'])) {
+                return ['key' => $def['key'], 'label' => $def['label'], 'category' => $rawCat, 'sub_category' => $def['sub_category'], 'is_canonical' => true];
+            }
+            foreach ($def['aliases'] as $alias) {
+                $aliasTok = $normToken($alias);
+                if ($subTok !== '' && ($subTok === $aliasTok || ($subNoPrefixTok !== '' && $subNoPrefixTok === $aliasTok))) {
+                    return ['key' => $def['key'], 'label' => $def['label'], 'category' => $rawCat, 'sub_category' => $def['sub_category'], 'is_canonical' => true];
+                }
+            }
+        }
+
+        $dynLabel = "{$rawCat} {$subClean}";
+        $dynKey = 'DYN_' . preg_replace('/[^A-Z0-9]+/', '_', $dynLabel);
+        return [
+            'key' => trim($dynKey, '_'),
+            'label' => $dynLabel,
+            'category' => $rawCat,
+            'sub_category' => $subClean,
+            'is_canonical' => false,
+        ];
+    }
+
+    /**
      * Report & View Matrix of Category and Required Sub-Category Achievement per QA
+     * serta Matriks Referensi KATEGORI TIKET SAMPLING QUALITY ASSURANCE (7 Layanan + JUMLAH).
      * GET /api/sampling/monitoring/sub-category-report?period=YYYY-MM
      */
     public function getSubCategoryReport(Request $request)
@@ -4887,11 +5141,12 @@ class SamplingDistributionController extends Controller
                 ->toArray();
         }
 
-        $assignments = SamplingAssignment::with(['assessment.subCategory', 'assessment.category'])
+        $assignments = SamplingAssignment::with(['assessment.subCategory', 'assessment.category', 'assessment.service', 'assessment.platform', 'service'])
             ->where('sampling_period_id', $period->id)
             ->where('status', '!=', 'CANCELLED')
             ->get();
 
+        $qaLookup = SamplingTargetEngineService::buildQaCanonicalLookup($qaNames);
         $qaMatrix = [];
         $summaryTotals = [
             'total_qa' => count($qaNames),
@@ -5028,12 +5283,175 @@ class SamplingDistributionController extends Controller
             ];
         }
 
+        // Bangun Matriks Referensi KATEGORI TIKET SAMPLING QUALITY ASSURANCE
+        // untuk 2 mode data: 'completed' (Q-Apps COMPLETED + QSF Matang non-CRM_RAW tanpa duplikasi) & 'bucket' (Semua Tiket Aktif Q-Apps + QSF)
+        $canonDefs = self::getCanonicalTicketMatrixDefinitions();
+        $channelCols = [
+            ['key' => 'DIGILIVE', 'label' => 'DIGILIVE'],
+            ['key' => 'EMAIL', 'label' => 'EMAIL'],
+            ['key' => 'BACK_OFFICE', 'label' => 'BACK OFFICE'],
+            ['key' => 'INBOUND', 'label' => 'INBOUND'],
+            ['key' => 'SOSMED', 'label' => 'SOSMED'],
+            ['key' => 'OUTBOUND', 'label' => 'OUTBOUND'],
+            ['key' => 'EMAIL_OB', 'label' => 'EMAIL OB'],
+        ];
+        $channelKeys = array_column($channelCols, 'key');
+        $emptyChannelRow = array_fill_keys($channelKeys, 0);
+
+        $linkedAssessmentIds = $assignments->pluck('assessment_id')->filter()->map(fn($id) => (int)$id)->all();
+        $linkedTicketKeys = [];
+        foreach ($assignments as $asg) {
+            if ($asg->status === 'COMPLETED') {
+                foreach ([$asg->ticket_id, $asg->ichat_ticket_id, $asg->icrm_ticket_id] as $tk) {
+                    $tClean = strtoupper(trim((string)$tk));
+                    if ($tClean !== '' && $tClean !== '-') {
+                        $linkedTicketKeys[$tClean] = true;
+                    }
+                }
+            }
+        }
+
+        // Query mature outside-Q-Apps / QSF assessments using cross-DB SQLite/MySQL SUBSTR syntax
+        $matureQsfAssessments = CaAssessment::with(['subCategory', 'category', 'service', 'platform'])
+            ->where('source', '!=', 'CRM_RAW')
+            ->whereNotNull('score_ca')
+            ->where('score_ca', '>', 0)
+            ->where(function ($q) use ($periodCode) {
+                $q->where(DB::raw('SUBSTR(COALESCE(measurement_at, transaction_at), 1, 7)'), '=', $periodCode);
+            })
+            ->get()
+            ->filter(function ($ca) use ($linkedAssessmentIds, $linkedTicketKeys) {
+                if (in_array((int)$ca->id, $linkedAssessmentIds, true)) {
+                    return false;
+                }
+                foreach ([$ca->ticket_id, $ca->ichat_ticket_id, $ca->icrm_ticket_id] as $tk) {
+                    $tClean = strtoupper(trim((string)$tk));
+                    if ($tClean !== '' && $tClean !== '-' && isset($linkedTicketKeys[$tClean])) {
+                        return false;
+                    }
+                }
+                return true;
+            })
+            ->values();
+
+        $allCategoriesByKey = [];
+        foreach ($canonDefs as $cd) {
+            $allCategoriesByKey[$cd['key']] = [
+                'key' => $cd['key'],
+                'label' => $cd['label'],
+                'category' => $cd['category'],
+                'sub_category' => $cd['sub_category'],
+                'is_canonical' => true,
+            ];
+        }
+
+        $scopeBuckets = ['completed' => [], 'bucket' => []];
+        $extraEvaluators = [];
+
+        $accumulateRecord = function (string $scopeKey, string $qaCanon, string $catKey, string $chanKey) use (&$scopeBuckets, $emptyChannelRow) {
+            if (!isset($scopeBuckets[$scopeKey]['all'][$catKey])) {
+                $scopeBuckets[$scopeKey]['all'][$catKey] = $emptyChannelRow;
+            }
+            $scopeBuckets[$scopeKey]['all'][$catKey][$chanKey]++;
+
+            if ($qaCanon !== '') {
+                if (!isset($scopeBuckets[$scopeKey]['by_qa'][$qaCanon][$catKey])) {
+                    $scopeBuckets[$scopeKey]['by_qa'][$qaCanon][$catKey] = $emptyChannelRow;
+                }
+                $scopeBuckets[$scopeKey]['by_qa'][$qaCanon][$catKey][$chanKey]++;
+            }
+        };
+
+        foreach ($assignments as $asg) {
+            $qaCanon = SamplingTargetEngineService::resolveCanonicalQaName((string)$asg->evaluator_name, $qaLookup);
+            if ($qaCanon === '' && trim((string)$asg->evaluator_name) !== '') {
+                $qaCanon = trim((string)$asg->evaluator_name);
+                $extraEvaluators[$qaCanon] = true;
+            }
+            $chanKey = self::resolveReportMatrixChannelKey($asg, true);
+            $catDef = self::resolveReportMatrixCategoryDef($asg, true, $canonDefs);
+            if (!isset($allCategoriesByKey[$catDef['key']])) {
+                $allCategoriesByKey[$catDef['key']] = $catDef;
+            }
+            $accumulateRecord('bucket', $qaCanon, $catDef['key'], $chanKey);
+            if ($asg->status === 'COMPLETED') {
+                $accumulateRecord('completed', $qaCanon, $catDef['key'], $chanKey);
+            }
+        }
+
+        foreach ($matureQsfAssessments as $ca) {
+            $rawQa = trim((string)($ca->qa_name ?? ''));
+            $qaCanon = $rawQa !== '' ? SamplingTargetEngineService::resolveCanonicalQaName($rawQa, $qaLookup) : '';
+            if ($qaCanon === '' && $rawQa !== '') {
+                $qaCanon = $rawQa;
+                $extraEvaluators[$qaCanon] = true;
+            }
+            $chanKey = self::resolveReportMatrixChannelKey($ca, false);
+            $catDef = self::resolveReportMatrixCategoryDef($ca, false, $canonDefs);
+            if (!isset($allCategoriesByKey[$catDef['key']])) {
+                $allCategoriesByKey[$catDef['key']] = $catDef;
+            }
+            $accumulateRecord('completed', $qaCanon, $catDef['key'], $chanKey);
+            $accumulateRecord('bucket', $qaCanon, $catDef['key'], $chanKey);
+        }
+
+        $finalEvaluators = array_values(array_unique(array_merge($qaNames, array_keys($extraEvaluators))));
+        $categoryList = array_values($allCategoriesByKey);
+
+        $finalizeScopeView = function (array $rawRowsByCatKey) use ($categoryList, $channelKeys, $emptyChannelRow): array {
+            $rowsOut = [];
+            $colTotals = $emptyChannelRow;
+            $grandTotal = 0;
+
+            foreach ($categoryList as $catDef) {
+                $ck = $catDef['key'];
+                $counts = $rawRowsByCatKey[$ck] ?? $emptyChannelRow;
+                $rowTotal = 0;
+                foreach ($channelKeys as $chk) {
+                    $v = (int)($counts[$chk] ?? 0);
+                    $counts[$chk] = $v;
+                    $colTotals[$chk] += $v;
+                    $rowTotal += $v;
+                }
+                $counts['JUMLAH'] = $rowTotal;
+                $grandTotal += $rowTotal;
+                $rowsOut[$ck] = $counts;
+            }
+
+            return [
+                'total_sampling' => $grandTotal,
+                'column_totals' => $colTotals,
+                'rows' => $rowsOut,
+            ];
+        };
+
+        $referenceScopes = [];
+        foreach (['completed', 'bucket'] as $sKey) {
+            $byQaOut = [];
+            foreach ($finalEvaluators as $evName) {
+                $byQaOut[$evName] = $finalizeScopeView($scopeBuckets[$sKey]['by_qa'][$evName] ?? []);
+            }
+            $referenceScopes[$sKey] = [
+                'all' => $finalizeScopeView($scopeBuckets[$sKey]['all'] ?? []),
+                'by_qa' => $byQaOut,
+            ];
+        }
+
         return response()->json([
             'success' => true,
             'period' => $periodCode,
             'summary' => $summaryTotals,
             'required_sub_category_targets' => $requiredTargets,
             'qa_matrix' => $qaMatrix,
+            'reference_matrix' => [
+                'title' => 'KATEGORI TIKET SAMPLING QUALITY ASSURANCE',
+                'channels' => $channelCols,
+                'evaluators' => $finalEvaluators,
+                'categories' => $categoryList,
+                'completed' => $referenceScopes['completed'],
+                'bucket' => $referenceScopes['bucket'],
+                'external_qsf_count' => $matureQsfAssessments->count(),
+            ],
         ]);
     }
 

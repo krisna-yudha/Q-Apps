@@ -481,7 +481,7 @@ export const api = {
       const res = await apiClient.get('/sampling/monitoring/sub-category-report', { params: { period } });
       return res.data;
     } catch (e) {
-      return { success: false, summary: {}, required_sub_category_targets: [], qa_matrix: [] };
+      return { success: false, summary: {}, required_sub_category_targets: [], qa_matrix: [], reference_matrix: null };
     }
   },
 

@@ -15,14 +15,16 @@ use Illuminate\Support\Facades\DB;
 
 class SamplingTargetEngineService
 {
-    public const DEFAULT_TARGET_PER_QA = 312; // Fallback dynamic 2x active Under-Team CSO (Tgl 1-15 + Tgl 16-Akhir)
-    public const DEFAULT_UNDER_TEAM_PER_2W = 156; // Digilive All (iChat) + Inbound + Email + Outbound Call (Tanpa Back Office)
+    public const MIN_MONTHLY_TARGET_PER_QA = 300; // Minimum kuota bulanan QA Evaluator (lantai minimal 300 sesi/bulan)
+    public const DEFAULT_TARGET_PER_QA = 300; // Fallback minimal 300 atau 2x active Under-Team CSO bila > 300
+    public const DEFAULT_UNDER_TEAM_PER_2W = 150; // Digilive All (iChat) + Inbound + Email + Outbound Call (Tanpa Back Office)
     public const EXTERNAL_TARGET_PER_QA = 0; // Seluruh CSO operasional disamaratakan 2x/bulan pada Under-Team
-    public const FULL_SITE_TARGET_PER_QA = 312;
+    public const FULL_SITE_TARGET_PER_QA = 300;
     public const DAILY_BASE_BUCKET = 14; // Komposisi default harian iChat + Non-Digilive (Tanpa Back Office)
     public const WORKING_DAYS_PER_HALF = 11; // 11 Hari Kerja efektif di 2W Awal & 11 HK di 2W Akhir
     public const DEFAULT_MANDATORY_PER_CSO = 1; // 1x wajib per CSO per periode 2-Week (Tgl 1-15 & Tgl 16-31)
     public const OPTIONAL_MAX_PER_CSO = 2;      // Max 2x sebulan (1x di 2W Awal + 1x di 2W Akhir), 3x dilarang
+    public const MAX_SITE_SLOTS_PER_CSO_PER_HALF = 7; // Opsi B: Setiap CSO cukup disampling maks 7x oleh 7 QA berbeda per 2-Week (0/7 T1 + 0/7 T2 = 0/14 sebulan)
 
     public const ICHAT_LOCK_OPTIONS = [
         'ALL',
@@ -933,14 +935,19 @@ class SamplingTargetEngineService
 
     /**
      * Build balanced Target 1 (W1-W2) + Target 2 (W3-W4) weekly quota defaults for a given Under-Team CSO count.
+     * Enforces minimum monthly target floor of MIN_MONTHLY_TARGET_PER_QA (300); follows 2x Under-Team CSO when > 300.
      */
     public static function buildDefaultWeeklyTargetsForCount(int $underTeamCount): array
     {
         $perHalf = $underTeamCount > 0 ? $underTeamCount : self::DEFAULT_UNDER_TEAM_PER_2W;
-        $w1 = (int)ceil($perHalf / 2);
-        $w2 = max(0, $perHalf - $w1);
-        $w3 = (int)ceil($perHalf / 2);
-        $w4 = max(0, $perHalf - $w3);
+        $monthlyTotal = max(self::MIN_MONTHLY_TARGET_PER_QA, $perHalf * 2);
+        $firstHalf = (int)ceil($monthlyTotal / 2);
+        $secondHalf = max(0, $monthlyTotal - $firstHalf);
+
+        $w1 = (int)ceil($firstHalf / 2);
+        $w2 = max(0, $firstHalf - $w1);
+        $w3 = (int)ceil($secondHalf / 2);
+        $w4 = max(0, $secondHalf - $w3);
 
         return [
             'w1' => $w1,
@@ -948,14 +955,14 @@ class SamplingTargetEngineService
             'w3' => $w3,
             'w4' => $w4,
             'w5' => 0,
-            'total' => $perHalf * 2,
+            'total' => $monthlyTotal,
             'cso_modes' => ['w1' => 1, 'w2' => 1, 'w3' => 1, 'w4' => 1, 'w5' => 1],
         ];
     }
 
     /**
      * Resolve effective monthly target per evaluator from Under-Team 2-Week roster (T1 + T2),
-     * auto-upgrading legacy presets (197, 280, uncustomized 290/previous under_team*2) while preserving explicit custom targets.
+     * enforcing MIN_MONTHLY_TARGET_PER_QA (300) floor while scaling to 2x Under-Team CSO when > 300.
      */
     public static function resolveEffectiveTargetPolicy(SamplingPeriod $period, int $underTeamCount, bool $persist = true): array
     {
@@ -967,20 +974,22 @@ class SamplingTargetEngineService
         $policyUnderTeam = (int)($csoPolicy['under_team_per_2w'] ?? 0);
 
         $hasExplicitCustomFlag = !empty($csoPolicy['is_custom_target']);
-        $isLegacy280Or197 = in_array($weeklyTotal, [197, 280], true) || in_array($policyTarget, [197, 280], true);
+        $isLegacyPreset = in_array($weeklyTotal, [197, 280, 312, 370], true) || in_array($policyTarget, [197, 280, 312, 370], true);
+        $isBelowMinFloor = $weeklyTotal < self::MIN_MONTHLY_TARGET_PER_QA || ($policyTarget > 0 && $policyTarget < self::MIN_MONTHLY_TARGET_PER_QA);
         $isLegacySchemaUpgrade = ($csoPolicy['schema_mode'] ?? '') !== 'EQUAL_2X_2027';
         $isDefaultUnedited = !$hasExplicitCustomFlag && (
             empty($weekly)
             || $weeklyTotal <= 0
-            || $weeklyTotal === self::DEFAULT_TARGET_PER_QA
+            || $isLegacyPreset
+            || $isBelowMinFloor
             || $weeklyTotal === 290
-            || $weeklyTotal === 322
             || ($policyUnderTeam > 0 && $weeklyTotal === ($policyUnderTeam * 2))
-            || $weeklyTotal === ($effectiveUnderTeam * 2)
+            || ($policyUnderTeam > 0 && $weeklyTotal === max(self::MIN_MONTHLY_TARGET_PER_QA, $policyUnderTeam * 2))
+            || $weeklyTotal === max(self::MIN_MONTHLY_TARGET_PER_QA, $effectiveUnderTeam * 2)
             || $isLegacySchemaUpgrade
         );
 
-        if ($isLegacy280Or197 || $isDefaultUnedited) {
+        if ($isLegacyPreset || $isBelowMinFloor || $isDefaultUnedited) {
             $newWeekly = self::buildDefaultWeeklyTargetsForCount($effectiveUnderTeam);
             $targetTotal = (int)$newWeekly['total'];
             $newPolicy = array_merge($csoPolicy, [
@@ -1023,7 +1032,7 @@ class SamplingTargetEngineService
         }
 
         return [
-            'target_total' => max(1, $weeklyTotal),
+            'target_total' => max(self::MIN_MONTHLY_TARGET_PER_QA, $weeklyTotal),
             'under_team_count' => $effectiveUnderTeam,
             'weekly_quota_targets' => $weekly,
             'cso_sampling_policy' => array_merge($csoPolicy, [
@@ -1450,9 +1459,13 @@ class SamplingTargetEngineService
         $weeklyTargets = $resolvedPolicy['weekly_quota_targets'];
 
         $targetPerEvaluator = (int)($qaTargets->first()?->target_total ?? $resolvedPolicy['target_total']);
-        if ($targetPerEvaluator <= 0 || in_array($targetPerEvaluator, [197, 280], true)) {
+        if (
+            $targetPerEvaluator < self::MIN_MONTHLY_TARGET_PER_QA
+            || in_array($targetPerEvaluator, [197, 280, 370], true)
+        ) {
             $targetPerEvaluator = (int)$resolvedPolicy['target_total'];
         }
+        $targetPerEvaluator = max(self::MIN_MONTHLY_TARGET_PER_QA, $targetPerEvaluator);
 
         $mandatoryPerCso = (int)($qaTargets->first()?->mandatory_per_cso ?? ($csoPolicy['mandatory_per_cso'] ?? self::DEFAULT_MANDATORY_PER_CSO));
         if ($mandatoryPerCso <= 0) $mandatoryPerCso = self::DEFAULT_MANDATORY_PER_CSO;
@@ -1489,7 +1502,8 @@ class SamplingTargetEngineService
             'mandatory_per_cso' => $mandatoryPerCso,
             'optional_max_per_cso' => self::OPTIONAL_MAX_PER_CSO,
             'forbid_third' => true,
-            'sampling_density_per_cso' => $qaCount * $mandatoryPerCso,
+            'site_half_slots_per_cso' => self::MAX_SITE_SLOTS_PER_CSO_PER_HALF,
+            'sampling_density_per_cso' => ($qaCount > 0 ? min($qaCount, self::MAX_SITE_SLOTS_PER_CSO_PER_HALF) : self::MAX_SITE_SLOTS_PER_CSO_PER_HALF) * $mandatoryPerCso,
             'mandatory_per_qa' => $mandatoryPerQa,
             'additional_per_qa' => $additionalPerQa,
             'total_site_quota' => $totalSiteQuota,
@@ -1586,10 +1600,11 @@ class SamplingTargetEngineService
             $summaryS1[$s1Key] = ($summaryS1[$s1Key] ?? 0) + 1;
             $summaryS2[$s2Key] = ($summaryS2[$s2Key] ?? 0) + 1;
 
-            $t1Quota = (int)$agRows->sum(fn($r) => max(1, (int)($r->target_1_quota ?? 1)));
+            $siteHalfCap = self::MAX_SITE_SLOTS_PER_CSO_PER_HALF;
+            $t1Quota = $siteHalfCap;
             $t1Slot = (int)$agRows->sum(fn($r) => (int)($r->target_1_slot ?? 0));
             $t1Actual = (int)$agRows->sum(fn($r) => (int)($r->target_1_actual ?? 0));
-            $t2Quota = (int)$agRows->sum(fn($r) => max(1, (int)($r->target_2_quota ?? 1)));
+            $t2Quota = $siteHalfCap;
             $t2Slot = (int)$agRows->sum(fn($r) => (int)($r->target_2_slot ?? 0));
             $t2Actual = (int)$agRows->sum(fn($r) => (int)($r->target_2_actual ?? 0));
 

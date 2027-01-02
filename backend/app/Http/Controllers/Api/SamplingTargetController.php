@@ -345,6 +345,9 @@ class SamplingTargetController extends Controller
                         't2_locked' => $t2L,
                     ];
                 }
+                $siteHalfCap = SamplingTargetEngineService::MAX_SITE_SLOTS_PER_CSO_PER_HALF;
+                $t1Quota = $siteHalfCap;
+                $t2Quota = $siteHalfCap;
                 $tgt = $t1Quota + $t2Quota;
                 $slotTotal = $t1Slot + $t2Slot;
                 $act = $t1Actual + $t2Actual;
@@ -364,7 +367,7 @@ class SamplingTargetController extends Controller
                     'is_under_team' => $meta['is_under_team'],
                     'is_per_qa' => false,
                     'qa_count' => $rows->count(),
-                    'target_1_quota' => $t1Quota ?: $qaCount,
+                    'target_1_quota' => $t1Quota,
                     'target_1_slot' => $t1Slot,
                     'target_1_actual' => $t1Actual,
                     'target_1_locked' => $t1LockedCnt > 0,
@@ -372,7 +375,7 @@ class SamplingTargetController extends Controller
                     's1_locked_service' => $s1LockedSvc ?: null,
                     's1_service_locked_by' => $s1MetaRow?->s1_service_locked_by,
                     's1_service_locked_at' => $s1MetaRow?->s1_service_locked_at?->toIso8601String(),
-                    'target_2_quota' => $t2Quota ?: $qaCount,
+                    'target_2_quota' => $t2Quota,
                     'target_2_slot' => $t2Slot,
                     'target_2_actual' => $t2Actual,
                     'target_2_locked' => $t2LockedCnt > 0,
@@ -401,6 +404,7 @@ class SamplingTargetController extends Controller
             'total_cso' => $csoMatrix->count(),
             'summary' => [
                 'qa_count' => $qaTargets->count(),
+                'site_half_cso_quota' => SamplingTargetEngineService::MAX_SITE_SLOTS_PER_CSO_PER_HALF,
                 'under_team_count' => $underTeamTotal,
                 'external_count' => $externalTotal,
                 'total_operational_count' => $underTeamTotal + $externalTotal,

@@ -360,12 +360,12 @@ class UserController extends Controller
             if ($isQa) {
                 EvaluatorSampling::firstOrCreate(
                     ['evaluator_name' => $emp->name, 'period_month' => '2026-08'],
-                    ['type' => 'QA', 'quota' => 370, 'actual' => 0, 'avg_score' => 90.0, 'status' => 'Aktif']
+                    ['type' => 'QA', 'quota' => 300, 'actual' => 0, 'avg_score' => 90.0, 'status' => 'Aktif']
                 );
             } elseif ($isTrainer) {
                 EvaluatorSampling::firstOrCreate(
                     ['evaluator_name' => $emp->name, 'period_month' => '2026-08'],
-                    ['type' => 'Trainer', 'quota' => 370, 'actual' => 0, 'avg_score' => 90.0, 'status' => 'Aktif']
+                    ['type' => 'Trainer', 'quota' => 300, 'actual' => 0, 'avg_score' => 90.0, 'status' => 'Aktif']
                 );
             }
         }
