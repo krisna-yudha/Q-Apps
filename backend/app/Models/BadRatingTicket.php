@@ -14,9 +14,11 @@ class BadRatingTicket extends Model
     protected $guarded = ['id'];
 
     protected $casts = [
-        'transaction_date' => 'datetime',
-        'is_matched_sampling' => 'boolean',
-        'csat_rating' => 'integer',
+        'transaction_date'       => 'datetime',
+        'is_matched_sampling'    => 'boolean',
+        'is_priority_bad_rating' => 'boolean',
+        'is_eliminated_only'     => 'boolean',
+        'csat_rating'            => 'integer',
     ];
 
     public function samplingAssignment()

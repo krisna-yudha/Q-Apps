@@ -164,21 +164,30 @@ export const AutoDistribution = () => {
   const [ichatFileSizeText, setIchatFileSizeText] = useState('');
   const [ichatRows, setIchatRows] = useState([]);
 
-  // Slot 3: Bad Rating iChat (Low CSAT iChat - Acuan Eliminasi)
-  const [ichatBadRatingFile, setIchatBadRatingFile] = useState(null);
-  const [ichatBadRatingFileName, setIchatBadRatingFileName] = useState('');
-  const [ichatBadRatingFileSizeText, setIchatBadRatingFileSizeText] = useState('');
-  const [ichatBadRatingRows, setIchatBadRatingRows] = useState([]);
-  const [isDraggingIchatBadRating, setIsDraggingIchatBadRating] = useState(false);
-  const ichatBadRatingFileInputRef = useRef(null);
-
-  // SPV Bad Rating Monitor Modal State
+  // SPV Bad Rating Monitor Modal State (Google Spreadsheet Scraper & Pool Validation)
   const [spvBadRatingModalOpen, setSpvBadRatingModalOpen] = useState(false);
-  const [spvBadRatingList, setSpvBadRatingList] = useState([]);
   const [spvBadRatingLoading, setSpvBadRatingLoading] = useState(false);
-  const [spvBadRatingStats, setSpvBadRatingStats] = useState({ total_all: 0, total_matched: 0, total_unmatched: 0, total_ichat: 0 });
-  const [spvBadRatingChannelFilter, setSpvBadRatingChannelFilter] = useState('ALL');
   const [spvBadRatingSearch, setSpvBadRatingSearch] = useState('');
+  const [brSheetConfigured, setBrSheetConfigured] = useState(false);
+  const [brSheetShowConfig, setBrSheetShowConfig] = useState(false);
+  const [brSheetUrlInput, setBrSheetUrlInput] = useState('');
+  const [brSheetAuthMode, setBrSheetAuthMode] = useState('public_link');
+  const [brSheetApiKey, setBrSheetApiKey] = useState('');
+  const [brSheetSaJson, setBrSheetSaJson] = useState('');
+  const [brSheetHasApiKey, setBrSheetHasApiKey] = useState(false);
+  const [brSheetHasSaJson, setBrSheetHasSaJson] = useState(false);
+  const [brSheetWorkbookTitle, setBrSheetWorkbookTitle] = useState('');
+  const [brSheetTabs, setBrSheetTabs] = useState([]);
+  const [brSheetSelectedSlugs, setBrSheetSelectedSlugs] = useState([]);
+  const [brSheetYesterdayDate, setBrSheetYesterdayDate] = useState('');
+  const [brSheetLastSyncedAt, setBrSheetLastSyncedAt] = useState(null);
+  const [brSheetScrapedRows, setBrSheetScrapedRows] = useState([]);
+  const [brSheetSummary, setBrSheetSummary] = useState(null);
+  const [brSheetLastPoolSync, setBrSheetLastPoolSync] = useState(null);
+  const [brSheetDetecting, setBrSheetDetecting] = useState(false);
+  const [brSheetSaving, setBrSheetSaving] = useState(false);
+  const [brSheetSyncingPool, setBrSheetSyncingPool] = useState(false);
+  const [brSheetError, setBrSheetError] = useState('');
   const [realMonitEliminationKeys, setRealMonitEliminationKeys] = useState(null);
   const [dbBadRatingEliminationKeys, setDbBadRatingEliminationKeys] = useState(null);
 
@@ -3195,7 +3204,7 @@ export const AutoDistribution = () => {
   const executeTriMatching = (
     icrmData = icrmRows,
     ichatData = ichatRows,
-    badRatingIchatData = ichatBadRatingRows,
+    badRatingIchatData = [],
     eliminationKeys = realMonitEliminationKeys,
     targetDistributionDate = dailyTargetDate,
     dbBadKeys = dbBadRatingEliminationKeys
@@ -3393,6 +3402,35 @@ export const AutoDistribution = () => {
       ...(eliminationKeys?.ichat_ticket_ids || [])
     ].map(s => String(s).trim().toUpperCase()));
 
+    const priorityBadKeysSet = new Set();
+    if (dbBadKeys?.priority_bad_rating_keys) {
+      dbBadKeys.priority_bad_rating_keys.forEach(kRaw => {
+        if (!kRaw || String(kRaw).trim() === '-' || String(kRaw).trim().length < 3) return;
+        const u = String(kRaw).trim().toUpperCase();
+        priorityBadKeysSet.add(u);
+        const clean = u.replace(/[^A-Za-z0-9]/g, '');
+        if (clean && clean.length >= 3) priorityBadKeysSet.add(clean);
+      });
+    }
+
+    const checkPriorityBadRating = (item) => {
+      if (priorityBadKeysSet.size === 0) return false;
+      const keys = [
+        item.ticket_id, item.icrm_ticket_id, item.ichat_ticket_id,
+        item.no_transaksi, item.transaksi_id, item.idTiketCrm, item.id_tiket_crm,
+      ];
+      for (const rawK of keys) {
+        if (!rawK) continue;
+        const u = String(rawK).trim().toUpperCase();
+        if (!u || u === '-' || u.length < 3) continue;
+        const clean = u.replace(/[^A-Za-z0-9]/g, '');
+        if (priorityBadKeysSet.has(u) || (clean.length >= 3 && priorityBadKeysSet.has(clean))) {
+          return true;
+        }
+      }
+      return false;
+    };
+
     // Helper pengecekan eliminasi
     const checkElimination = (item) => {
       const tId = item.ticket_id ? String(item.ticket_id).trim().toUpperCase() : '';
@@ -3467,6 +3505,9 @@ export const AutoDistribution = () => {
 
       // Check 3: Validasi Ketat Tiket Human CSO Agent vs Alarm/Perangkat/Bot/NOC/NGAOSS
       // Tiket alarm/perangkat NOC/NGAOSS (awalan A...) & Botika tidak di-handle oleh CSO dan wajib dieliminasi dari antrean sampling
+      const isHumanInteractiveChat = item.tarikan_source === 'ICHAT'
+        || Boolean(item.ichat_ticket_id)
+        || String(item.source_file || '').toLowerCase().includes('conversation');
       const isAlarmTicket = (val) => {
         if (!val || val === '-') return false;
         const clean = String(val).trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -3474,17 +3515,18 @@ export const AutoDistribution = () => {
       };
       const hasNgaossId = (
         isAlarmTicket(tId) ||
-        isAlarmTicket(icrmId) ||
-        isAlarmTicket(item.source_ca) ||
-        isAlarmTicket(trxId) ||
-        isAlarmTicket(rawIcrmRefField) ||
-        hashtagRefTokens.some(tok => isAlarmTicket(tok))
+        (!isHumanInteractiveChat && (
+          isAlarmTicket(icrmId) ||
+          isAlarmTicket(item.source_ca) ||
+          isAlarmTicket(trxId) ||
+          isAlarmTicket(rawIcrmRefField) ||
+          hashtagRefTokens.some(tok => isAlarmTicket(tok))
+        ))
       );
 
       const rawAgentUpper = String(item.agent_name || item.raw_handling || item.penerimaLaporan || item.Agent || '').toUpperCase().trim();
       const summaryUpper = String(item.summary || item.notes || item.issue_description || item.isiLaporan || item.keluhan || '').toUpperCase();
       const channelUpper = String(item.channel || item.source_layanan || item.source_ca || item.namaSumber || '').toUpperCase();
-      const isHumanInteractiveChat = item.tarikan_source === 'ICHAT';
 
       const isNonHumanAgent = (
         !rawAgentUpper ||
@@ -3967,7 +4009,8 @@ export const AutoDistribution = () => {
           });
         }
       } else {
-        targetList.push(item);
+        const isPriorityBr = checkPriorityBadRating(item);
+        targetList.push(isPriorityBr ? { ...item, is_bad_rating: true, is_eliminated: false } : item);
       }
 
       // Register all keys so this ticket is NEVER duplicated
@@ -4918,7 +4961,7 @@ export const AutoDistribution = () => {
 
   // Backwards compatibility alias
   const executeDualMatching = (icrmData = []) => {
-    executeTriMatching(icrmData, ichatRows, ichatBadRatingRows, realMonitEliminationKeys);
+    executeTriMatching(icrmData, ichatRows, [], realMonitEliminationKeys);
   };
 
   // Handler Upload Slot 1: iCRM Retail (ListTicketingRetail 62 Kolom — Non-Digilive)
@@ -4938,7 +4981,8 @@ export const AutoDistribution = () => {
           return;
         }
         if (role === 'badrating_ichat') {
-          handleIchatBadRatingFile(file);
+          showToast('Upload report-satisfaction tidak lagi diperlukan. Bad Rating diolah melalui menu Monitoring Bad Rating (Google Spreadsheet).', 'warning');
+          setPreviewLoading(false);
           return;
         }
         if (role === 'ichat' && (!ichatFile || ichatRows.length === 0)) {
@@ -4947,7 +4991,7 @@ export const AutoDistribution = () => {
           setIchatFileSizeText((file.size / (1024 * 1024)).toFixed(2) + ' MB');
           setIchatRows(rows);
           showToast(`Berkas terdeteksi sebagai Tarikan iChat (${rows.length.toLocaleString('id-ID')} baris) dan dialihkan ke Slot 2.`);
-          executeTriMatching(icrmRows, rows, ichatBadRatingRows, realMonitEliminationKeys);
+          executeTriMatching(icrmRows, rows, [], realMonitEliminationKeys);
           return;
         }
 
@@ -4957,7 +5001,7 @@ export const AutoDistribution = () => {
         setIcrmRows(rows);
         showToast(`Berkas iCRM Non-Digilive (${rows.length.toLocaleString('id-ID')} baris) berhasil dimuat.`);
 
-        executeTriMatching(rows, ichatRows, ichatBadRatingRows, realMonitEliminationKeys);
+        executeTriMatching(rows, ichatRows, [], realMonitEliminationKeys);
       } catch (err) {
         setImportStatus({ type: 'error', message: 'Gagal membaca berkas iCRM: ' + err.message });
       } finally {
@@ -4984,7 +5028,8 @@ export const AutoDistribution = () => {
           return;
         }
         if (role === 'badrating_ichat') {
-          handleIchatBadRatingFile(file);
+          showToast('Upload report-satisfaction tidak lagi diperlukan. Bad Rating diolah melalui menu Monitoring Bad Rating (Google Spreadsheet).', 'warning');
+          setPreviewLoading(false);
           return;
         }
         if (role === 'icrm' && (!icrmFile || icrmRows.length === 0)) {
@@ -4993,7 +5038,7 @@ export const AutoDistribution = () => {
           setIcrmFileSizeText((file.size / (1024 * 1024)).toFixed(2) + ' MB');
           setIcrmRows(rows);
           showToast(`Berkas terdeteksi sebagai ListTicketingRetail dan dialihkan ke Slot 1.`);
-          executeTriMatching(rows, ichatRows, ichatBadRatingRows, realMonitEliminationKeys);
+          executeTriMatching(rows, ichatRows, [], realMonitEliminationKeys);
           return;
         }
 
@@ -5003,7 +5048,7 @@ export const AutoDistribution = () => {
         setIchatRows(rows);
         showToast(`Berkas iChat Digilive All (${rows.length.toLocaleString('id-ID')} percakapan) berhasil dimuat.`);
 
-        executeTriMatching(icrmRows, rows, ichatBadRatingRows, realMonitEliminationKeys);
+        executeTriMatching(icrmRows, rows, [], realMonitEliminationKeys);
       } catch (err) {
         setImportStatus({ type: 'error', message: 'Gagal membaca berkas iChat: ' + err.message });
       } finally {
@@ -5013,45 +5058,13 @@ export const AutoDistribution = () => {
     reader.readAsArrayBuffer(file);
   };
 
-  // Handler Upload Slot 3: Bad Rating iChat (Low CSAT iChat - Acuan Eliminasi)
-  const handleIchatBadRatingFile = (file) => {
-    if (!file) return;
-    setPreviewLoading(true);
-
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      try {
-        const buffer = e.target.result;
-        const rows = parseExcelBufferToRows(buffer, file.name);
-        const role = detectFileRole(file.name, rows);
-        if (role === 'omni_deprecated') {
-          showToast('Berkas Bad Rating Omni sudah tidak digunakan pada Q-Apps 2027. Unggah report-satisfaction (Bad Rating iChat).', 'error');
-          return;
-        }
-        setIchatBadRatingFile(file);
-        setIchatBadRatingFileName(file.name);
-        setIchatBadRatingFileSizeText((file.size / (1024 * 1024)).toFixed(2) + ' MB');
-        setIchatBadRatingRows(rows);
-        showToast(`Berkas Bad Rating iChat (${rows.length.toLocaleString('id-ID')} baris) berhasil dimuat sebagai acuan eliminasi.`);
-
-        executeTriMatching(icrmRows, ichatRows, rows, realMonitEliminationKeys);
-      } catch (err) {
-        setImportStatus({ type: 'error', message: 'Gagal membaca berkas Bad Rating iChat: ' + err.message });
-      } finally {
-        setPreviewLoading(false);
-      }
-    };
-    reader.readAsArrayBuffer(file);
-  };
-
-  // Multi-File Drop Handler (Formula 2027: iCRM Non-Digilive, iChat Digilive All, Bad Rating iChat)
+  // Multi-File Drop Handler (Formula 2027: iCRM Non-Digilive & iChat Digilive All)
   const handleMultiFileDrop = (fileList) => {
     if (!fileList || fileList.length === 0) return;
     const files = Array.from(fileList);
 
     let nextIcrm = icrmRows;
     let nextIchat = ichatRows;
-    let nextIchatBad = ichatBadRatingRows;
 
     let pendingReads = files.length;
     let skippedOmniCount = 0;
@@ -5065,11 +5078,7 @@ export const AutoDistribution = () => {
         if (detected === 'omni_deprecated') {
           skippedOmniCount++;
         } else if (detected === 'badrating_ichat') {
-          setIchatBadRatingFile(file);
-          setIchatBadRatingFileName(file.name);
-          setIchatBadRatingFileSizeText((file.size / (1024 * 1024)).toFixed(2) + ' MB');
-          setIchatBadRatingRows(rows);
-          nextIchatBad = rows;
+          showToast('Berkas report-satisfaction dilewati — Bad Rating kini diolah langsung dari Monitoring Bad Rating (Google Spreadsheet).', 'warning');
         } else if (detected === 'ichat') {
           setIchatFile(file);
           setIchatFileName(file.name);
@@ -5089,7 +5098,7 @@ export const AutoDistribution = () => {
           if (skippedOmniCount > 0) {
             showToast(`${skippedOmniCount} berkas Omni dilewati karena Omni tidak lagi digunakan pada Q-Apps 2027.`, 'warning');
           }
-          executeTriMatching(nextIcrm, nextIchat, nextIchatBad, realMonitEliminationKeys);
+          executeTriMatching(nextIcrm, nextIchat, [], realMonitEliminationKeys);
         }
       };
       reader.readAsArrayBuffer(file);
@@ -5306,44 +5315,14 @@ export const AutoDistribution = () => {
         }
       }
 
-      // Jika terdapat berkas Bad Rating iChat, sinkronkan eliminasi & penandaan bad rating ke backend
-      if (ichatBadRatingRows.length > 0) {
-        try {
-          // Filter ketat sesuai SOP: Hanya rating 1 - 2 dan Agen SMG murni (JKT / Jakarta / non-SMG disaring)
-          const isSmgAgent = (r, defaultSrc = 'ICHAT') => {
-            const rawAgent = r.namaAgen || r.Agent || r.agent || r.nama_agen || r.agent_name || '';
-            return validateAgentCode(rawAgent, 'CSO', defaultSrc).isValid;
-          };
-
-          const filteredIchatBad = ichatBadRatingRows.filter(r => {
-            const rawRat = r.rating ?? r.Rating ?? r.csat ?? r.CSAT ?? r.nilai ?? 0;
-            const rat = parseFloat(String(rawRat).replace(',', '.'));
-            return !isNaN(rat) && rat > 0 && rat <= 2 && isSmgAgent(r, 'ICHAT');
-          }).map(r => ({ ...r, source: 'ICHAT' }));
-
-          if (filteredIchatBad.length > 0) {
-            const badRes = await api.syncBadRatingElimination({
-              period: selectedMonth,
-              file_name_ichat: ichatBadRatingFileName || 'BadRating_iChat.xlsx',
-              bad_ratings: filteredIchatBad,
-              ichat_bad_ratings: filteredIchatBad
-            });
-            if (badRes?.success) {
-              console.log('Sinkronisasi eliminasi tiket Bad Rating iChat berhasil:', badRes);
-              fetchRealMonitoringKeys();
-            }
-          }
-        } catch (badErr) {
-          console.warn('Peringatan sinkronisasi Bad Rating:', badErr);
-        }
-      }
-
       setImportStatus({
         type: 'success',
-        message: `Berhasil menginjeksi ${rowsToInject.length.toLocaleString('id-ID')} tiket CRM & iChat Digilive All (tanpa Omni & Back Office)! Data siap didistribusikan.`
+        message: `Berhasil menginjeksi ${rowsToInject.length.toLocaleString('id-ID')} tiket iCRM Non-Digilive & iChat Digilive All ke pool! Lanjutkan pengolahan Bad Rating di menu Monitoring Bad Rating bila diperlukan.`
       });
 
-      showToast(`Injeksi ${rowsToInject.length.toLocaleString('id-ID')} tiket iCRM Non-Digilive & iChat Digilive All berhasil!`);
+      showToast(`Injeksi ${rowsToInject.length.toLocaleString('id-ID')} tiket iCRM & iChat berhasil!`);
+
+      fetchRealMonitoringKeys();
 
       // Auto-Refresh Bucket & Site Target
       fetchBucketTickets(1);
@@ -5375,10 +5354,6 @@ export const AutoDistribution = () => {
     setIchatFileName('');
     setIchatFileSizeText('');
     setIchatRows([]);
-    setIchatBadRatingFile(null);
-    setIchatBadRatingFileName('');
-    setIchatBadRatingFileSizeText('');
-    setIchatBadRatingRows([]);
     setMatchingResult({
       matched: [],
       sopBalanced: [],
@@ -5426,7 +5401,6 @@ export const AutoDistribution = () => {
     if (fileInputRef.current) fileInputRef.current.value = '';
     if (icrmFileInputRef.current) icrmFileInputRef.current.value = '';
     if (ichatFileInputRef.current) ichatFileInputRef.current.value = '';
-    if (ichatBadRatingFileInputRef.current) ichatBadRatingFileInputRef.current.value = '';
   };
 
   const fetchRealMonitoringKeys = async () => {
@@ -5450,22 +5424,160 @@ export const AutoDistribution = () => {
     return null;
   };
 
-  const fetchSpvBadRatingTickets = async (filterChannel = spvBadRatingChannelFilter, search = spvBadRatingSearch) => {
+  const applyBadRatingSheetPayload = (d = {}) => {
+    setBrSheetConfigured(Boolean(d.configured));
+    if (typeof d.spreadsheet_url === 'string' && d.spreadsheet_url) {
+      setBrSheetUrlInput(d.spreadsheet_url);
+    }
+    if (d.auth_mode) setBrSheetAuthMode(d.auth_mode);
+    setBrSheetHasApiKey(Boolean(d.has_api_key));
+    setBrSheetHasSaJson(Boolean(d.has_service_account));
+    if (d.workbook_title) setBrSheetWorkbookTitle(d.workbook_title);
+    if (Array.isArray(d.sheets)) setBrSheetTabs(d.sheets);
+    if (Array.isArray(d.selected_sheets)) setBrSheetSelectedSlugs(d.selected_sheets);
+    if (d.yesterday_date) setBrSheetYesterdayDate(d.yesterday_date);
+    setBrSheetLastSyncedAt(d.last_synced_at || null);
+    if (Array.isArray(d.scraped_rows)) setBrSheetScrapedRows(d.scraped_rows);
+    if (d.summary !== undefined) setBrSheetSummary(d.summary);
+    if (d.last_pool_sync !== undefined) setBrSheetLastPoolSync(d.last_pool_sync);
+  };
+
+  const fetchSpvBadRatingTickets = async () => {
     setSpvBadRatingLoading(true);
+    setBrSheetError('');
     try {
-      const params = {};
-      if (filterChannel && filterChannel !== 'ALL') params.channel = filterChannel;
-      if (search) params.search = search;
-      const res = await api.getBadRatingTickets(params);
-      if (res?.success) {
-        setSpvBadRatingList(res.data?.data || res.data || []);
-        if (res.stats) setSpvBadRatingStats(res.stats);
+      const res = await api.getBadRatingSheetSettings();
+      if (res?.success && res.data) {
+        applyBadRatingSheetPayload(res.data);
+        if (!res.data.configured) {
+          setBrSheetShowConfig(true);
+        }
       }
     } catch (err) {
-      console.error('Gagal memuat monitoring Bad Rating:', err);
-      showToast('Gagal memuat data Bad Rating: ' + (err.message || 'Error'));
+      setBrSheetError(err.response?.data?.message || err.message || 'Gagal memuat pengaturan Monitoring Bad Rating.');
     } finally {
       setSpvBadRatingLoading(false);
+    }
+  };
+
+  const handleDetectBadRatingSheets = async () => {
+    if (!brSheetUrlInput.trim()) {
+      setBrSheetError('Masukkan Link / URL Google Spreadsheet terlebih dahulu.');
+      return;
+    }
+    setBrSheetDetecting(true);
+    setBrSheetError('');
+    try {
+      const res = await api.detectBadRatingSheets({
+        spreadsheet_url: brSheetUrlInput.trim(),
+        auth_mode: brSheetAuthMode,
+        api_key: brSheetApiKey.trim() || undefined,
+        service_account_json: brSheetSaJson.trim() || undefined,
+      });
+      if (res?.success && res.data) {
+        setBrSheetWorkbookTitle(res.data.workbook_title || 'Google Spreadsheet');
+        const detectedTabs = res.data.sheets || [];
+        setBrSheetTabs(detectedTabs);
+        const preSelected = detectedTabs.filter(t => t.is_selected).map(t => t.sheet_slug);
+        setBrSheetSelectedSlugs(preSelected.length > 0 ? preSelected : (detectedTabs[0] ? [detectedTabs[0].sheet_slug] : []));
+        showToast(res.message || 'Sheet berhasil dideteksi!');
+      }
+    } catch (err) {
+      setBrSheetError(err.response?.data?.message || err.message || 'Gagal mendeteksi sheet workbook.');
+    } finally {
+      setBrSheetDetecting(false);
+    }
+  };
+
+  const handleSaveAndScrapeBadRating = async () => {
+    if (!brSheetUrlInput.trim()) {
+      setBrSheetError('Link Google Spreadsheet wajib diisi.');
+      return;
+    }
+    setBrSheetSaving(true);
+    setBrSheetError('');
+    try {
+      const res = await api.saveBadRatingSheetSettings({
+        spreadsheet_url: brSheetUrlInput.trim(),
+        auth_mode: brSheetAuthMode,
+        api_key: brSheetApiKey.trim() || undefined,
+        service_account_json: brSheetSaJson.trim() || undefined,
+        selected_sheets: brSheetSelectedSlugs,
+        auto_scrape: true,
+      });
+      if (res?.success && res.data) {
+        setBrSheetConfigured(true);
+        setBrSheetShowConfig(false);
+        setBrSheetApiKey('');
+        setBrSheetSaJson('');
+        applyBadRatingSheetPayload({ ...res.data, configured: true });
+        showToast(res.message || 'Konfigurasi disimpan & scraping berhasil!');
+      }
+    } catch (err) {
+      setBrSheetError(err.response?.data?.message || err.message || 'Gagal menyimpan & scraping Google Spreadsheet.');
+    } finally {
+      setBrSheetSaving(false);
+    }
+  };
+
+  const handleRefreshBadRatingSheet = async () => {
+    setSpvBadRatingLoading(true);
+    setBrSheetError('');
+    try {
+      const res = await api.refreshBadRatingSheet({});
+      if (res?.success && res.data) {
+        applyBadRatingSheetPayload({ ...res.data, configured: true });
+        showToast(res.message || 'Data Bad Rating H-1 diperbarui.');
+      }
+    } catch (err) {
+      setBrSheetError(err.response?.data?.message || err.message || 'Gagal refresh scraping Bad Rating.');
+    } finally {
+      setSpvBadRatingLoading(false);
+    }
+  };
+
+  const handleSyncBadRatingToPool = async () => {
+    setBrSheetSyncingPool(true);
+    setBrSheetError('');
+    try {
+      const res = await api.syncBadRatingSheetToPool({
+        period: selectedMonth,
+        force_refresh: true,
+      });
+      if (res?.success && res.data) {
+        applyBadRatingSheetPayload({ ...res.data, configured: true });
+        fetchRealMonitoringKeys();
+        fetchBucketTickets(1);
+        fetchSiteSummary();
+        window.dispatchEvent(new CustomEvent('digiqa:data_refresh'));
+        showToast(res.message || 'Tiket Bad Rating berhasil divalidasi & diinjek ke pool!');
+      }
+    } catch (err) {
+      setBrSheetError(err.response?.data?.message || err.message || 'Gagal memvalidasi & menginjek Bad Rating ke pool.');
+    } finally {
+      setBrSheetSyncingPool(false);
+    }
+  };
+
+  const handleDisconnectBadRatingSheet = async () => {
+    const ok = await showConfirm('Putuskan koneksi Google Spreadsheet Monitoring Bad Rating saat ini?', {
+      title: 'Putuskan Link Spreadsheet',
+      confirmText: 'Ya, Putuskan',
+      type: 'warning',
+    });
+    if (!ok) return;
+    try {
+      await api.disconnectBadRatingSheet();
+      setBrSheetConfigured(false);
+      setBrSheetShowConfig(true);
+      setBrSheetTabs([]);
+      setBrSheetSelectedSlugs([]);
+      setBrSheetScrapedRows([]);
+      setBrSheetSummary(null);
+      setBrSheetLastPoolSync(null);
+      showToast('Koneksi Spreadsheet Bad Rating diputuskan.');
+    } catch (err) {
+      setBrSheetError(err.response?.data?.message || err.message || 'Gagal memutuskan koneksi.');
     }
   };
 
@@ -9245,14 +9357,6 @@ export const AutoDistribution = () => {
                 onChange={(e) => e.target.files?.[0] && handleIchatFile(e.target.files[0])}
                 className="hidden"
               />
-              <input
-                ref={ichatBadRatingFileInputRef}
-                type="file"
-                accept=".xlsx, .xls, .csv"
-                onClick={(e) => { e.target.value = null; }}
-                onChange={(e) => e.target.files?.[0] && handleIchatBadRatingFile(e.target.files[0])}
-                className="hidden"
-              />
 
               {/* Unified Drag-and-Drop Area */}
               <div
@@ -9279,14 +9383,14 @@ export const AutoDistribution = () => {
                   Tarik &amp; lepas berkas ke sini, atau <span className="text-blue-600 underline">pilih dari perangkat</span>
                 </p>
                 <p className="text-[11px] text-slate-400 mt-0.5">
-                  Format .xlsx, .xls, atau .csv (Ticket iCRM Non-Digilive, Ticket iChat Digilive All, Bad Rating iChat)
+                  Format .xlsx, .xls, atau .csv (Ticket iCRM Non-Digilive &amp; Ticket iChat Digilive All)
                 </p>
               </div>
 
-              {/* Structured 3-Slot Kelengkapan Berkas List (Omni dihapus per Formula 2027 Poin 10) */}
+              {/* Structured 2-Slot Kelengkapan Berkas List (Bad Rating diambil via Monitoring Bad Rating Spreadsheet) */}
               {(() => {
-                const uploadedFilesCount = [icrmFile, ichatFile, ichatBadRatingFile].filter(Boolean).length;
-                const uploadPercent = Math.round((uploadedFilesCount / 3) * 100);
+                const uploadedFilesCount = [icrmFile, ichatFile].filter(Boolean).length;
+                const uploadPercent = Math.round((uploadedFilesCount / 2) * 100);
 
                 const slotItems = [
                   {
@@ -9303,7 +9407,7 @@ export const AutoDistribution = () => {
                       setIcrmFileName('');
                       setIcrmFileSizeText('');
                       setIcrmRows([]);
-                      executeTriMatching([], ichatRows, ichatBadRatingRows, realMonitEliminationKeys);
+                      executeTriMatching([], ichatRows, [], realMonitEliminationKeys);
                     }
                   },
                   {
@@ -9320,24 +9424,7 @@ export const AutoDistribution = () => {
                       setIchatFileName('');
                       setIchatFileSizeText('');
                       setIchatRows([]);
-                      executeTriMatching(icrmRows, [], ichatBadRatingRows, realMonitEliminationKeys);
-                    }
-                  },
-                  {
-                    slotNum: 3,
-                    title: 'Bad Rating iChat',
-                    desc: 'report-satisfaction — Low CSAT iChat (Rating 1 - 2, Acuan Eliminasi)',
-                    file: ichatBadRatingFile,
-                    fileName: ichatBadRatingFileName,
-                    fileSizeText: ichatBadRatingFileSizeText,
-                    rows: ichatBadRatingRows,
-                    inputRef: ichatBadRatingFileInputRef,
-                    onRemove: () => {
-                      setIchatBadRatingFile(null);
-                      setIchatBadRatingFileName('');
-                      setIchatBadRatingFileSizeText('');
-                      setIchatBadRatingRows([]);
-                      executeTriMatching(icrmRows, ichatRows, [], realMonitEliminationKeys);
+                      executeTriMatching(icrmRows, [], [], realMonitEliminationKeys);
                     }
                   }
                 ];
@@ -9348,7 +9435,7 @@ export const AutoDistribution = () => {
                       <div className="flex items-center gap-2">
                         <span className="font-semibold text-slate-800">Daftar Berkas Tarikan 2027</span>
                         <span className="text-slate-400">•</span>
-                        <span className="text-slate-500 font-medium">{uploadedFilesCount} dari 3 berkas terunggah</span>
+                        <span className="text-slate-500 font-medium">{uploadedFilesCount} dari 2 berkas terunggah</span>
                       </div>
                       {uploadedFilesCount > 0 && (
                         <div className="flex items-center gap-2">
@@ -9420,8 +9507,8 @@ export const AutoDistribution = () => {
                 );
               })()}
 
-              {/* Matching & Elimination KPI Strip (6 Clean Cards — Tanpa Omni) */}
-              {(icrmFile || ichatFile || ichatBadRatingFile) && (
+              {/* Matching & Elimination KPI Strip (Clean Cards — Bad Rating diolah via Monitoring Bad Rating Sheet) */}
+              {(icrmFile || ichatFile) && (
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs">
                   <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200">
                     <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">iCRM Non-Digilive</span>
@@ -9662,12 +9749,12 @@ export const AutoDistribution = () => {
                               {previewFilterTab === 'sop_balanced' && (
                                 <span className="text-emerald-700 font-semibold flex items-center gap-1">
                                   <CheckCircle2 className="w-3.5 h-3.5" />
-                                  Target Rekomendasi (50% iChat + 50% Omni + 6 Kanal iCRM)
+                                  Siap Injeksi Pool Bersama (iCRM Non-Digilive &amp; iChat Digilive All)
                                 </span>
                               )}
                               {previewFilterTab === 'eliminated_bad_rating' && (
                                 <span className="text-amber-700 font-semibold">
-                                  ⚠️ Dieliminasi dari Sampling karena kepuasan rendah (CSAT 1 - 2)
+                                  ⚠️ Dieliminasi dari Sampling (Sudah Disampling QA / Non-Pelayanan CSO)
                                 </span>
                               )}
                               {previewFilterTab === 'eliminated_real_monit' && (
@@ -9677,7 +9764,7 @@ export const AutoDistribution = () => {
                               )}
                               {previewFilterTab === 'eliminated_alarm' && (
                                 <span className="text-rose-700 font-semibold">
-                                  🚨 Dieliminasi dari Sampling: Tiket NGAOSS/Alarm iCRM (Awalan A...) tidak di-handle oleh CSO
+                                  🚨 Dieliminasi dari Sampling: Tiket NGAOSS/Alarm iCRM / Bot tidak di-handle oleh CSO
                                 </span>
                               )}
                               {previewFilterTab === 'eliminated_date' && (
@@ -9989,8 +10076,8 @@ export const AutoDistribution = () => {
                                             </td>
                                             <td className="py-2 px-3 text-center whitespace-nowrap">
                                               {row.is_bad_rating ? (
-                                                <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
-                                                  Dieliminasi: Bad Rating
+                                                <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold border ${row.is_eliminated ? 'bg-amber-100 text-amber-900 border-amber-300' : 'bg-rose-100 text-rose-800 border-rose-300'}`}>
+                                                  {row.is_eliminated ? 'Dieliminasi: Bad Rating' : 'Prioritas Bad Rating'}
                                                 </span>
                                               ) : row.is_real_monit ? (
                                                 <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-indigo-100 text-indigo-900 border border-indigo-300">
@@ -10293,7 +10380,7 @@ export const AutoDistribution = () => {
                     <button
                       type="button"
                       onClick={resetImport}
-                      disabled={importing || (!icrmFile && !ichatFile && !ichatBadRatingFile)}
+                      disabled={importing || (!icrmFile && !ichatFile)}
                       className="px-3 py-2 rounded-xl text-xs font-bold text-slate-500 hover:text-rose-600 hover:bg-slate-100 cursor-pointer disabled:opacity-30 transition flex items-center gap-1.5"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
@@ -10357,196 +10444,376 @@ export const AutoDistribution = () => {
               document.body
             )}
 
-            {/* 1.1 Modal SPV: Monitoring Tiket Bad Rating iChat */}
+            {/* 1.1 Modal SPV: Monitoring Bad Rating (Google Spreadsheet Scraper & Validasi Pool Digilive) */}
             {spvBadRatingModalOpen && createPortal(
               <div className="fixed inset-0 top-0 left-0 right-0 bottom-0 w-screen h-screen min-h-[100dvh] z-[99999] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/75 backdrop-blur-xs animate-in fade-in duration-150">
-                <div className="bg-white rounded-t-3xl sm:rounded-3xl max-w-5xl w-full max-h-[94dvh] sm:max-h-[92vh] shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
+                <div className="bg-white rounded-t-3xl sm:rounded-3xl max-w-6xl w-full max-h-[94dvh] sm:max-h-[92vh] shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
                   {/* Modal Header */}
-                  <div className="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between shrink-0 bg-white">
-                    <div className="flex items-center gap-2.5">
-                      <div className="p-2.5 rounded-2xl bg-amber-50 text-amber-800 border border-amber-200 shadow-2xs">
-                        <Ban className="w-5 h-5 text-amber-700" />
+                  <div className="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between gap-3 shrink-0 bg-white">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="p-2.5 rounded-2xl bg-amber-50 text-amber-800 border border-amber-200 shadow-2xs shrink-0">
+                        <FileSpreadsheet className="w-5 h-5 text-amber-700" />
                       </div>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <h3 className="font-bold text-slate-900 text-sm sm:text-base">
-                            Monitoring Tiket Bad Rating (iChat Digilive All)
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h3 className="font-bold text-slate-900 text-sm sm:text-base truncate">
+                            Monitoring Bad Rating — Scraper Spreadsheet
                           </h3>
                           <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
                             Supervisor Mutu
                           </span>
+                          {brSheetYesterdayDate && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-800 border border-blue-200">
+                              Tanggal Wajib H-1: {brSheetYesterdayDate}
+                            </span>
+                          )}
                         </div>
-                        <p className="text-[11px] text-slate-500 mt-0.5">
-                          Tiket Low CSAT yang dieliminasi dari sampling QA untuk pemantauan tindak lanjut dan penandaan evaluasi CSO.
+                        <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                          Filter otomatis: Tanggal Kemaren ({brSheetYesterdayDate || 'H-1'}) • Status Advice &quot;Pelayanan CSO&quot; • QA Sampling Kosong → Didahulukan di Digilive.
                         </p>
                       </div>
                     </div>
                     <button
                       type="button"
                       onClick={() => setSpvBadRatingModalOpen(false)}
-                      className="p-2 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer transition"
+                      className="p-2 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer transition shrink-0"
                     >
                       <X className="w-5 h-5" />
                     </button>
                   </div>
 
                   {/* Modal Body */}
-                  <div className="p-4 sm:p-6 overflow-y-auto space-y-4 flex-1">
-                    {/* KPI Metrics */}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                      <div className="p-3 bg-white rounded-xl border border-slate-200 shadow-2xs">
-                        <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Total Bad Rating</span>
-                        <div className="text-lg font-black text-slate-900 mt-0.5">{spvBadRatingStats.total_all || 0}</div>
-                        <span className="text-[9.5px] text-slate-400">iChat (Low CSAT 1–2)</span>
-                      </div>
-                      <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 shadow-2xs">
-                        <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider block">Teridentifikasi di QA</span>
-                        <div className="text-lg font-black text-emerald-900 mt-0.5">{spvBadRatingStats.total_matched || 0}</div>
-                        <span className="text-[9.5px] text-emerald-700 font-medium">Masuk Catatan Evaluasi</span>
-                      </div>
-                      <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 shadow-2xs">
-                        <span className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">Belum Disampling</span>
-                        <div className="text-lg font-black text-slate-800 mt-0.5">{spvBadRatingStats.total_unmatched || 0}</div>
-                        <span className="text-[9.5px] text-slate-400">Dieliminasi Otomatis</span>
-                      </div>
-                      <div className="p-3 bg-sky-50 rounded-xl border border-sky-200 shadow-2xs">
-                        <span className="text-[10px] font-bold text-sky-800 uppercase tracking-wider block">Bad Rating iChat</span>
-                        <div className="text-lg font-black text-sky-900 mt-0.5">{spvBadRatingStats.total_ichat || 0}</div>
-                        <span className="text-[9.5px] text-sky-700">Live Chat &amp; Medsos iChat</span>
-                      </div>
-                    </div>
-
-                    {/* Filter Toolbar */}
-                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 p-3 bg-slate-50 rounded-xl border border-slate-200">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-bold text-slate-700">Filter Kanal:</span>
-                        <select
-                          value={spvBadRatingChannelFilter}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setSpvBadRatingChannelFilter(val);
-                            fetchSpvBadRatingTickets(val, spvBadRatingSearch);
-                          }}
-                          className="p-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold focus:ring-1 focus:ring-amber-500 focus:outline-hidden"
-                        >
-                          <option value="ALL">Semua Kanal</option>
-                          <option value="ICHAT">iChat</option>
-                        </select>
+                  <div className="p-4 sm:p-5 overflow-y-auto space-y-3.5 flex-1 bg-slate-50/50">
+                    {/* Action & Controls Bar */}
+                    <div className="flex flex-wrap items-center justify-between gap-2.5 p-3 bg-white rounded-2xl border border-slate-200 shadow-2xs">
+                      <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => fetchSpvBadRatingTickets(spvBadRatingChannelFilter, spvBadRatingSearch)}
-                          className="p-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-bold cursor-pointer transition flex items-center gap-1 shadow-2xs"
+                          onClick={() => setBrSheetShowConfig(prev => !prev)}
+                          className={`px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer transition flex items-center gap-1.5 shadow-2xs ${brSheetShowConfig
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-200'
+                            }`}
                         >
-                          <RefreshCw className={`w-3.5 h-3.5 ${spvBadRatingLoading ? 'animate-spin text-amber-600' : ''}`} />
-                          <span>Segarkan</span>
+                          <Sliders className="w-3.5 h-3.5" />
+                          <span>{brSheetConfigured ? 'Setting Link & Sheet' : 'Hubungkan Link Spreadsheet'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={handleRefreshBadRatingSheet}
+                          disabled={!brSheetConfigured || spvBadRatingLoading}
+                          className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-800 border border-slate-200 text-xs font-bold cursor-pointer transition flex items-center gap-1.5 shadow-2xs"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${spvBadRatingLoading ? 'animate-spin text-blue-600' : 'text-blue-600'}`} />
+                          <span>{spvBadRatingLoading ? 'Scraping...' : 'Refresh'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={handleSyncBadRatingToPool}
+                          disabled={!brSheetConfigured || brSheetSyncingPool || spvBadRatingLoading}
+                          className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer transition flex items-center gap-1.5 shadow-xs"
+                          title="Validasi tiket Bad Rating terhadap pool iChat yang sudah diupload & injek ke pool prioritas Digilive"
+                        >
+                          {brSheetSyncingPool ? (
+                            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Database className="w-3.5 h-3.5" />
+                          )}
+                          <span>{brSheetSyncingPool ? 'Memvalidasi Pool...' : 'Validasi & Injek ke Pool'}</span>
                         </button>
                       </div>
 
-                      <div className="relative">
+                      <div className="relative flex-1 sm:flex-initial">
                         <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                         <input
                           type="text"
-                          placeholder="Cari tiket / agent / transaksi..."
+                          placeholder="Cari ID Chat / iCRM / CSO / Kondisi..."
                           value={spvBadRatingSearch}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setSpvBadRatingSearch(val);
-                            fetchSpvBadRatingTickets(spvBadRatingChannelFilter, val);
-                          }}
-                          className="pl-8 pr-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs focus:ring-1 focus:ring-amber-500 focus:outline-hidden w-full sm:w-64"
+                          onChange={(e) => setSpvBadRatingSearch(e.target.value)}
+                          className="pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-1 focus:ring-blue-500 focus:bg-white focus:outline-hidden w-full sm:w-64"
                         />
                       </div>
                     </div>
 
-                    {/* Bad Rating Table */}
-                    <div className="bg-white rounded-xl border border-slate-200 max-h-80 overflow-y-auto overflow-x-auto shadow-2xs">
-                      <table className="w-full text-[11px] text-left border-collapse">
-                        <thead className="bg-slate-100 text-slate-800 sticky top-0 z-20 font-bold border-b border-slate-300">
-                          <tr>
-                            <th className="py-2.5 px-3 text-center whitespace-nowrap w-10">No</th>
-                            <th className="py-2.5 px-3 whitespace-nowrap min-w-[130px]">ID Tiket / Ref</th>
-                            <th className="py-2.5 px-3 whitespace-nowrap min-w-[140px]">No Transaksi / IDPEL</th>
-                            <th className="py-2.5 px-3 whitespace-nowrap min-w-[110px]">Kanal</th>
-                            <th className="py-2.5 px-3 whitespace-nowrap min-w-[150px]">Nama CSO (Agent)</th>
-                            <th className="py-2.5 px-3 text-center whitespace-nowrap min-w-[90px]">CSAT Rating</th>
-                            <th className="py-2.5 px-3 whitespace-nowrap min-w-[200px]">Alasan Bad Rating</th>
-                            <th className="py-2.5 px-3 text-center whitespace-nowrap min-w-[130px]">Status Sampling QA</th>
-                            <th className="py-2.5 px-3 whitespace-nowrap min-w-[140px]">Evaluator QA</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100 font-medium bg-white">
-                          {spvBadRatingLoading ? (
-                            <tr>
-                              <td colSpan="9" className="py-12 text-center text-slate-400">
-                                <RefreshCw className="w-5 h-5 animate-spin mx-auto mb-1.5 text-amber-600" />
-                                <span>Memuat data tiket Bad Rating...</span>
-                              </td>
-                            </tr>
-                          ) : spvBadRatingList.length === 0 ? (
-                            <tr>
-                              <td colSpan="9" className="py-10 text-center text-slate-400">
-                                Belum ada data tiket Bad Rating yang tercatat atau cocok dengan pencarian.
-                              </td>
-                            </tr>
-                          ) : (
-                            spvBadRatingList.map((item, idx) => (
-                              <tr key={item.id || idx} className="hover:bg-amber-50/40 transition">
-                                <td className="py-2 px-3 text-center text-slate-400 whitespace-nowrap">{idx + 1}</td>
-                                <td className="py-2 px-3 font-mono font-bold text-slate-900 whitespace-nowrap">
-                                  <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200">
-                                    #{item.ticket_id || '-'}
-                                  </span>
-                                </td>
-                                <td className="py-2 px-3 font-mono text-slate-700 whitespace-nowrap">
-                                  {item.no_transaksi || item.customer_idpel || '-'}
-                                </td>
-                                <td className="py-2 px-3 whitespace-nowrap">
-                                  <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${item.channel === 'ICHAT'
-                                    ? 'bg-sky-100 text-sky-800 border border-sky-300'
-                                    : 'bg-purple-100 text-purple-800 border border-purple-300'
-                                    }`}>
-                                    {item.channel}
-                                  </span>
-                                </td>
-                                <td className="py-2 px-3 font-bold text-slate-800 whitespace-nowrap">
-                                  {item.agent_name || '-'}
-                                </td>
-                                <td className="py-2 px-3 text-center whitespace-nowrap">
-                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300">
-                                    ★ {item.csat_rating || '1'}
-                                  </span>
-                                </td>
-                                <td className="py-2 px-3 text-slate-600 min-w-[200px]">
-                                  <div className="truncate max-w-[260px]" title={item.reason || item.notes}>
-                                    {item.reason || item.notes || 'Low CSAT'}
-                                  </div>
-                                </td>
-                                <td className="py-2 px-3 text-center whitespace-nowrap">
-                                  {item.is_matched ? (
-                                    <span className="px-2 py-0.5 rounded-full text-[9.5px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                                      Teridentifikasi di QA
-                                    </span>
-                                  ) : (
-                                    <span className="px-2 py-0.5 rounded-full text-[9.5px] font-medium bg-slate-100 text-slate-600 border border-slate-200">
-                                      Dieleminasi (Belum Sampling)
-                                    </span>
-                                  )}
-                                </td>
-                                <td className="py-2 px-3 text-slate-700 whitespace-nowrap">
-                                  {item.qa_evaluator || '-'}
-                                </td>
-                              </tr>
-                            ))
+                    {/* Error Alert */}
+                    {brSheetError && (
+                      <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                        <span className="font-medium">{brSheetError}</span>
+                      </div>
+                    )}
+
+                    {/* Customise Link & Sheet Selector Panel (SPV Only) */}
+                    {brSheetShowConfig && (
+                      <div className="p-4 bg-white rounded-2xl border border-slate-200 shadow-xs space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <Link2 className="w-4 h-4 text-blue-600" />
+                            <h4 className="text-xs font-bold text-slate-900">
+                              Kustomisasi Link Google Spreadsheet &amp; Pemilihan Sheet Bad Rating
+                            </h4>
+                          </div>
+                          {brSheetConfigured && (
+                            <button
+                              type="button"
+                              onClick={handleDisconnectBadRatingSheet}
+                              className="text-[11px] font-semibold text-rose-600 hover:text-rose-700 hover:bg-rose-50 px-2.5 py-1 rounded-lg cursor-pointer transition flex items-center gap-1"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Putuskan Link</span>
+                            </button>
                           )}
-                        </tbody>
-                      </table>
-                    </div>
+                        </div>
+
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <input
+                            type="text"
+                            value={brSheetUrlInput}
+                            onChange={(e) => setBrSheetUrlInput(e.target.value)}
+                            placeholder="https://docs.google.com/spreadsheets/d/.../edit?gid=..."
+                            className="flex-1 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-xs focus:ring-1 focus:ring-blue-500 focus:outline-hidden font-mono"
+                          />
+                          <select
+                            value={brSheetAuthMode}
+                            onChange={(e) => setBrSheetAuthMode(e.target.value)}
+                            className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 focus:ring-1 focus:ring-blue-500 focus:outline-hidden"
+                          >
+                            <option value="public_link">Share Link (CSV / XLSX Otomatis)</option>
+                            <option value="api_key">Google Sheets API Key</option>
+                            <option value="service_account">Service Account JSON</option>
+                            <option value="apps_script_json">Apps Script JSON URL</option>
+                          </select>
+                          <button
+                            type="button"
+                            onClick={handleDetectBadRatingSheets}
+                            disabled={brSheetDetecting}
+                            className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer transition flex items-center justify-center gap-1.5 whitespace-nowrap shadow-2xs"
+                          >
+                            {brSheetDetecting ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                            <span>{brSheetDetecting ? 'Mendeteksi...' : 'Deteksi Sheet'}</span>
+                          </button>
+                        </div>
+
+                        {brSheetAuthMode === 'api_key' && (
+                          <input
+                            type="password"
+                            value={brSheetApiKey}
+                            onChange={(e) => setBrSheetApiKey(e.target.value)}
+                            placeholder={brSheetHasApiKey ? 'API Key tersimpan (kosongkan jika tidak mengubah)' : 'Masukkan Google Sheets API Key...'}
+                            className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs focus:ring-1 focus:ring-blue-500 focus:outline-hidden"
+                          />
+                        )}
+
+                        {brSheetAuthMode === 'service_account' && (
+                          <textarea
+                            rows={3}
+                            value={brSheetSaJson}
+                            onChange={(e) => setBrSheetSaJson(e.target.value)}
+                            placeholder={brSheetHasSaJson ? 'Service Account JSON tersimpan (kosongkan jika tidak mengubah)' : 'Tempel JSON Service Account Google Cloud...'}
+                            className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-mono focus:ring-1 focus:ring-blue-500 focus:outline-hidden"
+                          />
+                        )}
+
+                        {/* Sheet Selector */}
+                        {brSheetTabs.length > 0 && (
+                          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-bold text-slate-700">
+                                Pilih Sheet untuk Discraping ({brSheetWorkbookTitle || 'Workbook'} • {brSheetSelectedSlugs.length} dipilih):
+                              </span>
+                              <span className="text-[10px] text-slate-500">
+                                Centang sheet berisi data Bad Rating (mis. SMG)
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              {brSheetTabs.map((tab) => {
+                                const isChecked = brSheetSelectedSlugs.includes(tab.sheet_slug);
+                                return (
+                                  <button
+                                    key={tab.sheet_slug}
+                                    type="button"
+                                    onClick={() => {
+                                      setBrSheetSelectedSlugs(prev =>
+                                        prev.includes(tab.sheet_slug)
+                                          ? prev.filter(s => s !== tab.sheet_slug)
+                                          : [...prev, tab.sheet_slug]
+                                      );
+                                    }}
+                                    className={`px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer transition flex items-center gap-1.5 ${isChecked
+                                      ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
+                                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                                      }`}
+                                  >
+                                    {isChecked && <Check className="w-3 h-3" />}
+                                    <span>{tab.sheet_name}</span>
+                                    {tab.gid && <span className={`text-[10px] font-mono ${isChecked ? 'text-blue-100' : 'text-slate-400'}`}>#{tab.gid}</span>}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="flex items-center justify-end gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => setBrSheetShowConfig(false)}
+                            className="px-3.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 text-xs font-semibold cursor-pointer transition"
+                          >
+                            Tutup Setting
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleSaveAndScrapeBadRating}
+                            disabled={brSheetSaving || !brSheetUrlInput.trim()}
+                            className="px-4 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer transition flex items-center gap-1.5 shadow-2xs"
+                          >
+                            {brSheetSaving && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                            <span>{brSheetSaving ? 'Menyimpan & Scraping...' : 'Simpan & Scraping Sekarang'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Compact Info & Scraping Summary Strip */}
+                    {brSheetConfigured && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 bg-white rounded-xl border border-slate-200 text-[11px]">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-slate-800">{brSheetWorkbookTitle || 'Google Spreadsheet'}</span>
+                          <span className="text-slate-300">•</span>
+                          <span className="text-slate-600">
+                            Sheet: <strong className="text-slate-900">{brSheetTabs.filter(t => brSheetSelectedSlugs.includes(t.sheet_slug)).map(t => t.sheet_name).join(', ') || '-'}</strong>
+                          </span>
+                          {brSheetSummary && (
+                            <>
+                              <span className="text-slate-300">•</span>
+                              <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-900 border border-amber-200 font-bold">
+                                Lolos Pelayanan CSO &amp; QA Kosong: {brSheetSummary.eligible_pelayanan_cso || 0}
+                              </span>
+                              <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium">
+                                Sudah QA Sampling (Diblokir): {brSheetSummary.yesterday_already_sampled || 0}
+                              </span>
+                              <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-medium">
+                                Non-Pelayanan CSO: {brSheetSummary.non_pelayanan_cso || 0}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 text-slate-500">
+                          {brSheetLastPoolSync?.counts && (
+                            <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold">
+                              Pool Validated: {(brSheetLastPoolSync.counts.matched_ichat_pool || 0) + (brSheetLastPoolSync.counts.injected_new_pool || 0)} siap Digilive
+                            </span>
+                          )}
+                          {brSheetLastSyncedAt && (
+                            <span>Sync: {new Date(brSheetLastSyncedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} WIB</span>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Scraped Data Table — STRICT 10 REQUESTED COLUMNS ONLY */}
+                    {(() => {
+                      const q = spvBadRatingSearch.trim().toLowerCase();
+                      const filteredRows = q
+                        ? brSheetScrapedRows.filter(r =>
+                          [
+                            r.id_chat, r.id_tiket_crm, r.tanggal, r.id_pelanggan,
+                            r.nama_pengguna, r.nama_agent, r.keluhan, r.nama_kondisi, r.via
+                          ].some(v => String(v || '').toLowerCase().includes(q))
+                        )
+                        : brSheetScrapedRows;
+
+                      return (
+                        <div className="bg-white rounded-2xl border border-slate-200 max-h-[46vh] overflow-y-auto overflow-x-auto shadow-2xs">
+                          <table className="w-full text-[11px] text-left border-collapse">
+                            <thead className="bg-slate-100 text-slate-800 sticky top-0 z-20 font-bold border-b border-slate-300">
+                              <tr>
+                                <th className="py-2.5 px-3 whitespace-nowrap">ID Chat</th>
+                                <th className="py-2.5 px-3 whitespace-nowrap">ID Tiket CRM</th>
+                                <th className="py-2.5 px-3 text-center whitespace-nowrap">rating</th>
+                                <th className="py-2.5 px-3 whitespace-nowrap">Tanggal</th>
+                                <th className="py-2.5 px-3 whitespace-nowrap">ID Pelanggan</th>
+                                <th className="py-2.5 px-3 whitespace-nowrap">Nama Pengguna</th>
+                                <th className="py-2.5 px-3 whitespace-nowrap">Nama Agent</th>
+                                <th className="py-2.5 px-3 whitespace-nowrap">Keluhan</th>
+                                <th className="py-2.5 px-3 whitespace-nowrap">Nama Kondisi</th>
+                                <th className="py-2.5 px-3 whitespace-nowrap">Via</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 font-medium bg-white">
+                              {spvBadRatingLoading ? (
+                                <tr>
+                                  <td colSpan="10" className="py-12 text-center text-slate-400">
+                                    <RefreshCw className="w-5 h-5 animate-spin mx-auto mb-1.5 text-blue-600" />
+                                    <span>Menarik &amp; memfilter data Google Spreadsheet (Tanggal H-1 • Pelayanan CSO • QA Kosong)...</span>
+                                  </td>
+                                </tr>
+                              ) : !brSheetConfigured ? (
+                                <tr>
+                                  <td colSpan="10" className="py-12 text-center text-slate-400">
+                                    Klik <strong>Hubungkan Link Spreadsheet</strong> di atas untuk mengatur link Google Spreadsheet dan memilih sheet yang akan discraping.
+                                  </td>
+                                </tr>
+                              ) : filteredRows.length === 0 ? (
+                                <tr>
+                                  <td colSpan="10" className="py-10 text-center text-slate-400">
+                                    Tidak ada tiket Bad Rating tanggal kemaren ({brSheetYesterdayDate || 'H-1'}) dengan Status Advice &quot;Pelayanan CSO&quot; dan QA Sampling kosong.
+                                  </td>
+                                </tr>
+                              ) : (
+                                filteredRows.map((item, idx) => (
+                                  <tr key={`${item.id_chat || idx}-${idx}`} className="hover:bg-amber-50/40 transition">
+                                    <td className="py-2 px-3 font-mono font-bold text-slate-900 whitespace-nowrap">
+                                      {item.id_chat || '-'}
+                                    </td>
+                                    <td className="py-2 px-3 font-mono text-slate-700 whitespace-nowrap">
+                                      {item.id_tiket_crm || '-'}
+                                    </td>
+                                    <td className="py-2 px-3 text-center whitespace-nowrap">
+                                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300">
+                                        {item.rating ?? 1}
+                                      </span>
+                                    </td>
+                                    <td className="py-2 px-3 whitespace-nowrap text-slate-700">
+                                      {item.tanggal || '-'}
+                                    </td>
+                                    <td className="py-2 px-3 font-mono text-slate-700 whitespace-nowrap">
+                                      {item.id_pelanggan || '-'}
+                                    </td>
+                                    <td className="py-2 px-3 text-slate-800 whitespace-nowrap">
+                                      {item.nama_pengguna || '-'}
+                                    </td>
+                                    <td className="py-2 px-3 font-bold text-slate-900 whitespace-nowrap">
+                                      {item.nama_agent || '-'}
+                                    </td>
+                                    <td className="py-2 px-3 whitespace-nowrap text-slate-700">
+                                      {item.keluhan || '-'}
+                                    </td>
+                                    <td className="py-2 px-3 whitespace-nowrap text-slate-700">
+                                      {item.nama_kondisi || '-'}
+                                    </td>
+                                    <td className="py-2 px-3 whitespace-nowrap">
+                                      <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-sky-50 text-sky-800 border border-sky-200">
+                                        {item.via || '-'}
+                                      </span>
+                                    </td>
+                                  </tr>
+                                ))
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Modal Footer */}
                   <div className="p-4 sm:p-5 border-t border-slate-100 flex items-center justify-between shrink-0 bg-white">
                     <span className="text-xs text-slate-500">
-                      Total <strong>{spvBadRatingList.length}</strong> tiket ditampilkan
+                      Menampilkan <strong>{brSheetScrapedRows.length}</strong> tiket Bad Rating siap injek &amp; prioritas Digilive (H-1: <strong>{brSheetYesterdayDate || '-'}</strong>)
                     </span>
                     <button
                       type="button"
@@ -12535,7 +12802,7 @@ export const AutoDistribution = () => {
                             setDailyTargetDate(newDate);
                             fetchQaRoster(newDate);
                             if (icrmRows.length > 0 || ichatRows.length > 0) {
-                              executeTriMatching(icrmRows, ichatRows, ichatBadRatingRows, realMonitEliminationKeys, newDate);
+                              executeTriMatching(icrmRows, ichatRows, [], realMonitEliminationKeys, newDate);
                             }
                           }}
                           className="w-full p-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-900 focus:ring-1 focus:ring-blue-500 focus:outline-none"

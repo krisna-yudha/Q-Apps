@@ -322,10 +322,12 @@ class IcrmUploadAndLookupTest extends TestCase
             $table->unsignedInteger('target_1_slot')->default(0);
             $table->unsignedInteger('target_1_actual')->default(0);
             $table->boolean('target_1_locked')->default(false);
+            $table->timestamp('target_1_locked_at')->nullable();
             $table->unsignedInteger('target_2_quota')->default(1);
             $table->unsignedInteger('target_2_slot')->default(0);
             $table->unsignedInteger('target_2_actual')->default(0);
             $table->boolean('target_2_locked')->default(false);
+            $table->timestamp('target_2_locked_at')->nullable();
             $table->string('s1_locked_service', 50)->nullable();
             $table->string('s1_service_locked_by', 100)->nullable();
             $table->timestamp('s1_service_locked_at')->nullable();
@@ -405,7 +407,6 @@ class IcrmUploadAndLookupTest extends TestCase
             $table->boolean('is_naker_verified')->default(false);
             $table->string('evaluator_name')->nullable();
             $table->string('assignment_type')->nullable();
-            $table->string('sample_type')->nullable();
             $table->string('status')->default('ASSIGNED');
             $table->decimal('score_ca', 5, 2)->nullable();
             $table->string('fcr')->nullable();
@@ -1201,36 +1202,45 @@ class IcrmUploadAndLookupTest extends TestCase
         $this->assertContains('RPHBAD01', $keysRes['bad_rating_keys']);
         $this->assertNotContains('282999', $keysRes['bad_rating_keys']);
 
-        // 3. Import CRM_RAW via QsfImportService: NGAOSS (A34..., A14..., #ICRM:A34...) must be blocked, DB Bad Rating flagged
+        // 3. Import CRM_RAW via QsfImportService:
+        //    - Standalone NGAOSS A3435381 & alarm chat VIA NGAOSS must be blocked
+        //    - Interactive Human CSO iChat with customer CRM ticket A5491308 MUST be allowed
+        //    - DB Bad Rating (eliminated-only legacy sync) flagged
         $qsf = app(QsfImportService::class);
-        $prevRows = [
+        $icrmRows = [
             ['ticket_id' => 'A3435381', 'agent_name' => 'IMAM OETOMO', 'channel' => 'Inbound', 'category' => 'GANGGUAN', 'sub_category' => 'LINK LOSS', 'transaction_at' => '2026-12-09 10:00:00'],
-            ['ticket_id' => '282505', 'icrm_ticket_id' => 'A3431578', 'hashtag' => '#ICHAT:282505 #ICRM:A3431578', 'agent_name' => 'ANOM WIDODO', 'channel' => 'Digilive', 'via' => 'Myiconnet', 'category' => 'GANGGUAN', 'sub_category' => 'LINK LOSS', 'transaction_at' => '2026-12-09 10:05:00'],
-            ['ticket_id' => '282901', 'icrm_ticket_id' => 'RPHBAD01', 'hashtag' => '#ICHAT:282901 #ICRM:RPHBAD01', 'agent_name' => 'ANOM WIDODO', 'channel' => 'Digilive', 'via' => 'Instagram', 'category' => 'GANGGUAN', 'sub_category' => 'LINK LOSS', 'transaction_at' => '2026-12-09 10:10:00'],
             ['ticket_id' => 'RPHVALID1', 'icrm_ticket_id' => 'RPHVALID1', 'agent_name' => 'IMAM OETOMO', 'channel' => 'Inbound', 'category' => 'GANGGUAN', 'sub_category' => 'LINK LOSS', 'transaction_at' => '2026-12-09 10:15:00'],
         ];
-        $preview = $qsf->preview($prevRows, 'Auto', 'Matched.xlsx', 'CRM_RAW');
-        $this->assertFalse($preview['items'][0]['is_valid']);
-        $this->assertFalse($preview['items'][1]['is_valid']);
-        $this->assertTrue($preview['items'][3]['is_valid']);
+        $ichatRows = [
+            ['ticket_id' => '282505', 'icrm_ticket_id' => 'A3431578', 'hashtag' => '#ICHAT:282505 #ICRM:A3431578', 'agent_name' => 'VIA NGAOSS', 'channel' => 'Digilive', 'via' => 'Myiconnet', 'category' => 'GANGGUAN', 'sub_category' => 'LINK LOSS', 'transaction_at' => '2026-12-09 10:05:00'],
+            ['ticket_id' => '282901', 'icrm_ticket_id' => 'RPHBAD01', 'hashtag' => '#ICHAT:282901 #ICRM:RPHBAD01', 'agent_name' => 'ANOM WIDODO', 'channel' => 'Digilive', 'via' => 'Instagram', 'category' => 'GANGGUAN', 'sub_category' => 'LINK LOSS', 'transaction_at' => '2026-12-09 10:10:00'],
+            ['ticket_id' => '362198', 'ichat_ticket_id' => '362198', 'icrm_ticket_id' => 'A5491308', 'hashtag' => '#ICHAT:362198 #ICHAT_VIA:I_CHAT #ICRM:A5491308', 'agent_name' => 'ANOM WIDODO', 'channel' => 'Digilive', 'via' => 'MyIconnet', 'category' => 'GANGGUAN', 'sub_category' => 'INTERNET DOWN/NO INTERNET', 'transaction_at' => '2026-12-09 10:20:00'],
+        ];
+        $prevIcrm = $qsf->preview($icrmRows, 'Auto', 'ListTicketingRetail.xlsx', 'CRM_RAW');
+        $prevIchat = $qsf->preview($ichatRows, 'Auto', 'report-conversation-2026-12-09.xlsx', 'CRM_RAW');
+        $this->assertFalse($prevIcrm['items'][0]['is_valid']);
+        $this->assertTrue($prevIcrm['items'][1]['is_valid']);
+        $this->assertFalse($prevIchat['items'][0]['is_valid']);
+        $this->assertTrue($prevIchat['items'][2]['is_valid']);
 
-        $impRes = $qsf->import($prevRows, 'Auto', 'Matched.xlsx', 'upsert', null, [
-            'import_type' => 'CRM_RAW',
-        ]);
+        $impRes = $qsf->import($icrmRows, 'Auto', 'ListTicketingRetail.xlsx', 'upsert', null, ['import_type' => 'CRM_RAW']);
+        $impIchat = $qsf->import($ichatRows, 'Auto', 'report-conversation-2026-12-09.xlsx', 'upsert', null, ['import_type' => 'CRM_RAW']);
         $this->assertTrue($impRes['success']);
+        $this->assertTrue($impIchat['success']);
         $this->assertDatabaseMissing('ca_assessments', ['ticket_id' => 'A3435381']);
         $this->assertDatabaseMissing('ca_assessments', ['ticket_id' => '282505']);
         $this->assertDatabaseHas('ca_assessments', ['ticket_id' => '282901', 'is_bad_rating' => 1]);
         $this->assertDatabaseHas('ca_assessments', ['ticket_id' => 'RPHVALID1', 'is_bad_rating' => 0]);
+        $this->assertDatabaseHas('ca_assessments', ['ticket_id' => '362198', 'icrm_ticket_id' => 'A5491308']);
 
-        // 4. Directly seed already-leaked NGAOSS (A34..., A09..., #ICRM:A...) & DB-matched Bad Rating into ca_assessments
-        // AND an already-leaked untouched ASSIGNED NGAOSS assignment ("on monitoring")
+        // 4. Directly seed already-leaked standalone NGAOSS (A09..., #ICRM:A...) & DB-matched Bad Rating into ca_assessments
+        // AND an already-leaked untouched ASSIGNED NOC/NGAOSS assignment ("on monitoring")
         $leakedNgaoss = CaAssessment::create([
             'idca' => 'CA-LEAK-A',
             'ticket_id' => '8356550',
             'icrm_ticket_id' => 'A3433746',
             'ichat_ticket_id' => '8356550',
-            'agent_name' => 'BERDIKA MADU',
+            'agent_name' => 'VIA NGAOSS',
             'employee_id' => $empSoc->id,
             'site_id' => $smg->id,
             'service_id' => $digilive->id,
@@ -1303,14 +1313,15 @@ class IcrmUploadAndLookupTest extends TestCase
             ['INBOUND' => 2, 'I-CHAT' => 2, 'LAYANAN DM' => 2]
         );
 
-        // Leaked NGAOSS assignment was cancelled and NEVER sampled again; only RPHVALID1 enters Monitoring
+        // Leaked NGAOSS assignment was cancelled and NEVER sampled again; RPHVALID1 & human Digilive 362198 (A5491308) enter Monitoring
         $this->assertDatabaseHas('sampling_assignments', ['id' => $staleNgaossSa->id, 'status' => 'CANCELLED']);
         $this->assertDatabaseMissing('sampling_assignments', ['ticket_id' => '8356550', 'status' => 'ASSIGNED']);
         $this->assertDatabaseMissing('sampling_assignments', ['ticket_id' => 'A0999888']);
         $this->assertDatabaseMissing('sampling_assignments', ['ticket_id' => '282901']);
         $this->assertDatabaseMissing('sampling_assignments', ['ticket_id' => '282902']);
         $this->assertDatabaseHas('sampling_assignments', ['ticket_id' => 'RPHVALID1', 'status' => 'ASSIGNED']);
-        $this->assertSame(1, $distRes['total_inserted']);
+        $this->assertDatabaseHas('sampling_assignments', ['ticket_id' => '362198', 'icrm_ticket_id' => 'A5491308', 'status' => 'ASSIGNED']);
+        $this->assertSame(2, $distRes['total_inserted']);
     }
 
     public function test_bucket_tickets_filtering_across_status_category_and_channel(): void

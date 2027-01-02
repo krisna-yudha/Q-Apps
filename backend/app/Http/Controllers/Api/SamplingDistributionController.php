@@ -1468,7 +1468,8 @@ class SamplingDistributionController extends Controller
                 || isset($seenPoolIds[$rawTid])) {
                 continue;
             }
-            if (AutoDistributionEngineService::isEliminatedTicket($asm, $eliminationLookup)) {
+            $isPriorityCand = AutoDistributionEngineService::matchesPriorityBadRating($asm, $eliminationLookup);
+            if (AutoDistributionEngineService::isEliminatedTicket($asm, $eliminationLookup, $isPriorityCand)) {
                 continue;
             }
             if (!AutoDistributionEngineService::isValidHumanAgentTicket($asm)) {
@@ -2154,6 +2155,7 @@ class SamplingDistributionController extends Controller
                 \App\Services\Sampling\SamplingTargetEngineService::syncActuals($periodCode);
                 $msg .= ' Slot Target 1/2 CSO yang sudah terisi tetap melekat (tidak ter-reset ke 0).';
             }
+            \App\Services\Sampling\AutoDistributionEngineService::releaseCancelledBadRatingLinks($period->id);
 
             \App\Services\NotificationService::triggerSync('sampling_data_recalled', [
                 'period'           => $periodCode,
@@ -2237,6 +2239,7 @@ class SamplingDistributionController extends Controller
         } else {
             SamplingTargetEngineService::syncActuals($periodCode);
         }
+        \App\Services\Sampling\AutoDistributionEngineService::releaseCancelledBadRatingLinks($period->id);
 
         \App\Services\NotificationService::triggerSync('sampling_data_recalled', [
             'period'           => $periodCode,
@@ -4547,31 +4550,62 @@ class SamplingDistributionController extends Controller
         }
         $smgFilter = fn ($q) => $this->applyBadRatingSmgFilter($q);
 
+        $hasSheetCols = \Illuminate\Support\Facades\Schema::hasColumn('bad_rating_tickets', 'is_priority_bad_rating')
+            && \Illuminate\Support\Facades\Schema::hasColumn('bad_rating_tickets', 'is_eliminated_only');
+        $cols = $hasSheetCols
+            ? ['ticket_id', 'no_transaksi', 'ichat_ticket_id', 'is_priority_bad_rating', 'is_eliminated_only']
+            : ['ticket_id', 'no_transaksi'];
+
         $rows = \App\Models\BadRatingTicket::where($smgFilter)
-            ->select('ticket_id', 'no_transaksi')
+            ->select($cols)
             ->get();
 
         $ticketIdSet = [];
         $txIdSet = [];
         $combinedKeySet = [];
+        $priorityKeySet = [];
 
         foreach ($rows as $row) {
+            $isPriority = $hasSheetCols && !empty($row->is_priority_bad_rating) && empty($row->is_eliminated_only);
             if (!empty($row->ticket_id)) {
                 $t = strtoupper(trim((string)$row->ticket_id));
                 if ($t !== '' && $t !== '-' && strlen($t) >= 3) {
-                    $ticketIdSet[$t] = true;
-                    $combinedKeySet[$t] = true;
                     $cleanT = preg_replace('/[^A-Z0-9]/', '', $t);
-                    if ($cleanT && strlen($cleanT) >= 3) $combinedKeySet[$cleanT] = true;
+                    if ($isPriority) {
+                        $priorityKeySet[$t] = true;
+                        if ($cleanT && strlen($cleanT) >= 3) $priorityKeySet[$cleanT] = true;
+                    } else {
+                        $ticketIdSet[$t] = true;
+                        $combinedKeySet[$t] = true;
+                        if ($cleanT && strlen($cleanT) >= 3) $combinedKeySet[$cleanT] = true;
+                    }
                 }
             }
             if (!empty($row->no_transaksi)) {
                 $tx = strtoupper(trim((string)$row->no_transaksi));
                 if ($tx !== '' && $tx !== '-' && strlen($tx) >= 3) {
-                    $txIdSet[$tx] = true;
-                    $combinedKeySet[$tx] = true;
                     $cleanTx = preg_replace('/[^A-Z0-9]/', '', $tx);
-                    if ($cleanTx && strlen($cleanTx) >= 3) $combinedKeySet[$cleanTx] = true;
+                    if ($isPriority) {
+                        $priorityKeySet[$tx] = true;
+                        if ($cleanTx && strlen($cleanTx) >= 3) $priorityKeySet[$cleanTx] = true;
+                    } else {
+                        $txIdSet[$tx] = true;
+                        $combinedKeySet[$tx] = true;
+                        if ($cleanTx && strlen($cleanTx) >= 3) $combinedKeySet[$cleanTx] = true;
+                    }
+                }
+            }
+            if ($hasSheetCols && !empty($row->ichat_ticket_id)) {
+                $ic = strtoupper(trim((string)$row->ichat_ticket_id));
+                if ($ic !== '' && $ic !== '-' && strlen($ic) >= 3) {
+                    $cleanIc = preg_replace('/[^A-Z0-9]/', '', $ic);
+                    if ($isPriority) {
+                        $priorityKeySet[$ic] = true;
+                        if ($cleanIc && strlen($cleanIc) >= 3) $priorityKeySet[$cleanIc] = true;
+                    } else {
+                        $combinedKeySet[$ic] = true;
+                        if ($cleanIc && strlen($cleanIc) >= 3) $combinedKeySet[$cleanIc] = true;
+                    }
                 }
             }
         }
@@ -4584,6 +4618,7 @@ class SamplingDistributionController extends Controller
             'ticket_ids' => $ticketIds,
             'transaksi_ids' => $txIds,
             'bad_rating_keys' => array_map('strval', array_keys($combinedKeySet)),
+            'priority_bad_rating_keys' => array_map('strval', array_keys($priorityKeySet)),
             'total' => count($ticketIds),
         ]);
     }

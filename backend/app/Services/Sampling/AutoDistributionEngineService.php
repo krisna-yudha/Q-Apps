@@ -1198,11 +1198,7 @@ class AutoDistributionEngineService
                   ->where('agent_name', 'not like', '%RSBS-INT%');
             })
             ->where(function ($q) {
-                $q->where('is_bad_rating', false)->orWhereNull('is_bad_rating');
-            })
-            ->where(function ($q) {
                 self::applyExcludeNgaossTicketFilter($q, 'ticket_id', true);
-                self::applyExcludeNgaossTicketFilter($q, 'icrm_ticket_id', true);
             })
             ->where(function ($q) {
                 $q->whereNull('summary')
@@ -1712,6 +1708,7 @@ class AutoDistributionEngineService
             'GANGGUAN'   => ['I-CHAT' => collect(), 'LAYANAN DM' => collect(), 'COMMENT INSTAGRAM' => collect(), 'GOOGLE PLAY' => collect(), 'INBOUND' => collect(), 'EMAIL' => collect(), 'OUTBOND' => collect()],
             'INFORMASI'  => ['I-CHAT' => collect(), 'LAYANAN DM' => collect(), 'COMMENT INSTAGRAM' => collect(), 'GOOGLE PLAY' => collect(), 'INBOUND' => collect(), 'EMAIL' => collect(), 'OUTBOND' => collect()],
         ];
+        $badRatingDigiliveCandidates = collect();
 
         $seenCandidateTicketIds = [];
 
@@ -1721,12 +1718,36 @@ class AutoDistributionEngineService
                 continue;
             }
 
-            if (self::isEliminatedTicket($asm, $eliminationLookup)) {
-                continue; // Skip ticket matching Real Monitoring or Bad Rating
+            $isCandidateBadRating = !empty($asm->is_bad_rating)
+                || self::matchesPriorityBadRating($asm, $eliminationLookup);
+            if (self::isEliminatedTicket($asm, $eliminationLookup, $isCandidateBadRating)) {
+                continue; // Skip ticket matching Real Monitoring, NGAOSS, or Non-CSO/Already-Sampled Bad Rating
             }
 
             // Validasi ketat kesesuaian data tiket terhadap data layanan penugasan Master NAKER agen
             [$isValidNaker, $valSvcId, $valChan, $valEmpId, $nakerMsg, $valLayanan] = self::validateCandidateAgainstMasterNaker($asm, $nakerCaches);
+            if (!$isValidNaker && $isCandidateBadRating) {
+                // Bad Rating Pelayanan CSO tetap diprioritaskan di Digilive selama agen terbukti Human CSO Semarang operasional NAKER (termasuk CSO perbantuan)
+                $brCso = NakerVerificationService::classifyCso((string)$asm->agent_name, (string)$asm->employee_id, $nakerCaches);
+                $brEmp = $brCso['employee'] ?? null;
+                $brAsn = $brEmp ? ($nakerCaches['assignments']->get($brEmp->id) ?? null) : null;
+                $brCode = strtoupper(trim((string)($brAsn?->service?->code ?? '')));
+                $brNonOp = ['SUPERVISOR', 'QUALITY_ASSURANCE', 'TEAM_LEADER', 'TRAINER', 'KOORDINATOR_QA', 'NON_CSO_SUPPORT', 'BACK_OFFICE'];
+                if (
+                    $brCso['classification'] === NakerVerificationService::CLASSIFICATION_VERIFIED_NAKER
+                    && !empty($brCso['is_naker_verified'])
+                    && !empty($brCso['is_semarang'])
+                    && $brEmp
+                    && (!$brAsn || !in_array($brCode, $brNonOp, true))
+                ) {
+                    $digIdFallback = $nakerCaches['services_by_code']['DIGILIVE'] ?? ($valSvcId ?: 2);
+                    $isValidNaker = true;
+                    $valSvcId = $digIdFallback;
+                    $valChan = 'Digilive';
+                    $valEmpId = $brEmp->id;
+                    $valLayanan = strtoupper(self::resolveIchatSubService($asm));
+                }
+            }
             if (!$isValidNaker) {
                 continue; // Lewati tiket yang layanannya tidak sesuai data layanan Master NAKER agen
             }
@@ -1735,7 +1756,7 @@ class AutoDistributionEngineService
             $asm->validated_employee_id = $valEmpId;
             $asm->validated_layanan = $valLayanan ?? self::resolveLayanan($asm, $nakerCaches);
 
-            // Resolusi Identitas Tiket Baku (iChat / Omni untuk Digilive, iCRM untuk lainnya)
+            // Resolusi Identitas Tiket Baku (iChat untuk Digilive, iCRM untuk lainnya)
             $bakuInfo = self::resolveBakuTicketInfo($asm);
             $bakuTid = $bakuInfo['canonical_id'];
             $asm->baku_ticket_info = $bakuInfo;
@@ -1765,11 +1786,29 @@ class AutoDistributionEngineService
             if (!empty($bakuInfo['icrm_id'])) {
                 $seenCandidateTicketIds[$bakuInfo['icrm_id']] = true;
             }
+            if (!empty($bakuInfo['ichat_id'])) {
+                $seenCandidateTicketIds[$bakuInfo['ichat_id']] = true;
+            }
 
             $cat = self::resolveCategoryName($asm);
             $layanan = $asm->validated_layanan ?: self::resolveLayanan($asm, $nakerCaches);
             $asm->resolved_category = $cat;
             $asm->resolved_layanan = $layanan;
+
+            // Tiket Bad Rating Digilive dipisahkan ke jalur Prioritas Pertama (Fase 0B) sebelum pool reguler
+            $isDigiliveLayanan = in_array($layanan, ['I-CHAT', 'LAYANAN DM', 'COMMENT INSTAGRAM', 'GOOGLE PLAY'], true)
+                || strcasecmp((string)$asm->validated_channel, 'Digilive') === 0;
+            if ($isCandidateBadRating && $isDigiliveLayanan) {
+                if (!in_array($layanan, ['I-CHAT', 'LAYANAN DM', 'COMMENT INSTAGRAM', 'GOOGLE PLAY'], true)) {
+                    $layanan = strtoupper(self::resolveIchatSubService($asm));
+                    $asm->resolved_layanan = $layanan;
+                }
+                $badRatingDigiliveCandidates->push($asm);
+                continue;
+            }
+            if ($isCandidateBadRating) {
+                continue;
+            }
 
             $categorizedPool[$cat]->push($asm);
             if (isset($servicePools[$layanan])) {
@@ -1787,7 +1826,7 @@ class AutoDistributionEngineService
             $categorizedServicePools[$cat][$layanan]->push($asm);
         }
 
-        $totalValidCandidates = array_sum(array_map(fn($c) => count($c), $categorizedPool));
+        $totalValidCandidates = $badRatingDigiliveCandidates->count() + array_sum(array_map(fn($c) => count($c), $categorizedPool));
         if ($totalValidCandidates === 0) {
             throw new \Exception("Tiket transaksi mentah CRM yang memenuhi aturan tanggal harian (transaksi H-1 / maksimal {$allowedMaxPastDays} hari terakhir) belum tersedia di pool cadangan. Pastikan file tarikan CRM harian terbaru telah diunggah di Modul 7.");
         }
@@ -1806,8 +1845,10 @@ class AutoDistributionEngineService
         $recordsToInsert = [];
         $allocatedPerQa = [];
         $serviceCountPerQa = [];
+        $badRatingAllocatedPerQaToday = [];
 
         foreach ($qaNames as $qaName) {
+            $badRatingAllocatedPerQaToday[$qaName] = 0;
             $allocatedPerQa[$qaName] = [
                 'TOTAL' => 0,
             ];
@@ -1855,6 +1896,9 @@ class AutoDistributionEngineService
                     $serviceCountPerQa[$qaName][$lay] = 0;
                 }
                 $serviceCountPerQa[$qaName][$lay]++;
+                if (!empty($tqa->is_bad_rating) || strtoupper((string)$tqa->assignment_type) === 'BAD_RATING') {
+                    $badRatingAllocatedPerQaToday[$qaName]++;
+                }
             }
         }
 
@@ -1962,10 +2006,15 @@ class AutoDistributionEngineService
             return self::MAX_PER_AGENT_PER_QA_MONTHLY;
         };
 
+        $digiliveGroupSvcsList = ['I-CHAT', 'LAYANAN DM', 'COMMENT INSTAGRAM', 'GOOGLE PLAY'];
+        $digiliveGroupCapSum = array_sum(array_map(fn($s) => (int)($serviceTargets[$s] ?? 0), $digiliveGroupSvcsList));
+
         $canAssignServiceForQa = function (string $qaName, string $svc, bool $allowDailyFlex = false) use (
             &$serviceCountPerQa,
             $serviceTargets,
-            $enforceServiceCaps
+            $enforceServiceCaps,
+            $digiliveGroupSvcsList,
+            $digiliveGroupCapSum
         ): bool {
             if ($enforceServiceCaps && !$allowDailyFlex) {
                 $dailyCap = (int)($serviceTargets[$svc] ?? 0);
@@ -1974,6 +2023,12 @@ class AutoDistributionEngineService
                 }
                 if (($serviceCountPerQa[$qaName][$svc] ?? 0) >= $dailyCap) {
                     return false;
+                }
+                if (in_array($svc, $digiliveGroupSvcsList, true) && $digiliveGroupCapSum > 0) {
+                    $digUsed = array_sum(array_map(fn($dSvc) => (int)($serviceCountPerQa[$qaName][$dSvc] ?? 0), $digiliveGroupSvcsList));
+                    if ($digUsed >= $digiliveGroupCapSum) {
+                        return false;
+                    }
                 }
             }
             return true;
@@ -2145,6 +2200,7 @@ class AutoDistributionEngineService
             &$halfServiceDaysPerQa,
             &$allocatedPerQa,
             &$allocatedSubCategories,
+            &$badRatingAllocatedPerQaToday,
             &$recordsToInsert,
             $targetDateString,
             $resolveAgentId,
@@ -2157,11 +2213,14 @@ class AutoDistributionEngineService
             $smgSiteId,
             $now
         ) {
-            $categorizedServicePools[$foundCategory][$foundLayanan]->forget($foundKey);
+            if ($foundKey !== null && isset($categorizedServicePools[$foundCategory][$foundLayanan])) {
+                $categorizedServicePools[$foundCategory][$foundLayanan]->forget($foundKey);
+            }
             $bakuInfo = $foundCandidate->baku_ticket_info ?? self::resolveBakuTicketInfo($foundCandidate);
             $tid = $bakuInfo['canonical_id'];
             $agId = $resolveAgentId($foundCandidate);
             $csoKeys = $resolveCsoKeys($foundCandidate, $agId);
+            $isBadRatingCand = !empty($foundCandidate->is_bad_rating);
 
             $assignedTicketIds[$tid] = true;
             if (!empty($bakuInfo['icrm_id'])) $assignedTicketIds[$bakuInfo['icrm_id']] = true;
@@ -2205,7 +2264,17 @@ class AutoDistributionEngineService
             $assignedAt = $targetDate->copy()->setTime(now()->hour, now()->minute, now()->second);
             $validUntil = $assignedAt->copy()->addDays(7)->endOfDay();
 
-            $notesStr = self::buildAssignmentNotes($foundLayanan, $bakuInfo, $foundCandidate, '', $extraNote);
+            $notesStr = self::buildAssignmentNotes(
+                $foundLayanan,
+                $bakuInfo,
+                $foundCandidate,
+                $isBadRatingCand ? '[BAD RATING PRIORITAS]' : '',
+                $extraNote
+            );
+
+            if ($isBadRatingCand) {
+                $badRatingAllocatedPerQaToday[$qaName] = ($badRatingAllocatedPerQaToday[$qaName] ?? 0) + 1;
+            }
 
             $recordsToInsert[] = [
                 'sampling_period_id' => $period->id,
@@ -2218,16 +2287,19 @@ class AutoDistributionEngineService
                 'service_id'         => $canonicalSvcId,
                 'site_id'            => $smgSiteId ?: 1,
                 'channel'            => $canonicalChannel,
-                'category_name'      => $foundCategory,
-                'sub_category_name'  => $subCatResolved,
-                'customer_name'      => $foundCandidate->customer_name ?: null,
-                'customer_type'      => $bakuInfo['customer_type'] ?? ($foundCandidate->customer_type ?? null),
-                'customer_idpel'     => $bakuInfo['customer_idpel'] ?? ($foundCandidate->customer_idpel ?? null),
-                'customer_phone'     => $foundCandidate->customer_phone ?: null,
+                'category_name'      => mb_substr((string)$foundCategory, 0, 150),
+                'sub_category_name'  => mb_substr((string)$subCatResolved, 0, 150),
+                'customer_name'      => $foundCandidate->customer_name ? mb_substr((string)$foundCandidate->customer_name, 0, 150) : null,
+                'customer_type'      => ($ctTmp = $bakuInfo['customer_type'] ?? ($foundCandidate->customer_type ?? null)) ? mb_substr((string)$ctTmp, 0, 30) : null,
+                'customer_idpel'     => ($ciTmp = $bakuInfo['customer_idpel'] ?? ($foundCandidate->customer_idpel ?? null)) ? mb_substr((string)$ciTmp, 0, 50) : null,
+                'customer_phone'     => $foundCandidate->customer_phone ? mb_substr((string)$foundCandidate->customer_phone, 0, 50) : null,
                 'cso_classification' => 'VERIFIED_NAKER',
                 'is_naker_verified'  => true,
-                'assignment_type'    => ($qaCsoTotalNow >= 2) ? 'ADDITIONAL' : 'MANDATORY',
+                'assignment_type'    => $isBadRatingCand ? 'BAD_RATING' : (($qaCsoTotalNow >= 2) ? 'ADDITIONAL' : 'MANDATORY'),
                 'is_extra_quota'     => false,
+                'is_bad_rating'      => $isBadRatingCand,
+                'csat_rating'        => $isBadRatingCand ? ($foundCandidate->csat_rating ?? 1) : null,
+                'bad_rating_reason'  => $isBadRatingCand ? ($foundCandidate->bad_rating_reason ?: 'Pelayanan CSO (Bad Rating)') : null,
                 'valid_until'        => $validUntil,
                 'status'             => 'ASSIGNED',
                 'assessment_id'      => $foundCandidate->id,
@@ -2300,6 +2372,116 @@ class AutoDistributionEngineService
             $activeAllowedCategories = ['INFORMASI', 'KELUHAN'];
         }
         $allCategoriesFallback = array_values(array_unique(array_merge($activeAllowedCategories, ['KELUHAN', 'INFORMASI', 'GANGGUAN', 'PERMOHONAN'])));
+
+        // FASE 0B: PRIORITAS BAD RATING DIGILIVE (Didahulukan sebelum Pool Reguler iChat)
+        // - CSO dengan jumlah Bad Rating terbanyak diprioritaskan paling awal.
+        // - Multi-Badrat untuk CSO yang sama pada 1 hari wajib dibagi ke QA berbeda (validasi harian ketat).
+        // - Validasi lintas hari bersifat harian: di lusa hari / hari berbeda, QA yang sama boleh menyampling Bad Rating CSO tsb lagi.
+        // - Masuk dalam kuota Digilive QA (menyesuaikan skema harian 14/QA; sisa slot Digilive baru diisi pool reguler).
+        $badRatingTargetQas = !empty($normalQaNames) ? $normalQaNames : $qaNames;
+        $badRatingEffectiveDigiliveCap = $enforceServiceCaps
+            ? $digiliveGroupCapSum
+            : $dailyTotalPerQa;
+
+        if ($badRatingDigiliveCandidates->isNotEmpty() && !empty($badRatingTargetQas) && $badRatingEffectiveDigiliveCap > 0) {
+            $groupedByCso = [];
+            foreach ($badRatingDigiliveCandidates as $brCand) {
+                $agId = $resolveAgentId($brCand);
+                $keys = $resolveCsoKeys($brCand, $agId);
+                $primaryKey = $keys[0] ?? ('ID:' . $agId);
+                if (!isset($groupedByCso[$primaryKey])) {
+                    $groupedByCso[$primaryKey] = [
+                        'keys'  => $keys,
+                        'items' => [],
+                    ];
+                }
+                $groupedByCso[$primaryKey]['items'][] = $brCand;
+            }
+
+            // Urutkan CSO dengan tiket Bad Rating terbanyak paling atas
+            uasort($groupedByCso, function ($a, $b) {
+                $cntCmp = count($b['items']) <=> count($a['items']);
+                if ($cntCmp !== 0) {
+                    return $cntCmp;
+                }
+                return mt_rand(-1, 1);
+            });
+
+            foreach ($groupedByCso as $csoGroup) {
+                $csoKeys = $csoGroup['keys'];
+                $csoItems = $csoGroup['items'];
+                usort($csoItems, fn($x, $y) => ((int)($x->csat_rating ?? 1)) <=> ((int)($y->csat_rating ?? 1)));
+
+                foreach ($csoItems as $brCand) {
+                    $bakuInfo = $brCand->baku_ticket_info ?? self::resolveBakuTicketInfo($brCand);
+                    $tid = $bakuInfo['canonical_id'];
+                    if (isset($assignedTicketIds[$tid]) || isset($assignedAssessmentIds[$brCand->id])) {
+                        continue;
+                    }
+                    if (!empty($bakuInfo['icrm_id']) && isset($assignedTicketIds[$bakuInfo['icrm_id']])) {
+                        continue;
+                    }
+                    if (!empty($bakuInfo['ichat_id']) && isset($assignedTicketIds[$bakuInfo['ichat_id']])) {
+                        continue;
+                    }
+
+                    $layanan = $brCand->resolved_layanan ?: strtoupper(self::resolveIchatSubService($brCand));
+                    $cat = $brCand->resolved_category ?: self::resolveCategoryName($brCand);
+
+                    $chosenQa = null;
+                    foreach ([false, true] as $allowBorrowOtherDigiliveSlot) {
+                        $bestQaScore = PHP_INT_MAX;
+                        foreach ($badRatingTargetQas as $qaCand) {
+                            if (($allocatedPerQa[$qaCand]['TOTAL'] ?? 0) >= $dailyTotalPerQa) {
+                                continue;
+                            }
+                            $digUsedToday = array_sum(array_map(fn($dSvc) => (int)($serviceCountPerQa[$qaCand][$dSvc] ?? 0), $digiliveGroupSvcsList));
+                            if ($digUsedToday >= $badRatingEffectiveDigiliveCap) {
+                                continue;
+                            }
+
+                            // Pass 1: patuhi jatah sub-layanan Digilive masing-masing (mis. I-CHAT max 7, DM max 1, dll.)
+                            if (!$allowBorrowOtherDigiliveSlot && $enforceServiceCaps) {
+                                $subTarget = (int)($serviceTargets[$layanan] ?? 0);
+                                if ($subTarget <= 0 || ($serviceCountPerQa[$qaCand][$layanan] ?? 0) >= $subTarget) {
+                                    continue;
+                                }
+                            }
+
+                            // VALIDASI HARIAN KETAT:
+                            // 1 QA tidak boleh menerima nama CSO yang sama > 1 kali di hari yang sama (sebar multi-badrat ke QA berbeda).
+                            // Sengaja TIDAK memblokir via $halfAgentCountPerQa agar CSO tsb di lusa hari bisa disampling QA yang sama lagi.
+                            if ($csoKeyMax($qaAgentsAssignedToday[$qaCand] ?? [], $csoKeys) >= 1) {
+                                continue;
+                            }
+
+                            $brToday = (int)($badRatingAllocatedPerQaToday[$qaCand] ?? 0);
+                            $catDeficit = max(0, (int)($categoryTargets[$cat] ?? 0) - (int)($allocatedPerQa[$qaCand][$cat] ?? 0));
+                            $hadHalfPrior = ($csoKeyMax($halfAgentCountPerQa[$qaCand] ?? [], $csoKeys) >= 1) ? 1 : 0;
+
+                            // Prioritas QA: beban Bad Rating hari ini tersedikit -> belum pernah sampling CSO di 2-week -> butuh kategori tsb -> total teringan
+                            $qaScore = ($brToday * 100000)
+                                + ($hadHalfPrior * 10000)
+                                - ($catDeficit > 0 ? 500 : 0)
+                                + ((int)($allocatedPerQa[$qaCand]['TOTAL'] ?? 0) * 50)
+                                + ((int)($serviceCountPerQa[$qaCand][$layanan] ?? 0) * 5);
+
+                            if ($qaScore < $bestQaScore) {
+                                $bestQaScore = $qaScore;
+                                $chosenQa = $qaCand;
+                            }
+                        }
+                        if ($chosenQa !== null) {
+                            break;
+                        }
+                    }
+
+                    if ($chosenQa !== null) {
+                        $commitPick($chosenQa, $brCand, $cat, $layanan, null, 'Prioritas Bad Rating Digilive');
+                    }
+                }
+            }
+        }
 
         // FASE 1: Distribusi Berimbang Bucket Dasar Harian (2027: 4 Layanan iChat + Inbound/Email/Outbound)
         if ($activeMode === 'layanan') {
@@ -2593,6 +2775,9 @@ class AutoDistributionEngineService
                         'is_naker_verified'  => $rec['is_naker_verified'],
                         'assignment_type'    => $rec['assignment_type'],
                         'is_extra_quota'     => $rec['is_extra_quota'],
+                        'is_bad_rating'      => $rec['is_bad_rating'] ?? false,
+                        'csat_rating'        => $rec['csat_rating'] ?? null,
+                        'bad_rating_reason'  => $rec['bad_rating_reason'] ?? null,
                         'valid_until'        => $rec['valid_until'],
                         'status'             => 'ASSIGNED',
                         'assessment_id'      => $rec['assessment_id'],
@@ -2619,6 +2804,35 @@ class AutoDistributionEngineService
             // Kunci permanen slot Target 1 / Target 2 CSO yang baru terdistribusi agar melekat meski antrean ditarik/reset
             SamplingTargetEngineService::lockCsoTargetsFromAssignments($period, $recordsToInsert);
             SamplingTargetEngineService::syncActuals($periodCode);
+
+            // Sinkronkan status matched di bad_rating_tickets untuk tiket Bad Rating yang berhasil terdistribusi & lepas link tiket CANCELLED
+            self::releaseCancelledBadRatingLinks($period->id);
+            $brDistributedRecords = array_values(array_filter($recordsToInsert, fn($r) => !empty($r['is_bad_rating'])));
+            if (!empty($brDistributedRecords) && \Illuminate\Support\Facades\Schema::hasTable('bad_rating_tickets')) {
+                $brTicketIds = array_values(array_unique(array_filter(array_map(fn($r) => $r['ticket_id'] ?? null, $brDistributedRecords))));
+                $insertedAssignmentsMap = SamplingAssignment::where('sampling_period_id', $period->id)
+                    ->whereIn('ticket_id', $brTicketIds)
+                    ->where('status', '!=', 'CANCELLED')
+                    ->get(['id', 'ticket_id', 'evaluator_name'])
+                    ->keyBy('ticket_id');
+
+                foreach ($insertedAssignmentsMap as $tKey => $saObj) {
+                    \App\Models\BadRatingTicket::where(function ($q) use ($tKey) {
+                        $q->where('ticket_id', $tKey);
+                        if (\Illuminate\Support\Facades\Schema::hasColumn('bad_rating_tickets', 'ichat_ticket_id')) {
+                            $q->orWhere('ichat_ticket_id', $tKey);
+                        }
+                    })->where(function ($q) {
+                        if (\Illuminate\Support\Facades\Schema::hasColumn('bad_rating_tickets', 'is_eliminated_only')) {
+                            $q->where('is_eliminated_only', false)->orWhereNull('is_eliminated_only');
+                        }
+                    })->update([
+                        'sampling_assignment_id' => $saObj->id,
+                        'is_matched_sampling'    => true,
+                        'matched_qa_name'        => $saObj->evaluator_name,
+                    ]);
+                }
+            }
 
             // Update tickets_distributed_count on SamplingQaAttendance
             foreach ($qaNames as $allocatedQaName) {
@@ -2684,6 +2898,8 @@ class AutoDistributionEngineService
                 'service_schema_default' => self::SERVICE_QUOTA_SCHEMA_DEFAULT,
             ],
             'total_inserted'             => count($recordsToInsert),
+            'total_bad_rating_distributed'=> count(array_filter($recordsToInsert, fn($r) => !empty($r['is_bad_rating']))),
+            'bad_rating_per_qa'          => $badRatingAllocatedPerQaToday,
             'qa_allocations'             => $allocatedPerQa,
             'qa_service_allocations'     => $serviceCountPerQa,
         ];
@@ -3126,12 +3342,12 @@ class AutoDistributionEngineService
                 'service_id'         => $canonicalSvcId,
                 'site_id'            => $smgSiteId,
                 'channel'            => $canonicalChannel,
-                'category_name'      => $catName,
-                'sub_category_name'  => self::resolveSubCategoryName($asm),
-                'customer_name'      => $asm->customer_name ?: null,
-                'customer_type'      => $bakuInfo['customer_type'] ?? ($asm->customer_type ?? null),
-                'customer_idpel'     => $bakuInfo['customer_idpel'] ?? ($asm->customer_idpel ?? null),
-                'customer_phone'     => $asm->customer_phone ?: null,
+                'category_name'      => mb_substr((string)$catName, 0, 150),
+                'sub_category_name'  => mb_substr(self::resolveSubCategoryName($asm), 0, 150),
+                'customer_name'      => $asm->customer_name ? mb_substr((string)$asm->customer_name, 0, 150) : null,
+                'customer_type'      => ($ctTmp = $bakuInfo['customer_type'] ?? ($asm->customer_type ?? null)) ? mb_substr((string)$ctTmp, 0, 30) : null,
+                'customer_idpel'     => ($ciTmp = $bakuInfo['customer_idpel'] ?? ($asm->customer_idpel ?? null)) ? mb_substr((string)$ciTmp, 0, 50) : null,
+                'customer_phone'     => $asm->customer_phone ? mb_substr((string)$asm->customer_phone, 0, 50) : null,
                 'cso_classification' => 'VERIFIED_NAKER',
                 'is_naker_verified'  => true,
                 'assignment_type'    => 'ADDITIONAL',
@@ -3358,14 +3574,6 @@ class AutoDistributionEngineService
             })
             ->where(function ($q) {
                 self::applyExcludeNgaossTicketFilter($q, 'ticket_id', true);
-                self::applyExcludeNgaossTicketFilter($q, 'icrm_ticket_id', true);
-            })
-            ->where(function ($q) {
-                $q->where('is_bad_rating', false)->orWhereNull('is_bad_rating');
-            })
-            ->where(function ($q) {
-                self::applyExcludeNgaossTicketFilter($q, 'ticket_id', true);
-                self::applyExcludeNgaossTicketFilter($q, 'icrm_ticket_id', true);
             })
             ->get();
 
@@ -3558,12 +3766,12 @@ class AutoDistributionEngineService
                     'service_id'         => $cand->validated_service_id ?: $cand->service_id,
                     'site_id'            => $smgSiteId,
                     'channel'            => $channel,
-                    'category_name'      => $catName,
-                    'sub_category_name'  => self::resolveSubCategoryName($cand),
-                    'customer_name'      => $cand->customer_name ?: null,
-                    'customer_type'      => $bInfo['customer_type'] ?? ($cand->customer_type ?? null),
-                    'customer_idpel'     => $bInfo['customer_idpel'] ?? ($cand->customer_idpel ?? null),
-                    'customer_phone'     => $cand->customer_phone ?: null,
+                    'category_name'      => mb_substr((string)$catName, 0, 150),
+                    'sub_category_name'  => mb_substr(self::resolveSubCategoryName($cand), 0, 150),
+                    'customer_name'      => $cand->customer_name ? mb_substr((string)$cand->customer_name, 0, 150) : null,
+                    'customer_type'      => ($ctTmp = $bInfo['customer_type'] ?? ($cand->customer_type ?? null)) ? mb_substr((string)$ctTmp, 0, 30) : null,
+                    'customer_idpel'     => ($ciTmp = $bInfo['customer_idpel'] ?? ($cand->customer_idpel ?? null)) ? mb_substr((string)$ciTmp, 0, 50) : null,
+                    'customer_phone'     => $cand->customer_phone ? mb_substr((string)$cand->customer_phone, 0, 50) : null,
                     'cso_classification' => 'VERIFIED_NAKER',
                     'is_naker_verified'  => true,
                     'assignment_type'    => 'MANDATORY',
@@ -3662,42 +3870,53 @@ class AutoDistributionEngineService
     }
 
     /**
-     * Get lookup maps of tickets to eliminate (Real Monitoring & Bad Rating)
+     * Lepaskan link matched BadRatingTicket yang berasal dari penugasan CANCELLED (recall/clear)
+     * tanpa menyentuh baris yang memang sudah ditandai QA Sampling langsung di sheet.
+     */
+    public static function releaseCancelledBadRatingLinks(?int $samplingPeriodId = null): void
+    {
+        try {
+            if (!\Illuminate\Support\Facades\Schema::hasTable('bad_rating_tickets')) {
+                return;
+            }
+            $q = \App\Models\BadRatingTicket::whereNotNull('sampling_assignment_id')
+                ->whereHas('samplingAssignment', function ($sq) use ($samplingPeriodId) {
+                    $sq->where('status', 'CANCELLED');
+                    if ($samplingPeriodId) {
+                        $sq->where('sampling_period_id', $samplingPeriodId);
+                    }
+                });
+            if (\Illuminate\Support\Facades\Schema::hasColumn('bad_rating_tickets', 'qa_sampling_sheet')) {
+                $q->where(fn ($sub) => $sub->whereNull('qa_sampling_sheet')->orWhere('qa_sampling_sheet', ''));
+            }
+            $q->update([
+                'sampling_assignment_id' => null,
+                'is_matched_sampling'    => false,
+                'matched_qa_name'        => null,
+            ]);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('releaseCancelledBadRatingLinks warning: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Get lookup maps of tickets to eliminate (Real Monitoring & Eliminated-Only Bad Rating).
      */
     public static function getEliminationLookup(): array
     {
         $realMonitKeys = [];
         $badRatingKeys = [];
+        $priorityBadRatingKeys = [];
 
         try {
             if (\Illuminate\Support\Facades\Schema::hasTable('real_monitorings')) {
                 $rmRecords = \App\Models\RealMonitoring::select('no_icrm', 'no_transaksi', 'no_omni', 'no_ichat')->get();
                 foreach ($rmRecords as $r) {
-                    if ($r->no_transaksi) {
-                        $tx = strtoupper(trim($r->no_transaksi));
-                        $realMonitKeys[$tx] = true;
-                        $clean = preg_replace('/[^A-Z0-9]/', '', $tx);
-                        if ($clean) $realMonitKeys[$clean] = true;
-                    }
-                    if ($r->no_icrm) {
-                        $icrm = strtoupper(trim($r->no_icrm));
-                        $realMonitKeys[$icrm] = true;
-                        $clean = preg_replace('/[^A-Z0-9]/', '', $icrm);
-                        if ($clean) $realMonitKeys[$clean] = true;
-                    }
-                    if ($r->no_omni) {
-                        $omni = strtoupper(trim($r->no_omni));
-                        if ($omni && $omni !== '-' && strlen($omni) >= 3) {
-                            $realMonitKeys[$omni] = true;
-                            $clean = preg_replace('/[^A-Z0-9]/', '', $omni);
-                            if ($clean && strlen($clean) >= 3) $realMonitKeys[$clean] = true;
-                        }
-                    }
-                    if ($r->no_ichat) {
-                        $ichat = strtoupper(trim($r->no_ichat));
-                        if ($ichat && $ichat !== '-' && strlen($ichat) >= 3) {
-                            $realMonitKeys[$ichat] = true;
-                            $clean = preg_replace('/[^A-Z0-9]/', '', $ichat);
+                    foreach ([$r->no_transaksi, $r->no_icrm, $r->no_omni, $r->no_ichat] as $val) {
+                        $v = strtoupper(trim((string)$val));
+                        if ($v !== '' && $v !== '-' && strlen($v) >= 3) {
+                            $realMonitKeys[$v] = true;
+                            $clean = preg_replace('/[^A-Z0-9]/', '', $v);
                             if ($clean && strlen($clean) >= 3) $realMonitKeys[$clean] = true;
                         }
                     }
@@ -3705,23 +3924,31 @@ class AutoDistributionEngineService
             }
 
             if (\Illuminate\Support\Facades\Schema::hasTable('bad_rating_tickets')) {
+                $hasSheetFlags = \Illuminate\Support\Facades\Schema::hasColumn('bad_rating_tickets', 'is_priority_bad_rating')
+                    && \Illuminate\Support\Facades\Schema::hasColumn('bad_rating_tickets', 'is_eliminated_only');
+                $cols = $hasSheetFlags
+                    ? ['ticket_id', 'no_transaksi', 'ichat_ticket_id', 'is_priority_bad_rating', 'is_eliminated_only']
+                    : ['ticket_id', 'no_transaksi'];
+
                 $brRecords = \App\Models\BadRatingTicket::where(function ($q) {
                     $q->whereIn('csat_rating', [1, 2])->orWhereNull('csat_rating');
-                })->select('ticket_id', 'no_transaksi')->get();
+                })->select($cols)->get();
+
                 foreach ($brRecords as $b) {
-                    if ($b->ticket_id) {
-                        $tid = strtoupper(trim($b->ticket_id));
-                        if ($tid && $tid !== '-' && strlen($tid) >= 3) {
-                            $badRatingKeys[$tid] = true;
-                            $clean = preg_replace('/[^A-Z0-9]/', '', $tid);
-                            if ($clean && strlen($clean) >= 3) $badRatingKeys[$clean] = true;
-                        }
+                    $isPriority = $hasSheetFlags && !empty($b->is_priority_bad_rating) && empty($b->is_eliminated_only);
+                    $keysToAdd = [$b->ticket_id, $b->no_transaksi];
+                    if ($hasSheetFlags && !empty($b->ichat_ticket_id)) {
+                        $keysToAdd[] = $b->ichat_ticket_id;
                     }
-                    if ($b->no_transaksi) {
-                        $tx = strtoupper(trim($b->no_transaksi));
-                        if ($tx && $tx !== '-' && strlen($tx) >= 3) {
-                            $badRatingKeys[$tx] = true;
-                            $clean = preg_replace('/[^A-Z0-9]/', '', $tx);
+                    foreach ($keysToAdd as $rawK) {
+                        $k = strtoupper(trim((string)$rawK));
+                        if ($k === '' || $k === '-' || strlen($k) < 3) continue;
+                        $clean = preg_replace('/[^A-Z0-9]/', '', $k);
+                        if ($isPriority) {
+                            $priorityBadRatingKeys[$k] = true;
+                            if ($clean && strlen($clean) >= 3) $priorityBadRatingKeys[$clean] = true;
+                        } else {
+                            $badRatingKeys[$k] = true;
                             if ($clean && strlen($clean) >= 3) $badRatingKeys[$clean] = true;
                         }
                     }
@@ -3732,8 +3959,9 @@ class AutoDistributionEngineService
         }
 
         return [
-            'real_monitoring' => $realMonitKeys,
-            'bad_rating' => $badRatingKeys,
+            'real_monitoring'     => $realMonitKeys,
+            'bad_rating'          => $badRatingKeys,
+            'priority_bad_rating' => $priorityBadRatingKeys,
         ];
     }
 
@@ -3775,6 +4003,40 @@ class AutoDistributionEngineService
      */
     public static function isNonCsoAlarmTicket(?string $tid, ?string $sourceCa = '', $asm = null): bool
     {
+        $agentName = $asm ? strtoupper(trim((string)($asm->agent_name ?? ($asm->agent?->name ?? '')))) : '';
+        $sourceLay = $asm ? strtoupper(trim((string)($asm->source_layanan ?? ($asm->source_ca ?? '')))) : '';
+        $summaryStr = $asm ? strtoupper(trim((string)($asm->summary ?? ''))) : '';
+        $hashtagStr = $asm ? strtoupper(trim((string)($asm->hashtag ?? ''))) : '';
+        $sourceFileStr = $asm ? strtolower(trim((string)($asm->source_file ?? ''))) : '';
+
+        // Indikasi sistem NOC / NGAOSS / BOT selalu dieliminasi
+        if (str_contains($agentName, 'NOC') || str_contains($agentName, 'NGAOSS') || str_contains($agentName, 'RSBS-INT') || str_contains($agentName, 'BOTIKA')
+            || str_contains($sourceLay, 'VIA NGAOSS') || str_contains($sourceLay, 'NGAOSS')) {
+            return true;
+        }
+
+        // Untuk sesi interaktif Digilive (iChat / Bad Rating Sheet) milik Human CSO SMG,
+        // ID Tiket CRM pelanggan berawalan A5... (mis. A5491308, A5711945) & teks chat "[ALARM] ONT..." BUKAN alarm NGAOSS!
+        $isInteractiveDigilive = $asm && (
+            !empty($asm->ichat_ticket_id)
+            || str_contains($hashtagStr, '#ICHAT')
+            || str_starts_with(strtoupper((string)($asm->source_ca ?? '')), 'ICHAT_')
+            || str_contains($sourceFileStr, 'conversation')
+            || str_contains($sourceFileStr, 'ichat')
+            || str_contains($sourceFileStr, 'badrating')
+        );
+
+        if ($isInteractiveDigilive) {
+            // Cek hanya ID utama chat (tid/ichat) agar ticket iCRM A5... tidak salah diblokir sebagai NGAOSS
+            return self::isNgaossTicketPrefix((string)$tid);
+        }
+
+        foreach (['[OLT]', 'UNMONITOR', '[ALARM]', 'PERANGKAT OLT', 'DEVICE DOWN', 'FOC - OLT'] as $hwKw) {
+            if (str_contains($summaryStr, $hwKw)) {
+                return true;
+            }
+        }
+
         $checkList = array_filter([
             (string)$tid,
             (string)$sourceCa,
@@ -3799,26 +4061,44 @@ class AutoDistributionEngineService
             }
         }
 
-        // Jika objek assessment disertakan, lakukan audit tambahan dari agent/penerima/sumber
-        if ($asm) {
-            $agentName = strtoupper((string)($asm->agent_name ?? ($asm->agent?->name ?? '')));
-            $sourceLay = strtoupper((string)($asm->source_layanan ?? ($asm->source_ca ?? '')));
-
-            // Indikasi sistem NOC / NGAOSS non-CSO
-            if (str_contains($agentName, 'NOC') || str_contains($agentName, 'NGAOSS') || str_contains($agentName, 'RSBS-INT') || str_contains($sourceLay, 'VIA NGAOSS')) {
-                return true;
-            }
-        }
-
         return false;
     }
 
     /**
-     * Check if a candidate assessment is eliminated due to Real Monitoring, Bad Rating, or Non-CSO iCRM/NGAOSS Alarm Tickets
+     * Check whether a candidate assessment matches active Pelayanan CSO Priority Bad Rating keys.
      */
-    public static function isEliminatedTicket($asm, array $lookup): bool
+    public static function matchesPriorityBadRating($asm, array $lookup): bool
     {
-        if (!empty($asm->is_bad_rating)) {
+        $priorityMap = $lookup['priority_bad_rating'] ?? [];
+        if (empty($priorityMap)) {
+            return false;
+        }
+        foreach ([$asm->ticket_id, $asm->idca, $asm->source_ca, $asm->ichat_ticket_id, $asm->icrm_ticket_id] as $raw) {
+            $u = strtoupper(trim((string)$raw));
+            if ($u === '' || $u === '-') continue;
+            $clean = preg_replace('/[^A-Z0-9]/', '', $u);
+            if (isset($priorityMap[$u]) || ($clean && isset($priorityMap[$clean]))) {
+                return true;
+            }
+        }
+        if (!empty($asm->hashtag) && preg_match_all('/#(?:ICRM|ICHAT|OMNI|TRANSAKSI):([A-Z0-9_\-]+)/i', (string)$asm->hashtag, $mTags)) {
+            foreach ($mTags[1] as $tok) {
+                $uTok = strtoupper(trim($tok));
+                $cTok = preg_replace('/[^A-Z0-9]/', '', $uTok);
+                if ($uTok !== '' && (isset($priorityMap[$uTok]) || ($cTok && isset($priorityMap[$cTok])))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Check if a candidate assessment is eliminated due to Real Monitoring, Eliminated Bad Rating, or Non-CSO iCRM/NGAOSS Alarm Tickets
+     */
+    public static function isEliminatedTicket($asm, array $lookup, bool $allowPriorityBadRating = false): bool
+    {
+        if (!empty($asm->is_bad_rating) && !$allowPriorityBadRating) {
             return true;
         }
 
@@ -3828,7 +4108,7 @@ class AutoDistributionEngineService
         $ichatTid = strtoupper(trim((string)($asm->ichat_ticket_id ?? '')));
         $omniTid = strtoupper(trim((string)($asm->omni_ticket_id ?? '')));
 
-        // Rule Eliminasi: Tiket NGAOSS / iCRM Non-CSO / Alarm (Awalan A... atau sistem NOC/NGAOSS)
+        // Rule Eliminasi: Tiket NGAOSS / iCRM Non-CSO / Alarm
         if (self::isNonCsoAlarmTicket($tid, $sourceCa, $asm)) {
             return true;
         }
@@ -3838,7 +4118,7 @@ class AutoDistributionEngineService
             return true;
         }
 
-        // Check all structured ticket IDs against Bad Rating & Real Monitoring lookups
+        // Check all structured ticket IDs against Eliminated Bad Rating & Real Monitoring lookups
         $candidateIds = array_unique(array_filter(
             [$tid, $sourceCa, $icrmTid, $ichatTid, $omniTid],
             fn ($v) => $v !== '' && $v !== '-'
@@ -3854,6 +4134,12 @@ class AutoDistributionEngineService
         }
 
         // Check tokens inside hashtag (e.g. #ICRM:XYZ #ICHAT:123 #OMNI:ABC)
+        $isInteractiveChat = !empty($asm->ichat_ticket_id)
+            || str_contains(strtoupper((string)($asm->hashtag ?? '')), '#ICHAT')
+            || str_contains(strtolower((string)($asm->source_file ?? '')), 'conversation')
+            || str_contains(strtolower((string)($asm->source_file ?? '')), 'ichat')
+            || str_contains(strtolower((string)($asm->source_file ?? '')), 'badrating');
+
         if (!empty($asm->hashtag)) {
             preg_match_all('/#([A-Z_]+):([A-Z0-9_\-]+)/i', $asm->hashtag, $matches);
             if (!empty($matches[2])) {
@@ -3867,7 +4153,7 @@ class AutoDistributionEngineService
                     if ($uToken && (isset($lookup['bad_rating'][$uToken]) || ($cleanToken && isset($lookup['bad_rating'][$cleanToken])))) {
                         return true;
                     }
-                    if ($tagType !== 'PELANGGAN' && self::isNonCsoAlarmTicket($uToken)) {
+                    if (!$isInteractiveChat && $tagType !== 'PELANGGAN' && self::isNonCsoAlarmTicket($uToken)) {
                         return true;
                     }
                 }
@@ -4162,10 +4448,10 @@ class AutoDistributionEngineService
                     'icrm_ticket_id'  => $a->icrm_ticket_id ?: ($baku['icrm_id'] ?? null),
                     'ichat_ticket_id' => $a->ichat_ticket_id ?: ($baku['ichat_id'] ?? null),
                     'omni_ticket_id'  => null,
-                    'customer_type'   => $a->customer_type ?: ($baku['customer_type'] ?? null),
-                    'customer_idpel'  => $a->customer_idpel ?: ($baku['customer_idpel'] ?? null),
-                    'customer_name'   => $a->customer_name ?: ($a->assessment->customer_name ?: null),
-                    'customer_phone'  => $a->customer_phone ?: ($a->assessment->customer_phone ?: null),
+                    'customer_type'   => ($ctTmp = $a->customer_type ?: ($baku['customer_type'] ?? null)) ? mb_substr((string)$ctTmp, 0, 30) : null,
+                    'customer_idpel'  => ($ciTmp = $a->customer_idpel ?: ($baku['customer_idpel'] ?? null)) ? mb_substr((string)$ciTmp, 0, 50) : null,
+                    'customer_name'   => ($cnTmp = $a->customer_name ?: ($a->assessment->customer_name ?: null)) ? mb_substr((string)$cnTmp, 0, 150) : null,
+                    'customer_phone'  => ($cpTmp = $a->customer_phone ?: ($a->assessment->customer_phone ?: null)) ? mb_substr((string)$cpTmp, 0, 50) : null,
                     'notes'           => $notes,
                 ];
                 if ($canUpdateTicketId) {

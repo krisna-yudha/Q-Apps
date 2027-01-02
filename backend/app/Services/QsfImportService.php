@@ -467,18 +467,20 @@ class QsfImportService
             $isValid = true;
             $errMsg = null;
 
-            $prevAlarmCtx = (object)[
-                'icrm_ticket_id' => $rawIcrmPrev,
-                'hashtag'        => $rawHashtag,
-                'summary'        => $rawSummaryPrev,
-                'source_ca'      => $rawSourceCa,
-                'agent_name'     => $rawName,
-                'source_layanan' => $rawSourceLayanan,
-            ];
-
             $rawIchatPrev = self::extractValue($row, ['ichat_ticket_id', 'ichat_id', 'ID Chat', 'id_chat', 'idChat']);
             $prevIchatCtx = self::resolveRowIchatContext($row, $lowerFile, $rawIchatPrev, $rawHashtag, $rawSourceLayanan);
             $prevIsIchat = $prevIchatCtx['is_ichat'];
+
+            $prevAlarmCtx = (object)[
+                'icrm_ticket_id'  => $rawIcrmPrev,
+                'ichat_ticket_id' => $rawIchatPrev,
+                'hashtag'         => $rawHashtag,
+                'summary'         => $rawSummaryPrev,
+                'source_ca'       => $rawSourceCa,
+                'source_file'     => $fileName,
+                'agent_name'      => $rawName,
+                'source_layanan'  => $rawSourceLayanan,
+            ];
 
             if ($isCrmRaw && (self::isNoResponseCondition($rawSubCategory) || self::isNoResponseCondition($rawCategory))) {
                 $isValid = false;
@@ -777,15 +779,30 @@ class QsfImportService
             $refsToFetchFromDb = [];
             $badRatingLookupMap = [];
             if ($isCrmRaw && \Illuminate\Support\Facades\Schema::hasTable('bad_rating_tickets')) {
+                $hasSheetFlags = \Illuminate\Support\Facades\Schema::hasColumn('bad_rating_tickets', 'is_priority_bad_rating')
+                    && \Illuminate\Support\Facades\Schema::hasColumn('bad_rating_tickets', 'is_eliminated_only');
+                $cols = $hasSheetFlags
+                    ? ['ticket_id', 'no_transaksi', 'ichat_ticket_id', 'icrm_ticket_id', 'csat_rating', 'bad_rating_reason']
+                    : ['ticket_id', 'no_transaksi', 'csat_rating', 'bad_rating_reason'];
+
                 $brRows = \App\Models\BadRatingTicket::where(function ($q) {
                     $q->whereIn('csat_rating', [1, 2])->orWhereNull('csat_rating');
-                })->get(['ticket_id', 'no_transaksi', 'csat_rating', 'bad_rating_reason']);
+                })->when($hasSheetFlags, function ($q) {
+                    // Only attach mature Pelayanan CSO priority Bad Rating onto incoming iChat rows
+                    $q->where('is_priority_bad_rating', true)->where('is_eliminated_only', false);
+                })->get($cols);
+
                 foreach ($brRows as $br) {
                     $brMeta = [
                         'csat_rating' => $br->csat_rating ?? 1,
                         'bad_rating_reason' => $br->bad_rating_reason ?: 'Low CSAT (Bad Rating)',
                     ];
-                    foreach ([$br->ticket_id, $br->no_transaksi] as $kRaw) {
+                    $brKeys = [$br->ticket_id, $br->no_transaksi];
+                    if ($hasSheetFlags) {
+                        $brKeys[] = $br->ichat_ticket_id ?? null;
+                        $brKeys[] = $br->icrm_ticket_id ?? null;
+                    }
+                    foreach ($brKeys as $kRaw) {
                         $ku = strtoupper(trim((string)$kRaw));
                         if ($ku && $ku !== '-' && strlen($ku) >= 3) {
                             $badRatingLookupMap[$ku] = $brMeta;
@@ -1000,12 +1017,14 @@ class QsfImportService
                 }
 
                 $importAlarmCtx = (object)[
-                    'icrm_ticket_id' => $rawIcrmRef,
-                    'hashtag'        => $rawHashtag,
-                    'summary'        => $rawSummary,
-                    'source_ca'      => $rawSourceCa,
-                    'agent_name'     => $rawName,
-                    'source_layanan' => $rawSourceLayanan,
+                    'icrm_ticket_id'  => $rawIcrmRef,
+                    'ichat_ticket_id' => $rawIchatRef,
+                    'hashtag'         => $rawHashtag,
+                    'summary'         => $rawSummary,
+                    'source_ca'       => $rawSourceCa,
+                    'source_file'     => $fileName,
+                    'agent_name'      => $rawName,
+                    'source_layanan'  => $rawSourceLayanan,
                 ];
                 if ($isCrmRaw && \App\Services\Sampling\AutoDistributionEngineService::isNonCsoAlarmTicket((string)$rawTicket, (string)$rawSourceCa, $importAlarmCtx)) {
                     $failedRows++;

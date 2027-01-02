@@ -113,6 +113,13 @@ Route::post('/sampling/upload-badrating', [SamplingDistributionController::class
 Route::post('/sampling/sync-badrating-elimination', [SamplingDistributionController::class, 'syncBadRatingElimination']);
 Route::get('/sampling/badrating-tickets', [SamplingDistributionController::class, 'getBadRatingTickets']);
 Route::get('/sampling/badrating-elimination-keys', [SamplingDistributionController::class, 'getBadRatingEliminationKeys']);
+// Monitoring Bad Rating Google Spreadsheet Scraper & Pool Validation (SPV/Admin ONLY)
+Route::get('/sampling/badrating-sheet/settings', [\App\Http\Controllers\Api\BadRatingSheetController::class, 'settings']);
+Route::post('/sampling/badrating-sheet/detect-sheets', [\App\Http\Controllers\Api\BadRatingSheetController::class, 'detectSheets']);
+Route::post('/sampling/badrating-sheet/settings', [\App\Http\Controllers\Api\BadRatingSheetController::class, 'saveSettings']);
+Route::post('/sampling/badrating-sheet/refresh', [\App\Http\Controllers\Api\BadRatingSheetController::class, 'refresh']);
+Route::post('/sampling/badrating-sheet/sync-to-pool', [\App\Http\Controllers\Api\BadRatingSheetController::class, 'syncToPool']);
+Route::delete('/sampling/badrating-sheet/settings', [\App\Http\Controllers\Api\BadRatingSheetController::class, 'disconnect']);
 Route::get('/sampling/weekly-targets', [SamplingDistributionController::class, 'getWeeklyTargets']);
 Route::post('/sampling/weekly-targets', [SamplingDistributionController::class, 'saveWeeklyTargets']);
 Route::post('/sampling/sync-baku-tickets', [SamplingDistributionController::class, 'syncBakuTickets']);

@@ -533,6 +533,37 @@ export const api = {
     return res.data;
   },
 
+  // Monitoring Bad Rating Google Spreadsheet Scraper & Pool Validation (SPV/Admin ONLY)
+  async getBadRatingSheetSettings(params = {}) {
+    const res = await apiClient.get('/sampling/badrating-sheet/settings', { params });
+    return res.data;
+  },
+
+  async detectBadRatingSheets(payload) {
+    const res = await apiClient.post('/sampling/badrating-sheet/detect-sheets', payload, { timeout: 60000 });
+    return res.data;
+  },
+
+  async saveBadRatingSheetSettings(payload) {
+    const res = await apiClient.post('/sampling/badrating-sheet/settings', payload, { timeout: 120000 });
+    return res.data;
+  },
+
+  async refreshBadRatingSheet(payload = {}) {
+    const res = await apiClient.post('/sampling/badrating-sheet/refresh', payload, { timeout: 120000 });
+    return res.data;
+  },
+
+  async syncBadRatingSheetToPool(payload = {}) {
+    const res = await apiClient.post('/sampling/badrating-sheet/sync-to-pool', payload, { timeout: 120000 });
+    return res.data;
+  },
+
+  async disconnectBadRatingSheet() {
+    const res = await apiClient.delete('/sampling/badrating-sheet/settings');
+    return res.data;
+  },
+
   // ---------------------------------------------------------------------
   // Real Monitoring (QA On-Duty Direct Observation & Ticket Elimination Engine)
   // ---------------------------------------------------------------------

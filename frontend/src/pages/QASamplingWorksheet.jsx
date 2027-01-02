@@ -1143,7 +1143,7 @@ export const QASamplingWorksheet = () => {
 
     setParamScores(initScores);
     setFcrValue(ticket.fcr ? ticket.fcr.toUpperCase() : 'YA');
-    setIsBadRating(Boolean(ticket.is_bad_rating));
+    setIsBadRating(Boolean(ticket.is_bad_rating || ticket.assignment_type === 'BAD_RATING'));
     setCsatRating(ticket.csat_rating ? Number(ticket.csat_rating) : 1);
     setBadRatingReason(ticket.bad_rating_reason || '');
     setEvaluationNotes(ticket.notes || '');

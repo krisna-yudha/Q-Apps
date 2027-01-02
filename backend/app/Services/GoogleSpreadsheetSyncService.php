@@ -24,6 +24,7 @@ use ZipArchive;
 class GoogleSpreadsheetSyncService
 {
     public const WORKBOOK_TAB_KEY = 'workbook_master';
+    public const BAD_RATING_TAB_KEY = 'bad_rating_monitoring';
     public const DEFAULT_AHT_THRESHOLD_MINUTES = 10;
     public const MAX_PARSE_ROWS_PER_SHEET = 6000;
     public const MAX_CACHED_ROWS_PER_SHEET = 1000;
@@ -533,19 +534,29 @@ class GoogleSpreadsheetSyncService
 
             $sharedStrings = [];
             if ($zip->locateName('xl/sharedStrings.xml') !== false) {
-                $ssXml = $zip->getFromName('xl/sharedStrings.xml');
-                if ($ssXml !== false) {
-                    $sharedStrings = $this->readSharedStringsStreaming($ssXml);
-                    unset($ssXml);
+                $ssTmp = $this->extractZipEntryToTempFile($zip, 'xl/sharedStrings.xml');
+                if ($ssTmp !== null) {
+                    try {
+                        $sharedStrings = $this->readSharedStringsStreaming($ssTmp);
+                    } finally {
+                        @unlink($ssTmp);
+                    }
                 }
             }
 
             $xfFormats = [];
             if ($zip->locateName('xl/styles.xml') !== false) {
-                $stylesXml = $zip->getFromName('xl/styles.xml');
-                if ($stylesXml !== false) {
-                    $xfFormats = $this->parseStylesXmlFormats($stylesXml);
-                    unset($stylesXml);
+                $stylesTmp = $this->extractZipEntryToTempFile($zip, 'xl/styles.xml');
+                if ($stylesTmp !== null) {
+                    try {
+                        $stylesXml = @file_get_contents($stylesTmp);
+                        if ($stylesXml !== false) {
+                            $xfFormats = $this->parseStylesXmlFormats($stylesXml);
+                        }
+                        unset($stylesXml);
+                    } finally {
+                        @unlink($stylesTmp);
+                    }
                 }
             }
 
@@ -573,20 +584,23 @@ class GoogleSpreadsheetSyncService
                     $target = 'xl/' . $target;
                 }
 
-                $sheetXml = $zip->getFromName($target);
-                if ($sheetXml === false) {
+                $sheetTmp = $this->extractZipEntryToTempFile($zip, $target);
+                if ($sheetTmp === null) {
                     $idx++;
                     continue;
                 }
 
-                $extracted = $this->extractSheetMatrixStreaming(
-                    $sheetXml,
-                    $sharedStrings,
-                    $xfFormats,
-                    self::MAX_PARSE_ROWS_PER_SHEET,
-                    60
-                );
-                unset($sheetXml);
+                try {
+                    $extracted = $this->extractSheetMatrixStreaming(
+                        $sheetTmp,
+                        $sharedStrings,
+                        $xfFormats,
+                        self::MAX_PARSE_ROWS_PER_SHEET,
+                        60
+                    );
+                } finally {
+                    @unlink($sheetTmp);
+                }
                 if (function_exists('gc_collect_cycles')) {
                     gc_collect_cycles();
                 }
@@ -608,11 +622,42 @@ class GoogleSpreadsheetSyncService
         }
     }
 
-    protected function readSharedStringsStreaming(string $ssXml): array
+    protected function extractZipEntryToTempFile(\ZipArchive $zip, string $entryName): ?string
+    {
+        $stream = $zip->getStream($entryName);
+        if (!$stream) {
+            return null;
+        }
+        $tmpPath = tempnam(sys_get_temp_dir(), 'dqa_xml_');
+        if ($tmpPath === false) {
+            fclose($stream);
+            return null;
+        }
+        $out = fopen($tmpPath, 'wb');
+        if (!$out) {
+            fclose($stream);
+            @unlink($tmpPath);
+            return null;
+        }
+        while (!feof($stream)) {
+            $buf = fread($stream, 65536);
+            if ($buf !== false && $buf !== '') {
+                fwrite($out, $buf);
+            }
+        }
+        fclose($out);
+        fclose($stream);
+        return $tmpPath;
+    }
+
+    protected function readSharedStringsStreaming(string $ssXmlOrPath): array
     {
         $strings = [];
         $reader = new XMLReader();
-        if (!$reader->XML($ssXml)) {
+        $opened = (strlen($ssXmlOrPath) < 512 && is_file($ssXmlOrPath))
+            ? @$reader->open($ssXmlOrPath)
+            : @$reader->XML($ssXmlOrPath);
+        if (!$opened) {
             return $strings;
         }
         while ($reader->read()) {
@@ -665,14 +710,17 @@ class GoogleSpreadsheetSyncService
     }
 
     protected function extractSheetMatrixStreaming(
-        string $sheetXml,
+        string $sheetXmlOrPath,
         array &$sharedStrings,
         array &$xfFormats,
         int $maxRows = 6000,
         int $maxCols = 60
     ): array {
         $reader = new XMLReader();
-        if (!$reader->XML($sheetXml)) {
+        $opened = (strlen($sheetXmlOrPath) < 512 && is_file($sheetXmlOrPath))
+            ? @$reader->open($sheetXmlOrPath)
+            : @$reader->XML($sheetXmlOrPath);
+        if (!$opened) {
             return ['matrix' => [], 'total_rows' => 0];
         }
 
@@ -1783,5 +1831,587 @@ class GoogleSpreadsheetSyncService
         $m = intdiv($seconds % 3600, 60);
         $s = $seconds % 60;
         return $h > 0 ? sprintf('%02d:%02d:%02d', $h, $m, $s) : sprintf('%02d:%02d', $m, $s);
+    }
+
+    /**
+     * Lightweight workbook tab discovery (avoids downloading / loading 200+ MB sheet XMLs during detect-sheets).
+     */
+    public function detectWorkbookSheetsMetadata(array $config): array
+    {
+        $rawUrl = trim((string)($config['spreadsheet_url'] ?? ''));
+        $parsed = self::parseGoogleUrl($rawUrl);
+        $authMode = (string)($config['auth_mode'] ?? 'public_link');
+        $apiKey = trim((string)($config['api_key'] ?? ''));
+        $saJson = trim((string)($config['service_account_json'] ?? ''));
+
+        $workbookTitle = 'Google Spreadsheet Bad Rating';
+        $rawTabs = [];
+
+        if ($parsed['kind'] === 'apps_script_json') {
+            $wb = $this->fetchWorkbookFromAppsScript($parsed['normalized_url']);
+            $workbookTitle = $wb['workbook_title'] ?: $workbookTitle;
+            foreach ($wb['sheets'] as $idx => $sh) {
+                $rawTabs[] = [
+                    'sheet_index' => $idx,
+                    'sheet_name'  => (string)($sh['sheet_name'] ?? ('Sheet_' . ($idx + 1))),
+                    'gid'         => $sh['gid'] ?? null,
+                    'row_count'   => max(0, count($sh['matrix'] ?? []) - 1),
+                    'col_count'   => !empty($sh['matrix'][0]) ? count($sh['matrix'][0]) : 0,
+                ];
+            }
+        } elseif ($authMode === 'service_account' || $saJson !== '') {
+            if (empty($parsed['spreadsheet_id'])) {
+                throw new RuntimeException('Spreadsheet ID diperlukan untuk mode Service Account.');
+            }
+            $client = $this->buildHttpClient();
+            $credsJson = $saJson;
+            if ($credsJson === '') {
+                $backup = BackupSetting::where('is_active', true)->where('auth_type', 'service_account')->latest()->first();
+                if ($backup && !empty($backup->service_account_json)) {
+                    $credsJson = is_array($backup->service_account_json)
+                        ? json_encode($backup->service_account_json)
+                        : (string)$backup->service_account_json;
+                }
+            }
+            $creds = json_decode($credsJson, true);
+            if (!is_array($creds) || empty($creds['client_email']) || empty($creds['private_key'])) {
+                throw new RuntimeException('Service Account JSON tidak valid atau kosong.');
+            }
+            $httpHandler = HttpHandlerFactory::build($client);
+            $saCreds = new ServiceAccountCredentials([Sheets::SPREADSHEETS_READONLY], $creds);
+            $token = $saCreds->fetchAuthToken($httpHandler);
+            if (empty($token['access_token'])) {
+                throw new RuntimeException('Autentikasi Service Account Google Sheets gagal.');
+            }
+            $gClient = new Client();
+            $gClient->setHttpClient($client);
+            $gClient->setAccessToken($token);
+            $sheetsService = new Sheets($gClient);
+            $meta = $sheetsService->spreadsheets->get($parsed['spreadsheet_id'], [
+                'fields' => 'properties.title,sheets(properties(sheetId,title,hidden,gridProperties(rowCount,columnCount)))',
+            ]);
+            $workbookTitle = (string)($meta->getProperties()?->getTitle() ?: $workbookTitle);
+            foreach (($meta->getSheets() ?: []) as $idx => $s) {
+                $props = $s->getProperties();
+                if (!$props || $props->getHidden()) continue;
+                $grid = $props->getGridProperties();
+                $rawTabs[] = [
+                    'sheet_index' => $idx,
+                    'sheet_name'  => (string)$props->getTitle(),
+                    'gid'         => (string)$props->getSheetId(),
+                    'row_count'   => (int)($grid?->getRowCount() ?? 0),
+                    'col_count'   => (int)($grid?->getColumnCount() ?? 0),
+                ];
+            }
+        } elseif ($authMode === 'api_key' || $apiKey !== '') {
+            if ($apiKey === '' || empty($parsed['spreadsheet_id'])) {
+                throw new RuntimeException('API Key dan Spreadsheet ID wajib diisi untuk mode Google Sheets API v4.');
+            }
+            $client = $this->buildHttpClient();
+            $metaUrl = "https://sheets.googleapis.com/v4/spreadsheets/{$parsed['spreadsheet_id']}?fields=properties.title,sheets(properties(sheetId,title,hidden,gridProperties(rowCount,columnCount)))&key=" . urlencode($apiKey);
+            $metaResp = $client->get($metaUrl, ['http_errors' => false]);
+            $metaJson = json_decode((string)$metaResp->getBody(), true);
+            if ($metaResp->getStatusCode() >= 400) {
+                throw new RuntimeException('Google Sheets API Error: ' . ($metaJson['error']['message'] ?? "HTTP {$metaResp->getStatusCode()}"));
+            }
+            $workbookTitle = (string)($metaJson['properties']['title'] ?? $workbookTitle);
+            foreach (($metaJson['sheets'] ?? []) as $idx => $s) {
+                $props = $s['properties'] ?? [];
+                if (!empty($props['hidden'])) continue;
+                $title = (string)($props['title'] ?? '');
+                if ($title === '') continue;
+                $grid = $props['gridProperties'] ?? [];
+                $rawTabs[] = [
+                    'sheet_index' => $idx,
+                    'sheet_name'  => $title,
+                    'gid'         => (string)($props['sheetId'] ?? ''),
+                    'row_count'   => (int)($grid['rowCount'] ?? 0),
+                    'col_count'   => (int)($grid['columnCount'] ?? 0),
+                ];
+            }
+        } else {
+            // Fast public_link metadata probe via Google htmlview (zero giant XLSX download)
+            $client = $this->buildHttpClient();
+            $spreadsheetId = $parsed['spreadsheet_id'];
+            $meta = $this->probeHtmlViewMeta($client, $spreadsheetId);
+            $workbookTitle = $meta['title'] ?: $workbookTitle;
+            $idx = 0;
+            foreach ($meta['gid_map'] as $name => $gid) {
+                $rawTabs[] = [
+                    'sheet_index' => $idx++,
+                    'sheet_name'  => (string)$name,
+                    'gid'         => (string)$gid,
+                    'row_count'   => 0,
+                    'col_count'   => 0,
+                ];
+            }
+
+            // Fallback: verify accessibility & read ONLY xl/workbook.xml if htmlview yielded no tabs
+            if (empty($rawTabs)) {
+                $probeGid = $parsed['gid'];
+                if ($probeGid) {
+                    $csvResp = $client->get("https://docs.google.com/spreadsheets/d/{$spreadsheetId}/export?format=csv&gid={$probeGid}", ['http_errors' => false]);
+                    $ct = strtolower($csvResp->getHeaderLine('Content-Type'));
+                    $head = strtolower(ltrim(substr((string)$csvResp->getBody(), 0, 200)));
+                    if ($csvResp->getStatusCode() === 401 || $csvResp->getStatusCode() === 403 || str_contains($ct, 'text/html') || str_contains($head, 'servicelogin')) {
+                        throw new RuntimeException('Spreadsheet Google masih bersifat Privat/Terbatas. Ubah akses share menjadi "Siapa saja yang memiliki link -> Pelihat", atau gunakan API Key / Service Account.');
+                    }
+                    if ($csvResp->getStatusCode() < 400) {
+                        $rawTabs[] = [
+                            'sheet_index' => 0,
+                            'sheet_name'  => 'Sheet Utama',
+                            'gid'         => $probeGid,
+                            'row_count'   => 0,
+                            'col_count'   => 0,
+                        ];
+                    }
+                }
+            }
+
+            if (empty($rawTabs)) {
+                throw new RuntimeException('Tidak dapat mendeteksi daftar sheet dari link Google Spreadsheet. Pastikan link valid dan akses share "Siapa saja yang memiliki link (Pelihat)".');
+            }
+        }
+
+        $usedSlugs = [];
+        $sheets = [];
+        foreach ($rawTabs as $idx => $tab) {
+            $name = trim((string)($tab['sheet_name'] ?? ('Sheet_' . ($idx + 1))));
+            $baseSlug = Str::slug($name) ?: ('sheet-' . ($idx + 1));
+            $slug = $baseSlug;
+            $suf = 2;
+            while (in_array($slug, $usedSlugs, true)) {
+                $slug = "{$baseSlug}-{$suf}";
+                $suf++;
+            }
+            $usedSlugs[] = $slug;
+            $gid = $tab['gid'] ? (string)$tab['gid'] : null;
+
+            $sheets[] = [
+                'sheet_index'  => (int)$idx,
+                'sheet_name'   => $name,
+                'sheet_slug'   => $slug,
+                'gid'          => $gid,
+                'shortcut_url' => self::buildDefaultSheetShortcutUrl($parsed['spreadsheet_id'] ?? null, $gid),
+                'row_count'    => (int)($tab['row_count'] ?? 0),
+                'col_count'    => (int)($tab['col_count'] ?? 0),
+            ];
+        }
+
+        return [
+            'parsed'         => $parsed,
+            'workbook_title' => $workbookTitle,
+            'sheets'         => $sheets,
+        ];
+    }
+
+    /**
+     * Scrape selected Bad Rating sheet(s) in streaming low-memory mode and strictly filter:
+     * - Tanggal == yesterdayYmd (strict H-1, "tanggal hari kemaren tidak boleh lain")
+     * - Status Advice == "Pelayanan CSO"
+     * - QA Sampling == kosong (belum ada nama QA tertera)
+     * - Rating 1-2
+     */
+    public function scrapeBadRatingSheets(ExternalSpreadsheetSource $source, array $selectedSheetEntries, string $yesterdayYmd): array
+    {
+        $parsed = self::parseGoogleUrl((string)$source->spreadsheet_url);
+        $authMode = (string)($source->auth_mode ?: 'public_link');
+        $apiKey = '';
+        if (!empty($source->api_key_encrypted)) {
+            try {
+                $apiKey = Crypt::decryptString($source->api_key_encrypted);
+            } catch (Throwable) {
+                $apiKey = '';
+            }
+        }
+        $saJson = '';
+        if (!empty($source->service_account_json_encrypted)) {
+            try {
+                $saJson = Crypt::decryptString($source->service_account_json_encrypted);
+            } catch (Throwable) {
+                $saJson = '';
+            }
+        }
+
+        $client = $this->buildHttpClient();
+        $spreadsheetId = $parsed['spreadsheet_id'] ?? '';
+        $recentCutoffYmd = \Carbon\Carbon::parse($yesterdayYmd, 'Asia/Jakarta')->subDays(31)->format('Y-m-d');
+
+        $eligibleByTicketKey = [];
+        $alreadySampledBlocks = [];
+        $nonCsoAdviceBlocks = [];
+        $stats = [
+            'total_sheet_rows_scanned'  => 0,
+            'yesterday_total_rows'      => 0,
+            'eligible_pelayanan_cso'    => 0,
+            'already_qa_sampled'        => 0,
+            'yesterday_already_sampled' => 0,
+            'non_pelayanan_cso'         => 0,
+            'sheets_scraped'            => [],
+        ];
+
+        $appsScriptSheets = null;
+        $gClient = null;
+        if ($parsed['kind'] === 'apps_script_json') {
+            $appsScriptSheets = $this->fetchWorkbookFromAppsScript($parsed['normalized_url'])['sheets'] ?? [];
+        } elseif ($authMode === 'service_account' || $saJson !== '') {
+            if ($saJson === '') {
+                $backup = BackupSetting::where('is_active', true)->where('auth_type', 'service_account')->latest()->first();
+                if ($backup && !empty($backup->service_account_json)) {
+                    $saJson = is_array($backup->service_account_json)
+                        ? json_encode($backup->service_account_json)
+                        : (string)$backup->service_account_json;
+                }
+            }
+            $creds = json_decode($saJson, true);
+            if (!is_array($creds) || empty($creds['client_email']) || empty($creds['private_key'])) {
+                throw new RuntimeException('Service Account JSON tidak valid atau kosong.');
+            }
+            $httpHandler = HttpHandlerFactory::build($client);
+            $saCreds = new ServiceAccountCredentials([Sheets::SPREADSHEETS_READONLY], $creds);
+            $token = $saCreds->fetchAuthToken($httpHandler);
+            $gClient = new Client();
+            $gClient->setHttpClient($client);
+            $gClient->setAccessToken($token);
+        }
+
+        $stripBom = static fn (string $v): string => preg_replace('/^\xEF\xBB\xBF/', '', $v) ?? $v;
+        $headerColMap = null;
+        $resolveColIndex = static function (array $headers, array $aliases) use ($stripBom): ?int {
+            foreach ($aliases as $alias) {
+                $normAlias = strtolower(preg_replace('/[^a-z0-9]/', '', $alias));
+                foreach ($headers as $idx => $hName) {
+                    $normH = strtolower(preg_replace('/[^a-z0-9]/', '', trim($stripBom((string)$hName))));
+                    if ($normH !== '' && $normH === $normAlias) {
+                        return (int)$idx; // Strictly FIRST occurrence (never overwritten by right-side pivot tables)
+                    }
+                }
+            }
+            return null;
+        };
+
+        $processRowArray = function (array $rawCells, string $sheetName) use (
+            &$headerColMap,
+            &$stats,
+            &$eligibleByTicketKey,
+            &$alreadySampledBlocks,
+            &$nonCsoAdviceBlocks,
+            $yesterdayYmd,
+            $recentCutoffYmd,
+            $stripBom,
+            $resolveColIndex
+        ) {
+            if ($headerColMap === null) {
+                $joined = strtolower(implode('|', array_map(fn ($v) => trim($stripBom((string)$v)), $rawCells)));
+                if ((str_contains($joined, 'id chat') || str_contains($joined, 'id rating') || str_contains($joined, 'id_chat'))
+                    && (str_contains($joined, 'status advice') || str_contains($joined, 'nama agent') || str_contains($joined, 'tanggal'))) {
+                    $headerColMap = [
+                        'id_chat'       => $resolveColIndex($rawCells, ['ID Chat', 'id_chat', 'idChat', 'idTiket', 'id_tiket']),
+                        'id_tiket_crm'  => $resolveColIndex($rawCells, ['ID Tiket CRM', 'id_tiket_crm', 'idTiketCrm', 'No Tiket CRM', 'icrm']),
+                        'rating'        => $resolveColIndex($rawCells, ['rating', 'Rating', 'csat', 'CSAT']),
+                        'tanggal'       => $resolveColIndex($rawCells, ['Tanggal', 'tanggal', 'date', 'Date']),
+                        'jam'           => $resolveColIndex($rawCells, ['Jam', 'jam', 'Time', 'time']),
+                        'id_pelanggan'  => $resolveColIndex($rawCells, ['ID Pelanggan', 'id_pelanggan', 'idPelanggan', 'IDPel']),
+                        'nama_pengguna' => $resolveColIndex($rawCells, ['Nama Pengguna', 'nama_pengguna', 'namaPengguna', 'Nama Pelanggan']),
+                        'email'         => $resolveColIndex($rawCells, ['Email Pengguna', 'email_pengguna', 'Email']),
+                        'nama_agent'    => $resolveColIndex($rawCells, ['Nama Agent', 'nama_agent', 'namaAgent', 'Nama Agen', 'Agent']),
+                        'comment'       => $resolveColIndex($rawCells, ['Comment', 'comment', 'Komentar']),
+                        'keluhan'       => $resolveColIndex($rawCells, ['Keluhan', 'keluhan', 'Kategori', 'Nama Kelompok']),
+                        'nama_kondisi'  => $resolveColIndex($rawCells, ['Nama Kondisi', 'nama_kondisi', 'namaKondisi', 'Sub Kategori']),
+                        'status_advice' => $resolveColIndex($rawCells, ['Status Advice', 'status_advice', 'statusAdvice', 'Advice']),
+                        'via'           => $resolveColIndex($rawCells, ['Via', 'via', 'Channel', 'Sumber']),
+                        'qa_sampling'   => $resolveColIndex($rawCells, ['QA Sampling', 'qa_sampling', 'qaSampling', 'Evaluator', 'PIC QA']),
+                    ];
+                }
+                return;
+            }
+
+            $getCell = static function (string $key) use ($rawCells, $headerColMap, $stripBom): string {
+                $idx = $headerColMap[$key] ?? null;
+                if ($idx === null || !array_key_exists($idx, $rawCells)) {
+                    return '';
+                }
+                return preg_replace('/\s+/', ' ', trim($stripBom((string)$rawCells[$idx])));
+            };
+
+            $idChat = $getCell('id_chat');
+            $idCrm = $getCell('id_tiket_crm');
+            $rawDate = $getCell('tanggal');
+            if ($idChat === '' && $idCrm === '' && $rawDate === '') {
+                return;
+            }
+            if (strcasecmp($idChat, 'ID Chat') === 0 || strcasecmp($rawDate, 'Tanggal') === 0) {
+                return; // Skip repeated header rows
+            }
+
+            $stats['total_sheet_rows_scanned']++;
+            $parsedYmd = self::parseBadRatingDateYmd($rawDate);
+            if ($parsedYmd === null) {
+                return;
+            }
+
+            if ($parsedYmd === $yesterdayYmd) {
+                $stats['yesterday_total_rows']++;
+            }
+
+            $qaSampling = $getCell('qa_sampling');
+            if (in_array(strtolower($qaSampling), ['-', 'null', 'n/a', 'kosong'], true)) {
+                $qaSampling = '';
+            }
+            $statusAdvice = $getCell('status_advice');
+            $rawRating = $getCell('rating');
+            $ratingNum = is_numeric($rawRating) ? (int)$rawRating : null;
+            $agentName = $getCell('nama_agent');
+            $custIdpel = $getCell('id_pelanggan');
+            $custName = $getCell('nama_pengguna');
+            $keluhan = $getCell('keluhan');
+            $namaKondisi = $getCell('nama_kondisi');
+            $via = $getCell('via');
+            $comment = $getCell('comment');
+            $jam = $getCell('jam');
+            $email = $getCell('email');
+
+            // Record already-sampled QA sheets within recent 31-day window to block double-sampling in regular iChat pool
+            if ($qaSampling !== '' && $parsedYmd >= $recentCutoffYmd && $parsedYmd <= $yesterdayYmd) {
+                $stats['already_qa_sampled']++;
+                if ($parsedYmd === $yesterdayYmd) {
+                    $stats['yesterday_already_sampled']++;
+                }
+                $key = strtoupper($idChat ?: $idCrm);
+                if ($key !== '') {
+                    $alreadySampledBlocks[$key] = [
+                        'id_chat'       => $idChat,
+                        'id_tiket_crm'  => $idCrm,
+                        'rating'        => $ratingNum ?: 1,
+                        'tanggal'       => $rawDate,
+                        'raw_date_ymd'  => $parsedYmd,
+                        'id_pelanggan'  => $custIdpel,
+                        'nama_pengguna' => $custName,
+                        'nama_agent'    => $agentName,
+                        'keluhan'       => $keluhan,
+                        'nama_kondisi'  => $namaKondisi,
+                        'via'           => $via,
+                        'status_advice' => $statusAdvice,
+                        'qa_sampling'   => $qaSampling,
+                        'comment'       => $comment,
+                        'sheet_name'    => $sheetName,
+                    ];
+                }
+                return;
+            }
+
+            // Strictly validate date == H-1 (yesterdayYmd)
+            if ($parsedYmd !== $yesterdayYmd) {
+                return;
+            }
+
+            // Exclude explicit non-Semarang (.01 / JKT / Jakarta) or system/bot agents
+            $agUpper = strtoupper($agentName);
+            $isNonSmgOrBot = $agUpper === ''
+                || preg_match('/(\.0?1\b|\b(CSO|OB|AS|BO|IB|KOOPS|QA|TL)[\s._]*0?1\b|\bJKT\b|JAKARTA|NGAOSS|NOC|RSBS-INT|BOTIKA|SYSTEM)/i', $agUpper);
+            if ($isNonSmgOrBot) {
+                return;
+            }
+
+            // Non-"Pelayanan CSO" Low CSAT stays in elimination list (per existing Low CSAT elimination rules)
+            if (strcasecmp($statusAdvice, 'Pelayanan CSO') !== 0) {
+                $stats['non_pelayanan_cso']++;
+                if ($ratingNum === null || $ratingNum <= 2) {
+                    $key = strtoupper($idChat ?: $idCrm);
+                    if ($key !== '') {
+                        $nonCsoAdviceBlocks[$key] = [
+                            'id_chat'       => $idChat,
+                            'id_tiket_crm'  => $idCrm,
+                            'rating'        => $ratingNum ?: 1,
+                            'tanggal'       => $rawDate,
+                            'raw_date_ymd'  => $parsedYmd,
+                            'id_pelanggan'  => $custIdpel,
+                            'nama_pengguna' => $custName,
+                            'nama_agent'    => $agentName,
+                            'keluhan'       => $keluhan,
+                            'nama_kondisi'  => $namaKondisi,
+                            'via'           => $via,
+                            'status_advice' => $statusAdvice ?: 'Non-Pelayanan CSO',
+                            'qa_sampling'   => '',
+                            'comment'       => $comment,
+                            'sheet_name'    => $sheetName,
+                        ];
+                    }
+                }
+                return;
+            }
+
+            // Require Low CSAT rating 1-2 (ignore 3-5 if present)
+            if ($ratingNum !== null && ($ratingNum < 1 || $ratingNum > 2)) {
+                return;
+            }
+
+            $dedupKey = strtoupper($idChat ?: $idCrm);
+            if ($dedupKey === '') {
+                return;
+            }
+
+            // If exact duplicate already seen, keep first
+            if (!isset($eligibleByTicketKey[$dedupKey])) {
+                $stats['eligible_pelayanan_cso']++;
+                $eligibleByTicketKey[$dedupKey] = [
+                    // 10 Requested Display Columns
+                    'id_chat'       => $idChat,
+                    'id_tiket_crm'  => $idCrm,
+                    'rating'        => $ratingNum ?? 1,
+                    'tanggal'       => $rawDate,
+                    'id_pelanggan'  => $custIdpel,
+                    'nama_pengguna' => $custName,
+                    'nama_agent'    => $agentName,
+                    'keluhan'       => $keluhan,
+                    'nama_kondisi'  => $namaKondisi,
+                    'via'           => $via,
+                    // Internal processing fields
+                    'raw_date_ymd'  => $parsedYmd,
+                    'jam'           => $jam,
+                    'email'         => $email,
+                    'comment'       => $comment,
+                    'status_advice' => $statusAdvice,
+                    'qa_sampling'   => '',
+                    'sheet_name'    => $sheetName,
+                ];
+            }
+        };
+
+        foreach ($selectedSheetEntries as $entry) {
+            $headerColMap = null;
+            $sheetName = (string)($entry['sheet_name'] ?? 'Sheet');
+            $sheetGid = isset($entry['gid']) ? trim((string)$entry['gid']) : '';
+            $stats['sheets_scraped'][] = $sheetName;
+
+            if ($appsScriptSheets !== null) {
+                foreach ($appsScriptSheets as $as) {
+                    if (strcasecmp((string)($as['sheet_name'] ?? ''), $sheetName) === 0 || count($appsScriptSheets) === 1) {
+                        foreach (($as['matrix'] ?? []) as $rowCells) {
+                            $processRowArray((array)$rowCells, $sheetName);
+                        }
+                        break;
+                    }
+                }
+            } elseif ($gClient !== null && $spreadsheetId !== '') {
+                $sheetsService = new Sheets($gClient);
+                $resp = $sheetsService->spreadsheets_values->get($spreadsheetId, "'{$sheetName}'", ['valueRenderOption' => 'FORMATTED_VALUE']);
+                foreach (($resp->getValues() ?: []) as $rowCells) {
+                    $processRowArray((array)$rowCells, $sheetName);
+                }
+            } elseif ($authMode === 'api_key' && $apiKey !== '' && $spreadsheetId !== '') {
+                $rangeUrl = "https://sheets.googleapis.com/v4/spreadsheets/{$spreadsheetId}/values/" . rawurlencode("'{$sheetName}'") . '?valueRenderOption=FORMATTED_VALUE&key=' . urlencode($apiKey);
+                $resp = $client->get($rangeUrl, ['http_errors' => false]);
+                $json = json_decode((string)$resp->getBody(), true);
+                if ($resp->getStatusCode() >= 400) {
+                    throw new RuntimeException('Google Sheets API Error: ' . ($json['error']['message'] ?? "HTTP {$resp->getStatusCode()}"));
+                }
+                foreach (($json['values'] ?? []) as $rowCells) {
+                    $processRowArray((array)$rowCells, $sheetName);
+                }
+            } elseif ($spreadsheetId !== '') {
+                // Streaming CSV download for the selected tab ONLY (~1-2 MB vs 277 MB XLSX)
+                $csvUrl = $sheetGid !== ''
+                    ? "https://docs.google.com/spreadsheets/d/{$spreadsheetId}/export?format=csv&gid={$sheetGid}"
+                    : "https://docs.google.com/spreadsheets/d/{$spreadsheetId}/gviz/tq?tqx=out:csv&sheet=" . rawurlencode($sheetName);
+                $csvTmp = tempnam(sys_get_temp_dir(), 'dqa_brcsv_');
+                try {
+                    $csvResp = $client->get(
+                        $csvUrl,
+                        [
+                            'http_errors' => false,
+                            'sink'        => $csvTmp,
+                            'headers'     => ['Cache-Control' => 'no-cache, no-store, must-revalidate'],
+                        ]
+                    );
+                    $status = $csvResp->getStatusCode();
+                    $ct = strtolower($csvResp->getHeaderLine('Content-Type'));
+                    $fh = @fopen($csvTmp, 'rb');
+                    if (!$fh) {
+                        throw new RuntimeException("Gagal membuka file CSV sementara untuk sheet '{$sheetName}'.");
+                    }
+                    $headSample = strtolower((string)fread($fh, 300));
+                    rewind($fh);
+                    if ($status === 401 || $status === 403 || str_contains($ct, 'text/html') || str_contains($headSample, '<!doctype html') || str_contains($headSample, '<html') || str_contains($headSample, 'servicelogin')) {
+                        fclose($fh);
+                        throw new RuntimeException('Spreadsheet Google masih bersifat Privat/Terbatas. Ubah akses share menjadi "Siapa saja yang memiliki link -> Pelihat", atau gunakan API Key / Service Account.');
+                    }
+                    if ($status >= 400) {
+                        fclose($fh);
+                        throw new RuntimeException("Gagal mengambil data sheet '{$sheetName}' dari Google Spreadsheet (HTTP {$status}).");
+                    }
+
+                    while (($rowCells = fgetcsv($fh)) !== false) {
+                        $processRowArray((array)$rowCells, $sheetName);
+                    }
+                    fclose($fh);
+                } finally {
+                    @unlink($csvTmp);
+                }
+            }
+        }
+
+        // Remove any key from eligible if it also appeared with QA Sampling filled across another selected tab
+        foreach (array_keys($alreadySampledBlocks) as $sampledKey) {
+            if (isset($eligibleByTicketKey[$sampledKey])) {
+                unset($eligibleByTicketKey[$sampledKey]);
+                $stats['eligible_pelayanan_cso'] = max(0, $stats['eligible_pelayanan_cso'] - 1);
+            }
+        }
+
+        return [
+            'yesterday_date'          => $yesterdayYmd,
+            'eligible_rows'           => array_values($eligibleByTicketKey),
+            'already_sampled_blocks'  => array_values($alreadySampledBlocks),
+            'non_cso_advice_blocks'   => array_values($nonCsoAdviceBlocks),
+            'stats'                   => $stats,
+        ];
+    }
+
+    /**
+     * Strict date parser tailored for Google Spreadsheet exports (handles US M/D/YYYY e.g. "1/2/2027" -> "2027-01-02",
+     * ISO "YYYY-MM-DD", Excel serial numbers, and falls back to D/M/YYYY only when first segment > 12).
+     */
+    public static function parseBadRatingDateYmd(string $raw): ?string
+    {
+        $s = trim($raw);
+        if ($s === '' || $s === '-' || strtolower($s) === 'null') {
+            return null;
+        }
+        if (preg_match('/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/', $s, $m)) {
+            $y = (int)$m[1];
+            $mon = (int)$m[2];
+            $day = (int)$m[3];
+            if (checkdate($mon, $day, $y)) {
+                return sprintf('%04d-%02d-%02d', $y, $mon, $day);
+            }
+        }
+        if (is_numeric($s) && (float)$s > 30000 && (float)$s < 70000) {
+            try {
+                return ExcelDate::excelToDateTimeObject((float)$s)->format('Y-m-d');
+            } catch (Throwable) {
+                return null;
+            }
+        }
+        if (preg_match('/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{4})/', $s, $m)) {
+            $p1 = (int)$m[1];
+            $p2 = (int)$m[2];
+            $y = (int)$m[3];
+            // Google Sheets CSV/Sheets US locale uses M/D/YYYY ("1/2/2027" = Jan 2, 2027); swap only if first part > 12
+            if ($p1 > 12 && checkdate($p2, $p1, $y)) {
+                return sprintf('%04d-%02d-%02d', $y, $p2, $p1);
+            }
+            if (checkdate($p1, $p2, $y)) {
+                return sprintf('%04d-%02d-%02d', $y, $p1, $p2);
+            }
+            if (checkdate($p2, $p1, $y)) {
+                return sprintf('%04d-%02d-%02d', $y, $p2, $p1);
+            }
+        }
+        try {
+            return \Carbon\Carbon::parse($s, 'Asia/Jakarta')->format('Y-m-d');
+        } catch (Throwable) {
+            return null;
+        }
     }
 }
